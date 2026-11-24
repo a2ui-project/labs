@@ -16,6 +16,7 @@
 // produces; the conformance cases cover the rest.
 
 import 'package:a2ui_craft/a2ui_craft.dart';
+import 'package:a2ui_craft/model.dart';
 import 'package:test/test.dart';
 
 void main() {
