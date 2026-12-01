@@ -1,0 +1,56 @@
+{
+  "name": "@a2ui-labs/sandbox",
+  "version": "0.1.0",
+  "description": "Double-iframe sandbox proxy and host-side helpers for A2UI embedded web apps (temporary copy tracked by a2ui-project/a2ui#4478).",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./lit": {
+      "types": "./dist/sandboxed_frame_element.d.ts",
+      "default": "./dist/sandboxed_frame_element.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/fake_frame_host.d.ts",
+      "default": "./dist/testing/fake_frame_host.js"
+    },
+    "./sandbox/*": "./dist/sandbox/*"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build-sandbox.mjs",
+    "test": "tsc -p tsconfig.test.json --noEmit && vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "peerDependencies": {
+    "@a2ui/web_core": "^0.16.1",
+    "lit": "^3.3.3"
+  },
+  "peerDependenciesMeta": {
+    "lit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@a2ui/web_core": "^0.16.1",
+    "esbuild": "^0.28.0",
+    "eslint": "^9.20.0",
+    "lit": "^3.3.3",
+    "prettier": "3.8.4",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.5",
+    "zod": "^3.25.76"
+  }
+}
