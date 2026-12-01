@@ -1,0 +1,61 @@
+{
+  "name": "@a2ui-labs/react-app-runtime",
+  "version": "0.1.0",
+  "description": "Runtime of A2UI ReactApp frames: React 19, the `a2ui` bridge module, in-browser TSX transpilation, theming, primitives and VegaChart, built into content-hashed ES modules with an import map.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/node/index.js",
+  "types": "./dist/node/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/node/index.d.ts",
+      "default": "./dist/node/index.js"
+    },
+    "./a2ui.d.ts": "./src/a2ui.d.ts",
+    "./manifest.json": "./dist/v1/manifest.json",
+    "./catalog.json": "./catalog/v1/catalog.json",
+    "./catalog/examples/*": "./catalog/v1/examples/*",
+    "./reserved_words.json": "./src/reserved_words.json",
+    "./source-scan": {
+      "types": "./dist/runtime/source_scan.d.ts",
+      "default": "./dist/runtime/source_scan.js"
+    }
+  },
+  "files": [
+    "catalog",
+    "dist",
+    "src/a2ui.d.ts",
+    "src/reserved_words.json"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.node.json && node scripts/build.mjs",
+    "test": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.test.json --noEmit && vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "@a2ui-labs/app-bridge": "workspace:*",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "sucrase": "^3.35.1",
+    "vega": "^5.30.0",
+    "vega-embed": "^6.26.0",
+    "vega-lite": "^5.21.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.3.2",
+    "@types/node": "^22",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "esbuild": "^0.28.0",
+    "eslint": "^9.20.0",
+    "jsdom": "^26.0.0",
+    "prettier": "3.8.4",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.5"
+  }
+}
