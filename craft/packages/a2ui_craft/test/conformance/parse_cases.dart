@@ -37,6 +37,7 @@ void _run(ConformanceTestCase c, String kind) {
   final String source = c['source']! as String;
   final Map<String, Object?> expected = c['expect']! as Map<String, Object?>;
   assertKnownKeys(expected, <String>{kind, 'error'}, 'expect');
+  expect(expected, hasLength(1), reason: 'expect has one key: $kind or error');
   Object? parse() => switch (kind) {
     'library' => canonicalLibrary(parseLibraryFile(source)),
     _ => canonicalValue(parseDataFile(source)),
@@ -46,11 +47,17 @@ void _run(ConformanceTestCase c, String kind) {
     expect(
       parse,
       throwsA(
-        isA<ParserException>().having(
-          (ParserException e) => e.line,
-          'line',
-          error['line'] ?? anything,
-        ),
+        isA<ParserException>()
+            .having(
+              (ParserException e) => e.line,
+              'line',
+              error['line'] ?? greaterThanOrEqualTo(1),
+            )
+            .having(
+              (ParserException e) => e.column,
+              'column',
+              greaterThanOrEqualTo(0),
+            ),
       ),
     );
     return;

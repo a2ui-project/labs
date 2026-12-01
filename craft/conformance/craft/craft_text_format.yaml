@@ -213,6 +213,74 @@
   expect:
     error:
       line: 2
+- name: references_are_never_duplicate_switch_keys
+  action: parse_library
+  features: [F-CRAFT-TEXT-01, F-CRAFT-TEXT-02, F-CRAFT-TEXT-03, F-CRAFT-TEXT-04]
+  description:
+    As with RFW's references, a theme, media or symbol reference written twice as a switch key is
+    two keys, not a duplicate, so the switch keeps every case in source order.
+  source: |
+    widget root = Box(a: switch args.x { theme.a: 1, theme.a: 2, media.w: 3, media.w: 4, A.b: 5, A.b: 6 });
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: root
+          root:
+            $: call
+            name: Box
+            args:
+              a:
+                $: switch
+                input:
+                  $: argsRef
+                  parts:
+                    - x
+                cases:
+                  - key:
+                      $: themeRef
+                      parts:
+                        - a
+                    value:
+                      $: int
+                      value: 1
+                  - key:
+                      $: themeRef
+                      parts:
+                        - a
+                    value:
+                      $: int
+                      value: 2
+                  - key:
+                      $: mediaRef
+                      parts:
+                        - w
+                    value:
+                      $: int
+                      value: 3
+                  - key:
+                      $: mediaRef
+                      parts:
+                        - w
+                    value:
+                      $: int
+                      value: 4
+                  - key:
+                      $: symbolRef
+                      symbol: A
+                      parts:
+                        - b
+                    value:
+                      $: int
+                      value: 5
+                  - key:
+                      $: symbolRef
+                      symbol: A
+                      parts:
+                        - b
+                    value:
+                      $: int
+                      value: 6
 - name: theme_reference
   action: parse_library
   features: [F-CRAFT-TEXT-02]
@@ -291,6 +359,24 @@
   description: In a value position, theme always starts a theme reference, so theme(...) is rejected.
   source: |
     widget root = Column(children: [theme(color: "red")]);
+  expect:
+    error:
+      line: 1
+- name: theme_without_a_part_is_rejected
+  action: parse_library
+  features: [F-CRAFT-TEXT-02]
+  description: theme alone, with no .part, is rejected.
+  source: |
+    widget root = Box(color: theme);
+  expect:
+    error:
+      line: 1
+- name: theme_reference_is_rejected_in_a_data_file
+  action: parse_data
+  features: [F-CRAFT-TEXT-02]
+  description: A data file has no references, so a theme reference in one is rejected.
+  source: |
+    { color: theme.color.primary }
   expect:
     error:
       line: 1
@@ -385,6 +471,24 @@
                   name: Text
                   args:
                     text: x
+- name: a_widget_named_media_cannot_be_called_in_a_value_position
+  action: parse_library
+  features: [F-CRAFT-TEXT-03]
+  description: In a value position, media always starts a media reference, so media(...) is rejected.
+  source: |
+    widget root = Column(children: [media(width: 1)]);
+  expect:
+    error:
+      line: 1
+- name: media_without_a_part_is_rejected
+  action: parse_library
+  features: [F-CRAFT-TEXT-03]
+  description: media alone, with no .part, is rejected.
+  source: |
+    widget root = Box(padding: media);
+  expect:
+    error:
+      line: 1
 - name: symbol_reference
   action: parse_library
   features: [F-CRAFT-TEXT-04]
@@ -406,6 +510,15 @@
                 parts:
                   - args
                   - latLong
+- name: symbol_reference_is_rejected_in_a_data_file
+  action: parse_data
+  features: [F-CRAFT-TEXT-04]
+  description: A data file has no references, so a symbol reference in one is rejected.
+  source: |
+    { position: Location.args.latLong }
+  expect:
+    error:
+      line: 1
 - name: call_is_still_a_call
   action: parse_library
   features: [F-CRAFT-TEXT-04]
@@ -526,6 +639,28 @@
   expect:
     error:
       line: 1
+- name: null_cannot_name_a_symbol_in_an_argument
+  action: parse_library
+  features: [F-CRAFT-TEXT-04]
+  description:
+    null followed by a dot is rejected as an argument value too, where null alone would be a
+    dropped entry.
+  source: |
+    widget root = Box(a: null.x);
+  expect:
+    error:
+      line: 1
+- name: null_cannot_name_a_symbol_across_lines
+  action: parse_library
+  features: [F-CRAFT-TEXT-04]
+  description: null followed by a dot on the next line is rejected too.
+  source: |
+    widget root = Box(
+      a: null
+      .x
+    );
+  expect:
+    error: {}
 - name: widget_cannot_name_a_symbol
   action: parse_library
   features: [F-CRAFT-TEXT-04]

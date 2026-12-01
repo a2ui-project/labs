@@ -198,21 +198,5 @@ void main() {
       '${const SymbolReference('Location', <Object>['args', 0])}',
       'Location.args.0',
     );
-    expect(
-      const SymbolReference('A', <Object>['b']),
-      const SymbolReference('A', <Object>['b']),
-    );
-    expect(
-      const SymbolReference('A', <Object>['b']).hashCode,
-      const SymbolReference('A', <Object>['b']).hashCode,
-    );
-    expect(
-      const SymbolReference('A', <Object>['b']),
-      isNot(const SymbolReference('B', <Object>['b'])),
-    );
-    expect(
-      const SymbolReference('A', <Object>['b']),
-      isNot(const SymbolReference('A', <Object>['c'])),
-    );
   });
 }

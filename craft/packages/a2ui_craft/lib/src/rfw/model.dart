@@ -572,14 +572,6 @@ class ThemeReference extends Reference {
   /// The [parts] must not be mutated after the object is created.
   const ThemeReference(super.parts);
 
-  /// Creates a new [ThemeReference] that indexes even deeper than this one.
-  ///
-  /// Equivalent to [DataReference.constructReference], for the theme scope:
-  /// indirecting through `args` appends the extra parts to the theme path.
-  ThemeReference constructReference(List<Object> moreParts) {
-    return ThemeReference(parts + moreParts);
-  }
-
   @override
   String toString() => 'theme.${parts.join(".")}';
 }
@@ -594,12 +586,6 @@ class MediaReference extends Reference {
   ///
   /// The [parts] must not be mutated after the object is created.
   const MediaReference(super.parts);
-
-  /// Creates a new [MediaReference] that indexes even deeper than this one
-  /// (parallel to [ThemeReference.constructReference]).
-  MediaReference constructReference(List<Object> moreParts) {
-    return MediaReference(parts + moreParts);
-  }
 
   @override
   String toString() => 'media.${parts.join(".")}';
@@ -618,24 +604,6 @@ class SymbolReference extends Reference {
 
   /// The name of the symbol (e.g. widget name or function name) whose metadata is being inspected.
   final String symbol;
-
-  /// Creates a new [SymbolReference] that indexes even deeper than this one.
-  SymbolReference constructReference(List<Object> moreParts) {
-    return SymbolReference(symbol, parts + moreParts);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    if (other.runtimeType != SymbolReference) {
-      return false;
-    }
-    return other is SymbolReference &&
-        symbol == other.symbol &&
-        _listEquals<Object>(parts, other.parts);
-  }
-
-  @override
-  int get hashCode => Object.hash(symbol, Object.hashAll(parts));
 
   @override
   String toString() => '$symbol.${parts.join(".")}';

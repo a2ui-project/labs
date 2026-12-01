@@ -97,4 +97,23 @@ void main() {
       throwsA(isA<UnknownConformanceKeyError>()),
     );
   });
+
+  test('an expectation with both a result and an error fails', () {
+    expect(
+      () => runConformanceCase('test.yaml', <String, Object?>{
+        ..._valid,
+        'expect': <String, Object?>{
+          'data': <String, Object?>{'a': 'b'},
+          'error': <String, Object?>{},
+        },
+      }, parseActions),
+      throwsA(
+        isA<TestFailure>().having(
+          (TestFailure e) => e.message,
+          'message',
+          contains('expect has one key'),
+        ),
+      ),
+    );
+  });
 }

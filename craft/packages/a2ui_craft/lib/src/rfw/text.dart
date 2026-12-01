@@ -2774,7 +2774,15 @@ class _Parser {
         return false;
       }
       if (identifier == 'null' && nullOk) {
+        final _Token nullToken = _source.current;
         _advance();
+        // `null.x` is rejected as in a list, not read as a dropped entry.
+        if (extended && _foundSymbol(_SymbolToken.dot)) {
+          throw ParserException._fromToken(
+            'null cannot be used as a symbol name',
+            nullToken,
+          );
+        }
         return missing;
       }
       if (!extended) {

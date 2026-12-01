@@ -15,5 +15,5 @@ dart analyze --fatal-infos
 
 `lib/src/rfw/` and `test/rfw/` are forked from Remote Flutter Widgets 2.0.0
 and keep its BSD license (see `LICENSE`). `craft/tool/diff_rfw.sh` shows how
-they differ from the upstream copy in `craft/third_party/rfw/`, ignoring
-formatting.
+`lib/src/rfw/` differs from the upstream copy in `craft/third_party/rfw/`,
+ignoring formatting; it does not diff `test/rfw/`.

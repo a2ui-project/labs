@@ -41,6 +41,10 @@ Map<String, Object?> canonicalLibrary(RemoteWidgetLibrary library) =>
 /// `null`, booleans and strings stay as they are, lists and maps are
 /// converted element by element, and every other node becomes a map whose
 /// `"$"` key names its kind.
+///
+/// Under dart2js a double with a whole value is an `int` (`1.0 is int`), so it
+/// gets the integer form; the VM and dart2wasm keep the two apart. The form is
+/// meant for conformance runs on those.
 Object? canonicalValue(Object? node) {
   return switch (node) {
     null || bool() || String() => node,
@@ -121,4 +125,4 @@ Map<String, Object?> _reference(
   String kind,
   List<Object> parts, [
   Map<String, Object?> extra = const <String, Object?>{},
-]) => <String, Object?>{r'$': kind, ...extra, 'parts': parts};
+]) => <String, Object?>{r'$': kind, ...extra, 'parts': List<Object>.of(parts)};
