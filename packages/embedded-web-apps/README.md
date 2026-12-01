@@ -5,8 +5,9 @@ This workspace contains the libraries for running agent-generated web applicatio
 ## Packages
 
 1. [`@a2ui-labs/app-bridge`](packages/app-bridge/README.md): framework-agnostic host (`@a2ui-labs/app-bridge` and `@a2ui-labs/app-bridge/host`) and inner-frame client (`@a2ui-labs/app-bridge/client`) implementations of the [embedded web app bridge protocol](docs/bridge_protocol.md), built on published `@a2ui/sandbox` and `@a2ui/web_core`.
+2. [`@a2ui-labs/embedded-web-app`](packages/embedded-web-app/README.md): runtime-agnostic Lit host element (`<a2ui-embedded-web-app>`), app document builder, runtime loader/inliner, default `embeddedWebAppCatalog` (`EMBEDDED_WEB_APP_CATALOG_ID`), and `createEmbeddedWebAppCatalog` factory.
 
-Additional packages in this suite (`embedded-web-app`, `react-app-runtime`, `react-app-agent`, and `demo`) are planned on top of `@a2ui-labs/app-bridge` (tracked by [a2ui-project/a2ui#4477](https://github.com/a2ui-project/a2ui/issues/4477)).
+Additional packages in this suite (`react-app-runtime`, `react-app-agent`, and `demo`) are planned on top of these packages (tracked by [a2ui-project/a2ui#4477](https://github.com/a2ui-project/a2ui/issues/4477)).
 
 ## Development
 
