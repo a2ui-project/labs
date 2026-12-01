@@ -40,6 +40,20 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@a2ui-labs/react-app-agent@workspace:packages/react-app-agent":
+  version: 0.0.0-use.local
+  resolution: "@a2ui-labs/react-app-agent@workspace:packages/react-app-agent"
+  dependencies:
+    "@a2ui-labs/app-bridge": "workspace:*"
+    "@a2ui/agent": "npm:^0.2.1"
+    "@a2ui/web_core": "npm:^0.16.1"
+    eslint: "npm:^9.20.0"
+    prettier: "npm:3.8.4"
+    typescript: "npm:^5.7.0"
+    vitest: "npm:^3.0.5"
+  languageName: unknown
+  linkType: soft
+
 "@a2ui-labs/react-app-runtime@workspace:packages/react-app-runtime":
   version: 0.0.0-use.local
   resolution: "@a2ui-labs/react-app-runtime@workspace:packages/react-app-runtime"
@@ -85,6 +99,16 @@ __metadata:
       optional: true
   languageName: unknown
   linkType: soft
+
+"@a2ui/agent@npm:^0.2.1":
+  version: 0.2.1
+  resolution: "@a2ui/agent@npm:0.2.1"
+  dependencies:
+    "@a2ui/web_core": "npm:^0.16.1"
+    antlr4ng: "npm:3.0.16"
+  checksum: 10c0/2378f1da7206d2b10239f618b57617884eeea9470bf34175b1d56e2f24463f143bab536d90417428fdbb89dff0d4f9f2a89a0662cdbd500b5aae386545f882fd
+  languageName: node
+  linkType: hard
 
 "@a2ui/web_core@npm:^0.16.1":
   version: 0.16.1
@@ -1160,6 +1184,13 @@ __metadata:
   version: 5.2.0
   resolution: "ansi-styles@npm:5.2.0"
   checksum: 10c0/9c4ca80eb3c2fb7b33841c210d2f20807f40865d27008d7c3f707b7f95cab7d67462a565e2388ac3285b71cb3d9bb2173de8da37c57692a362885ec34d6e27df
+  languageName: node
+  linkType: hard
+
+"antlr4ng@npm:3.0.16":
+  version: 3.0.16
+  resolution: "antlr4ng@npm:3.0.16"
+  checksum: 10c0/01b51d1d73ca12f22dfcf723ba3d769f47b02c32618bc729e3bd227334fa154a0a40b16b0e3d1f245fa5756bf4ebbb94deb296a23d73f052dc90be6a2c477d11
   languageName: node
   linkType: hard
 
