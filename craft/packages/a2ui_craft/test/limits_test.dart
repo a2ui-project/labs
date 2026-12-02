@@ -586,6 +586,41 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
     });
   });
 
+  test('an expansion reports the steps and nodes it counted', () {
+    // Steps: the List call, its list, the loop and its input, and one call
+    // per row; per row, the Text call, concat, args.item, the argument's
+    // value m, "!", and concat's two arguments checked as values. Nodes:
+    // the list, a text and a Text per row, the List.
+    const String source = '''
+      import core;
+      widget root = List(children: [...for m in data.rows: Row(item: m)]);
+      widget Row = Text(text: concat(a: args.item, b: "!"));
+    ''';
+    for (final bool incremental in <bool>[true, false]) {
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(source),
+        library: _main,
+        widget: 'root',
+        data: <String, Object?>{
+          'rows': <Object?>['a', 'b'],
+        },
+        incremental: incremental,
+      );
+      final Expansion expansion = runtime.expand();
+      expect((expansion.steps, expansion.nodes), (20, 6));
+      final CraftRuntime limited = CraftRuntime(
+        _registry(source, limits: CraftLimits(maxSteps: 19)),
+        library: _main,
+        widget: 'root',
+        data: <String, Object?>{
+          'rows': <Object?>['a', 'b'],
+        },
+        incremental: incremental,
+      );
+      expect(limited.expand().steps, 20, reason: 'the step beyond the limit');
+    }
+  });
+
   test('a rejected library leaves the registry unchanged', () {
     final TemplateRegistry registry = _registry(
       'import core; widget A = Text(text: "a");',

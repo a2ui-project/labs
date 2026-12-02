@@ -63,8 +63,9 @@ CraftLimits? caseLimits(ConformanceTestCase c) => switch (c['limits']) {
 /// `craft_media_context.yaml` (both headers document them).
 class RuntimeEngine {
   /// Sets up the registry and runtime of [c], under the case's `limits`
-  /// (see `craft_limits.yaml`).
-  RuntimeEngine(ConformanceTestCase c)
+  /// (see `craft_limits.yaml`); the runtime reuses unchanged subtrees unless
+  /// [incremental] is false.
+  RuntimeEngine(ConformanceTestCase c, {bool incremental = true})
     : registry = TemplateRegistry(limits: caseLimits(c)) {
     for (final MapEntry<String, Object?> p in _entries(
       c['primitives'] ?? _defaultPrimitives,
@@ -84,7 +85,7 @@ class RuntimeEngine {
         ),
       },
     );
-    _register(c['libraries']);
+    register(c['libraries']);
     final Map<String, Object?> root =
         c['root'] as Map<String, Object?>? ?? const <String, Object?>{};
     runtime = CraftRuntime(
@@ -94,6 +95,7 @@ class RuntimeEngine {
       args: _args(c['args'], c['host_handlers'], c['host_widgets']),
       data: c['data_json'] ?? _data(c['data']),
       media: mediaInput(c['media'], c['size']),
+      incremental: incremental,
     );
     runtime.addListener(() => _notified = true);
   }
@@ -116,7 +118,9 @@ class RuntimeEngine {
   final Map<String, Expansion> _builds = <String, Expansion>{};
   bool _notified = false;
 
-  void _register(Object? libraries) {
+  /// Registers the template libraries of [libraries], a map from library
+  /// names to sources, as a case's `libraries` and `register` give them.
+  void register(Object? libraries) {
     for (final MapEntry<String, Object?> l in _entries(libraries)) {
       registry.setTemplateLibrary(
         _library(l.key),
@@ -182,7 +186,7 @@ class RuntimeEngine {
         step['host_widgets'],
       );
     } else if (step.containsKey('register')) {
-      _register(step['register']);
+      register(step['register']);
       runtime.refresh();
     } else if (step.containsKey('media') || step.containsKey('size')) {
       runtime.media = mediaInput(step['media'], step['size']);
@@ -312,6 +316,17 @@ Object? _event(HostEvent event) => switch (event) {
     'args': canonicalValue(event.arguments),
   },
 };
+
+/// The root's arguments that a case's `args`, `host_handlers` and
+/// `host_widgets` give.
+Map<String, Object?> caseArgs(
+  Object? source,
+  Object? handlers,
+  Object? widgets,
+) => _args(source, handlers, widgets);
+
+/// The value of a data file written in a case, or null for none.
+Object? caseData(Object? source) => _data(source);
 
 Map<String, Object?> _args(Object? source, Object? handlers, Object? widgets) =>
     <String, Object?>{

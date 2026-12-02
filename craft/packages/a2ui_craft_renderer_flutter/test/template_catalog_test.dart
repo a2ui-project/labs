@@ -29,25 +29,40 @@ import 'package:material_ui/material_ui.dart';
 const String _catalogId = 'https://example.com/templates/catalog.json';
 const LibraryName _main = LibraryName(<String>['main']);
 
+/// The primitives built, by name, since the test cleared it.
+final Map<String, int> _builds = <String, int>{};
+
+PrimitiveWidgetBuilder _counted(String name, PrimitiveWidgetBuilder builder) =>
+    (BuildContext context, PrimitiveArguments args) {
+      _builds[name] = (_builds[name] ?? 0) + 1;
+      return builder(context, args);
+    };
+
 /// Test-only primitives, with the argument kinds the schemas are derived
-/// from.
+/// from; they count their builds in [_builds].
 final PrimitiveWidgetLibrary _core = PrimitiveWidgetLibrary(
   <String, PrimitiveWidget>{
     'Column': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: args.children('children'),
+      _counted(
+        'Column',
+        (BuildContext context, PrimitiveArguments args) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: args.children('children'),
+        ),
       ),
       meta: const <String, Object?>{
         'args': <String, Object?>{'children': 'widgets'},
       },
     ),
     'Text': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) =>
-          Text(switch (args['text']) {
-            Missing() => '',
-            final Object value => '$value',
-          }),
+      _counted(
+        'Text',
+        (BuildContext context, PrimitiveArguments args) =>
+            Text(switch (args['text']) {
+              Missing() => '',
+              final Object value => '$value',
+            }),
+      ),
       meta: const <String, Object?>{
         'args': <String, Object?>{'text': 'string'},
       },
@@ -67,9 +82,12 @@ final PrimitiveWidgetLibrary _core = PrimitiveWidgetLibrary(
       },
     ),
     'Field': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => _Field(
-        value: args.value<String>('value') ?? '',
-        onChanged: args.valueHandler('onChanged'),
+      _counted(
+        'Field',
+        (BuildContext context, PrimitiveArguments args) => _Field(
+          value: args.value<String>('value') ?? '',
+          onChanged: args.valueHandler('onChanged'),
+        ),
       ),
       meta: const <String, Object?>{
         'args': <String, Object?>{'value': 'string', 'onChanged': 'handler'},
@@ -138,6 +156,14 @@ const String _templates = '''
     ...for c in args.items: c,
     Button(key: "save", child: Text(text: "save"), onPressed: [args.onSave, event "saved" { title: args.title }]),
   ]);
+
+  export widget Form = Column(children: [
+    Line(label: "A", value: args.a, set: args.setA),
+    Line(label: "B", value: args.b, set: args.setB),
+    Line(label: "C", value: args.c, set: args.setC),
+  ]);
+
+  widget Line = Column(children: [Text(text: args.label), Field(value: args.value, onChanged: args.set)]);
 
   export widget Broken = Column(children: [Nope()]);
 
@@ -238,6 +264,7 @@ void main() {
       'NameField',
       'Counter',
       'Card',
+      'Form',
       'Broken',
       'Media',
     ]);
@@ -410,6 +437,35 @@ void main() {
     expect(h.surface.dataModel.get('/user/name'), 'Bo');
     await tester.pump();
     expect(find.text('Bo'), findsNWidgets(2), reason: 'the echo follows');
+    expect(h.errors, isEmpty);
+  });
+
+  testWidgets('a keystroke in a bound field rebuilds only that field', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness();
+    await h.pump(
+      tester,
+      <Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'root',
+          'component': 'Form',
+          'a': _bind('/f/a'),
+          'b': _bind('/f/b'),
+          'c': _bind('/f/c'),
+        },
+      ],
+      data: <String, Object?>{
+        'f': <String, Object?>{'a': 'x', 'b': 'y', 'c': 'z'},
+      },
+    );
+    _builds.clear();
+    await tester.enterText(find.byType(TextField).at(1), 'yo');
+    await tester.pump();
+    await tester.pump();
+    expect(h.surface.dataModel.get('/f/b'), 'yo');
+    // The form's column and the line typed into.
+    expect(_builds, <String, int>{'Column': 2, 'Text': 1, 'Field': 1});
     expect(h.errors, isEmpty);
   });
 

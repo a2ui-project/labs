@@ -312,8 +312,14 @@ final class ExpansionError {
 
 /// The result of expanding a template, or a builder's output.
 final class Expansion {
-  /// Creates an expansion.
-  const Expansion(this.root, this.states, this.errors);
+  /// Creates an expansion that counted [steps] and [nodes].
+  const Expansion(
+    this.root,
+    this.states,
+    this.errors, {
+    this.steps = 0,
+    this.nodes = 0,
+  });
 
   /// The root node: a [WidgetNode], a [HostWidgetNode] or an [ErrorNode].
   final Object root;
@@ -323,6 +329,12 @@ final class Expansion {
 
   /// The errors, one per [ErrorNode], in document order.
   final List<ExpansionError> errors;
+
+  /// The evaluation steps and the nodes that the expansion counted against
+  /// its budget, up to the limit that stopped it if one did (see the
+  /// `craft_limits` blueprint, requirement 8).
+  final int steps;
+  final int nodes;
 
   /// The canonical JSON form (see the `craft_runtime` blueprint, requirement
   /// 2).
