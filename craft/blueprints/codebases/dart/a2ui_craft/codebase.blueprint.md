@@ -16,7 +16,7 @@ implemented_features:
 local_development:
   test_command: 'dart test'
   lint_command: 'dart analyze --fatal-infos'
-  format_command: 'dart format .'
+  format_command: '../../../scripts/fix_format.sh'
 ---
 
 # **Dart Craft Engine Codebase Blueprint**
@@ -54,4 +54,4 @@ The Dart implementation of the framework-independent part of the Craft engine (`
 - **Static analysis**: `dart analyze --fatal-infos`.
 - **Web compilation**: CI compiles a small program that imports the package with `dart compile js` and `dart compile wasm` (see `.github/workflows/presubmit-craft.yml`).
 - **JavaScript tests**: `dart test -p node` runs the unit and conformance tests compiled with dart2js, in Node.js (the harness reads the suites through Node's `fs` module); CI runs it too.
-- **Formatting**: `dart format .`.
+- **Formatting**: `scripts/fix_format.sh` from the repository root, as CI checks it (it formats Dart with a fixed language version, unlike `dart format .` in the package).

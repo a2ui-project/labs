@@ -22,9 +22,9 @@ This directory is being populated in a series of pull requests:
 
 | Path               | Contents                                                                         |
 | ------------------ | -------------------------------------------------------------------------------- |
-| `blueprints/`      | What the engine must do, one blueprint per feature, in A2UI's blueprint format   |
+| `blueprints/`      | What Craft must do, one blueprint per feature, in A2UI's blueprint format        |
 | `conformance/`     | Shared test cases for each feature, which every engine implementation must pass  |
-| `packages/`        | The Craft engine, building blocks, Flutter adapter and A2UI integration          |
+| `packages/`        | The engine, its Flutter adapter, A2UI integration and Flutter building blocks    |
 | `third_party/rfw/` | Remote Flutter Widgets 2.0.0, unmodified, as the starting point                  |
 | `tool/`            | Scripts, such as `diff_rfw.sh`, which shows how the engine's fork of RFW differs |
 
