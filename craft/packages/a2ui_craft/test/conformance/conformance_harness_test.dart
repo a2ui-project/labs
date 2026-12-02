@@ -15,11 +15,15 @@
 // Tests of the conformance harness itself: every suite is run, and a case
 // with an unknown action or key fails.
 
+@TestOn('vm')
+library;
+
 import 'dart:io';
 
 import 'package:test/test.dart';
 
 import 'conformance_harness.dart';
+import 'js_skips.dart';
 import 'parse_cases.dart';
 import 'suite_registry.dart';
 
@@ -36,7 +40,7 @@ const ConformanceTestCase _valid = <String, Object?>{
 
 void main() {
   test('every suite in conformance/craft/ is run by its test file', () {
-    final Directory root = conformanceRoot();
+    final Directory root = Directory(conformanceRoot());
     expect(
       <String>[
         for (final FileSystemEntity f in Directory(
@@ -53,6 +57,15 @@ void main() {
         reason: suite.value,
       );
     }
+  });
+
+  test('every case skipped on JavaScript exists', () {
+    final Set<String> cases = <String>{
+      for (final String suite in craftSuites.keys)
+        for (final ConformanceTestCase c in loadConformanceSuite(suite))
+          '$suite#${c['name']}',
+    };
+    expect(jsSkippedCases.difference(cases), isEmpty);
   });
 
   test('a valid case passes', () {

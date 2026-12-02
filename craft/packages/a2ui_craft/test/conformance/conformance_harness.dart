@@ -18,11 +18,12 @@
 // and an executed-case manifest when A2UI_CONFORMANCE_MANIFEST_DIR is set.
 
 import 'dart:convert';
-import 'dart:io';
-import 'dart:isolate';
 
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
+
+import 'harness_io.dart';
+import 'js_skips.dart';
 
 /// A decoded conformance case.
 typedef ConformanceTestCase = Map<String, Object?>;
@@ -79,27 +80,35 @@ class ConformanceAction {
 ///
 /// Tests run from the package directory; walking up also finds the suites
 /// when the package moves.
-Directory conformanceRoot() {
-  Directory dir = Directory.current.absolute;
+String conformanceRoot() {
+  String dir = currentDirectory();
   while (true) {
-    final Directory candidate = Directory('${dir.path}/conformance');
-    if (File('${candidate.path}/conformance_schema.json').existsSync()) {
-      return candidate;
-    }
-    if (dir.parent.path == dir.path) {
+    final String candidate = '$dir/conformance';
+    if (fileExists('$candidate/conformance_schema.json')) return candidate;
+    final String parent = _parentPath(dir);
+    if (parent == dir) {
       throw StateError(
-        'No conformance/ directory above ${Directory.current.path}.',
+        'No conformance/ directory above ${currentDirectory()}.',
       );
     }
-    dir = dir.parent;
+    dir = parent;
   }
+}
+
+/// The directory of [path], whichever separator it uses; a root is its own
+/// parent.
+String _parentPath(String path) {
+  final int end = path.lastIndexOf(RegExp(r'[/\\]'));
+  if (end < 0) return path;
+  return path.substring(0, end == 0 ? 1 : end);
 }
 
 /// Loads [suite], a path relative to [conformanceRoot] such as
 /// `craft/craft_text_format.yaml`.
 List<ConformanceTestCase> loadConformanceSuite(String suite) {
-  final File file = File('${conformanceRoot().path}/$suite');
-  final Object? cases = normalizeYaml(loadYaml(file.readAsStringSync()));
+  final Object? cases = normalizeYaml(
+    loadYaml(readFile('${conformanceRoot()}/$suite')),
+  );
   if (cases is! List<Object?>) {
     throw StateError('$suite must be a list of cases.');
   }
@@ -134,8 +143,9 @@ void runConformanceSuite(String suite, Map<String, ConformanceAction> actions) {
     );
     int finished = 0;
     bool failed = false;
+    final String? skip = jsSkip('$suite#$name');
     for (final (int index, ConformanceTestCase run) in runs.indexed) {
-      test(runs.length > 1 ? '$name #$index' : name, () {
+      test(runs.length > 1 ? '$name #$index' : name, skip: skip, () {
         try {
           runConformanceCase(suite, c, actions, variant: run);
         } catch (error) {
@@ -187,9 +197,9 @@ List<ConformanceTestCase> _variants(
 /// (A2UI's executed_case_manifest.schema.json) when
 /// A2UI_CONFORMANCE_MANIFEST_DIR is set.
 void recordManifest(String suite, String name, String status, [String? why]) {
-  final String? dir = Platform.environment['A2UI_CONFORMANCE_MANIFEST_DIR'];
+  final String? dir = environment('A2UI_CONFORMANCE_MANIFEST_DIR');
   if (dir == null || dir.isEmpty) return;
-  Directory(dir).createSync(recursive: true);
+  createDirectory(dir);
   final Map<String, Object?> record = <String, Object?>{
     'harness': harnessName,
     'suite': suite,
@@ -197,11 +207,8 @@ void recordManifest(String suite, String name, String status, [String? why]) {
     'status': status,
     'reason': ?why,
   };
-  File(
-    '$dir/$harnessName-$pid-${Isolate.current.hashCode}.jsonl',
-  ).writeAsStringSync(
+  appendFile(
+    '$dir/${processFileName(harnessName)}.jsonl',
     '${jsonEncode(record)}\n',
-    mode: FileMode.append,
-    flush: true,
   );
 }

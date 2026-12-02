@@ -14,9 +14,9 @@
 
 # Checks Craft (craft/): validates its blueprints and conformance suites,
 # analyzes its Dart packages, compiles the engine for the web (dart2js and
-# dart2wasm), and checks that the Dart conformance harness runs every case,
-# with A2UI's conformance scripts. The tests themselves run in
-# presubmit-test.yml.
+# dart2wasm) and runs its tests compiled to JavaScript, and checks that the
+# Dart conformance harness runs every case, with A2UI's conformance scripts.
+# The tests themselves run on the VM in presubmit-test.yml.
 name: Presubmit Craft
 
 on:
@@ -65,6 +65,9 @@ jobs:
           dart pub get
           dart compile js -o out/main.js bin/main.dart
           dart compile wasm -o out/main.wasm bin/main.dart
+      - name: Run the engine tests compiled to JavaScript
+        working-directory: craft/packages/a2ui_craft
+        run: dart test -p node
       - uses: ./third_party/a2ui/.github/actions/setup-python
       - name: Validate the conformance suites
         run: uv run --project third_party/a2ui/conformance python -m pytest craft/conformance/tests
