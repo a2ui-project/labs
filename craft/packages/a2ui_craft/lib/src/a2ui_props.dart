@@ -216,7 +216,17 @@ class TemplateArgs {
     if (interface.checkable) {
       if (props['isValid'] case final bool isValid) args['isValid'] = isValid;
       if (props['validationErrors'] case final List<Object?> errors) {
-        args['validationErrors'] = <Object>[...errors.whereType<String>()];
+        final List<Object> messages = <Object>[...errors.whereType<String>()];
+        try {
+          args['validationErrors'] = _value(
+            'validationErrors',
+            messages,
+            checked,
+          )!;
+        } on CraftLimitException catch (failure) {
+          beyond ??= failure;
+          args['validationErrors'] = BeyondLimits(failure);
+        }
       }
     }
     return TemplateArgs._(args, widgets, handlers, beyond);

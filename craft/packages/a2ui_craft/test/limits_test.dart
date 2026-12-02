@@ -236,6 +236,63 @@ void main() {
     });
   });
 
+  group('firing does no more than an expansion counts', () {
+    test('handler applications that double at each template', () {
+      // 2^20 events from one firing if the handlers counted as one node.
+      const int levels = 20;
+      final StringBuffer source = StringBuffer('import core;\n')
+        ..writeln('widget root = T0(h: event "boom" {});');
+      for (int i = 0; i < levels - 1; i += 1) {
+        source.writeln('widget T$i = T${i + 1}(h: call [args.h, args.h] {});');
+      }
+      source.writeln(
+        'widget T${levels - 1} = Button(onTap: call [args.h, args.h] {});',
+      );
+      final Expansion expansion = CraftRuntime(
+        _registry(source.toString()),
+        library: _main,
+        widget: 'root',
+      ).expand();
+      expect(
+        expansion.errors.single.node.kind,
+        ExpansionErrorKind.nodesExceeded,
+      );
+    });
+
+    test('setters cannot grow the state beyond maxNodes across firings', () {
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(
+          'import core;\n'
+          'widget S { step: 0, a: 0, b: 0, c: 0, d: 0 } = Button(\n'
+          '  onPressed: switch state.step {\n'
+          '    0: [set state.a = data.chunk, set state.step = 1],\n'
+          '    1: [set state.b = data.chunk, set state.step = 2],\n'
+          '    2: [set state.c = data.chunk, set state.step = 3],\n'
+          '    default: set state.d = data.chunk,\n'
+          '  },\n'
+          ');',
+          limits: CraftLimits(maxNodes: 60),
+        ),
+        library: _main,
+        widget: 'S',
+        data: <String, Object?>{'chunk': List<int>.filled(20, 0)},
+      );
+      final List<FireError> errors = <FireError>[];
+      for (int i = 0; i < 4; i += 1) {
+        final Expansion expansion = runtime.expand();
+        expect(expansion.errors, isEmpty);
+        final WidgetNode root = expansion.root as WidgetNode;
+        errors.addAll(runtime.fire(root.arguments['onPressed']!).errors);
+      }
+      // The state has 6 nodes, then 26 and 46; a third chunk would make it
+      // 66, in the third firing (`c`) and in the fourth (`d`).
+      expect(errors.map((FireError e) => e.kind), <FireErrorKind>[
+        FireErrorKind.nodesExceeded,
+        FireErrorKind.nodesExceeded,
+      ]);
+    });
+  });
+
   group('CraftLimits', () {
     test('limits must be positive and maxDepth at most the ceiling', () {
       expect(() => CraftLimits(maxSteps: 0), throwsArgumentError);

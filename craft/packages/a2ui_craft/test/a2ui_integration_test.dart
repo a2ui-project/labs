@@ -145,6 +145,16 @@ void main() {
     expect(() => templateInterfaces(registry, main), returnsNormally);
   });
 
+  test('validationErrors beyond maxStringBytes are beyond the limits', () {
+    const TemplateInterface checkable = TemplateInterface(<String, ArgKind>{
+      'title': ArgKind.string,
+    }, checkable: true);
+    final TemplateArgs args = TemplateArgs.from(checkable, <String, Object?>{
+      'validationErrors': <Object?>['a' * 20],
+    }, limits: CraftLimits(maxStringBytes: 10));
+    expect(args.beyondLimits?.limit, CraftLimit.maxStringBytes);
+  });
+
   group('a resolved value beyond the limits', () {
     final TemplateRegistry registry = TemplateRegistry()
       ..setPrimitiveLibrary(const LibraryName(<String>['core']), _Text())

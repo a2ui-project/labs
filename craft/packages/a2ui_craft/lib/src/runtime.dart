@@ -71,6 +71,9 @@ enum FireErrorKind {
 
   /// The event arguments hold a string longer than `maxStringBytes`.
   stringTooLong,
+
+  /// The state that a setter would give has more than `maxNodes` nodes.
+  nodesExceeded,
 }
 
 /// A `set state` that did nothing when fired.
@@ -421,6 +424,12 @@ class CraftRuntime {
       } on CraftLimitException catch (failure) {
         return FireError(FireErrorKind.depthExceeded, failure.message);
       }
+      if (_hasMoreNodes(state, limits.maxNodes)) {
+        return FireError(
+          FireErrorKind.nodesExceeded,
+          'The state would have more than ${limits.maxNodes} nodes.',
+        );
+      }
       owner.value = state;
       return null;
     }
@@ -428,6 +437,23 @@ class CraftRuntime {
       FireErrorKind.unknownState,
       'state.${parts.join('.')} does not name existing state.',
     );
+  }
+
+  /// Whether [value] has more than [max] nodes: itself and, for a list or a
+  /// map, the nodes of its elements. Stops counting past [max].
+  static bool _hasMoreNodes(Object value, int max) {
+    int nodes = 0;
+    bool count(Object node) {
+      nodes += 1;
+      return nodes > max ||
+          switch (node) {
+            List<Object>() => node.any(count),
+            Map<String, Object>() => node.values.any(count),
+            _ => false,
+          };
+    }
+
+    return count(value);
   }
 
   StateInstance _instance(
@@ -816,8 +842,26 @@ class _Pass {
               e.key: place(e.value, <Object>[...path, e.key]),
           },
         );
+      case HandlerCallValue():
+        _countFired(value.handler);
+        return value;
       default:
         return value;
+    }
+  }
+
+  /// Counts the nodes of the handler that a handler application fires, each
+  /// time it would fire it, so that firing does no more than an expansion
+  /// counts (see the `craft_limits` blueprint, requirement 8).
+  void _countFired(Object handler) {
+    _node();
+    switch (handler) {
+      case HandlerCallValue():
+        _countFired(handler.handler);
+      case List<Object>():
+        for (final Object e in handler) {
+          _countFired(e);
+        }
     }
   }
 
