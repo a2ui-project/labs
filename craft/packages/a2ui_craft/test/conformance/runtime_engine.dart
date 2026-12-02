@@ -142,7 +142,7 @@ class RuntimeEngine {
       );
       expect(
         <Object?>[for (final HostEvent e in result.events) _event(e)],
-        expected['events'] ?? <Object?>[],
+        canonicalEquals(expected['events'] ?? <Object?>[]),
         reason: '$label: events',
       );
       expect(
@@ -206,11 +206,15 @@ class RuntimeEngine {
   void check(Expansion expansion, Map<String, Object?> expected, String label) {
     final Map<String, Object?> actual = expansion.toJson();
     if (expected.containsKey('tree')) {
-      expect(actual['root'], expected['tree'], reason: '$label: tree');
+      expect(
+        actual['root'],
+        canonicalEquals(expected['tree']),
+        reason: '$label: tree',
+      );
     }
     expect(
       actual['states'],
-      expected['states'] ?? <Object?>[],
+      canonicalEquals(expected['states'] ?? <Object?>[]),
       reason: '$label: states',
     );
     final List<Object?> errors = expected['errors'] as List<Object?>? ?? [];
