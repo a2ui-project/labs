@@ -318,10 +318,10 @@ void main() {
       // expansion must not succeed and then copy ~64 * 85 nodes in fire().
       const String source = '''
 import core;
-widget S { v: 0 } = X0(x: [0, 0, 0, 0]);
+widget S = X0(x: [0, 0, 0, 0]);
 widget X0 = X1(x: [args.x, args.x, args.x, args.x]);
 widget X1 = X2(x: [args.x, args.x, args.x, args.x]);
-widget X2 = U0(s: set state.v = args.x);
+widget X2 { v: 0 } = U0(s: set state.v = args.x);
 widget U0 = U1(s: [args.s, args.s, args.s, args.s]);
 widget U1 = U2(s: [args.s, args.s, args.s, args.s]);
 widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
@@ -338,6 +338,10 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
                 .errors
           : const <FireError>[];
       expect(expansion.errors.isNotEmpty || fireErrors.isNotEmpty, isTrue);
+      expect(
+        expansion.errors.single.node.kind,
+        ExpansionErrorKind.nodesExceeded,
+      );
     });
 
     test('setters of a large value count it at each place', () {
@@ -345,9 +349,9 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
       // copied by one firing if a setter were one node.
       final String source =
           'import core;\n'
-          'widget S { v: 0 } = X0(x: [0, 0, 0, 0]);\n'
+          'widget S = X0(x: [0, 0, 0, 0]);\n'
           '${replicate('X', 'x', 6, 'Y')}'
-          'widget Y = U0(s: set state.v = args.x);\n'
+          'widget Y { v: 0 } = U0(s: set state.v = args.x);\n'
           '${replicate('U', 's', 7, 'Button')}';
       final Stopwatch watch = Stopwatch()..start();
       final Expansion expansion = CraftRuntime(
