@@ -84,6 +84,16 @@ void main() {
         );
       });
     }
+
+    for (final String key in <String>['core::add', 'absent', 'call', '1bad']) {
+      test('rejects the standard key $key', () {
+        expect(
+          () =>
+              FunctionRegistry(standard: <String, LocalFunction>{key: echo()}),
+          throwsArgumentError,
+        );
+      });
+    }
   });
 
   group('standard functions', () {
@@ -390,11 +400,56 @@ void main() {
       expect(numberToDisplayString(1e20), '100000000000000000000');
       expect(numberToDisplayString(1e24), '1e+24');
       expect(numberToDisplayString(1e-7), '1e-7');
-      expect(
-        numberToDisplayString(-9223372036854775808),
-        '-9223372036854775808',
-      );
     });
+
+    test(
+      'integers beyond 2^53 in full',
+      () {
+        expect(
+          numberToDisplayString(-9223372036854775808),
+          '-9223372036854775808',
+        );
+      },
+      // On dart2js such a number is a double (see the codebase blueprint).
+      testOn: 'vm',
+    );
+  });
+
+  test('numbers compare without recursing on every engine', () {
+    expect(compareNumbers(1, 2), -1);
+    expect(compareNumbers(2, 1), 1);
+    expect(compareNumbers(1, 1.0), 0);
+    expect(
+      _evaluate(_call('greaterThan', const <String, Object?>{'a': 1, 'b': 2})),
+      isFalse,
+    );
+    expect(
+      _evaluate(_call('equals', const <String, Object?>{'a': 1, 'b': 1})),
+      isTrue,
+    );
+  });
+
+  test('round, floor, ceil and abs keep the 64-bit bounds of doubles', () {
+    for (final String name in <String>['round', 'floor', 'ceil']) {
+      expect(
+        _evaluate(_call(name, const <String, Object?>{'value': 1e20})),
+        missing,
+        reason: name,
+      );
+    }
+    expect(
+      _evaluate(
+        _call('abs', const <String, Object?>{'value': -9223372036854775808.0}),
+      ),
+      9223372036854775808.0,
+    );
+  });
+
+  test('valueEquals compares string-keyed maps of any static type', () {
+    expect(
+      valueEquals(<dynamic, dynamic>{'a': 1}, <String, Object?>{'a': 1}),
+      isTrue,
+    );
   });
 }
 

@@ -72,12 +72,24 @@ class LocalFunction {
 class FunctionRegistry {
   /// Creates a registry of [standard] and [host] functions.
   ///
-  /// Throws an [ArgumentError] if a host key is not `lib::name` with a
-  /// library other than `core` and every part a valid qualified-name part.
+  /// Throws an [ArgumentError] if a standard key is not a bare name that can
+  /// be written in a qualified name, or if a host key is not `lib::name` with
+  /// a library other than `core` and every part a valid qualified-name part.
   FunctionRegistry({
     required Map<String, LocalFunction> standard,
     Map<String, LocalFunction> host = const <String, LocalFunction>{},
-  }) : _functions = <String, LocalFunction>{...standard} {
+  }) : _functions = <String, LocalFunction>{} {
+    for (final MapEntry<String, LocalFunction> entry in standard.entries) {
+      if (!_isNamePart(entry.key)) {
+        throw ArgumentError.value(
+          entry.key,
+          'key',
+          'A standard function key must be an identifier that is not a '
+              'reserved word',
+        );
+      }
+      _functions[entry.key] = entry.value;
+    }
     for (final MapEntry<String, LocalFunction> entry in host.entries) {
       _checkHostKey(entry.key);
       _functions[entry.key] = entry.value;
@@ -158,9 +170,12 @@ bool valueEquals(Object a, Object b) {
     }
     return true;
   }
-  if (a is Map<String, Object?> && b is Map<String, Object?>) {
+  if (a is Map<Object?, Object?> &&
+      b is Map<Object?, Object?> &&
+      isStringKeyed(a) &&
+      isStringKeyed(b)) {
     if (a.length != b.length) return false;
-    for (final MapEntry<String, Object?> entry in a.entries) {
+    for (final MapEntry<Object?, Object?> entry in a.entries) {
       if (!b.containsKey(entry.key) ||
           !valueEquals(entry.value ?? missing, b[entry.key] ?? missing)) {
         return false;
@@ -171,10 +186,16 @@ bool valueEquals(Object a, Object b) {
   return (a is bool || a is String || a is Missing) && a == b;
 }
 
+/// Whether numbers are JavaScript numbers (dart2js), where every number is a
+/// double and a whole one is also an `int`.
+const bool _jsNumbers = identical(1, 1.0);
+
 /// Compares two numbers that are not NaN by their exact mathematical values
 /// (an integer is not rounded to a double first). Zero and negative zero
 /// are equal.
 int compareNumbers(num a, num b) {
+  // JavaScript numbers are all doubles, which compare exactly.
+  if (_jsNumbers) return a < b ? -1 : (a > b ? 1 : 0);
   if (a is int && b is double) return -compareNumbers(b, a);
   if (a is double && b is int) {
     if (a.isInfinite) return a > 0 ? 1 : -1;
@@ -191,8 +212,9 @@ int compareNumbers(num a, num b) {
 /// round-trip digits, exponent form outside 1e-6 to 1e21), with negative
 /// zero as `0`.
 String numberToDisplayString(num value) {
-  if (value is int) return value.toString();
+  // Before the int test: on dart2js, negative zero is an int.
   if (value == 0) return '0';
+  if (value is int) return value.toString();
   final String text = value.toString();
   return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
 }

@@ -32,7 +32,7 @@ final Map<String, LocalFunction> standardFunctions =
       'min': _binaryNumber((num a, num b) => compareNumbers(a, b) <= 0 ? a : b),
       'max': _binaryNumber((num a, num b) => compareNumbers(a, b) >= 0 ? a : b),
       'abs': _unaryNumber(
-        (num a) => a is int ? (a == _minInt ? null : a.abs()) : a.abs(),
+        (num a) => _isInteger(a) && a == _minInt ? null : a.abs(),
       ),
       'round': _unaryNumber(
         (num a) => _toInteger(a, (double d) => d.roundToDouble()),
@@ -114,6 +114,14 @@ const Map<String, FunctionArgType> _twoAny = <String, FunctionArgType>{
 
 // --- Numbers -----------------------------------------------------------------
 
+/// Whether numbers are JavaScript numbers (dart2js), where every number is a
+/// double and a whole one is also an `int`.
+const bool _jsNumbers = identical(1, 1.0);
+
+/// Whether [n] follows the integer rules. On dart2js no number does: the
+/// double rules apply (see the codebase blueprint).
+bool _isInteger(num n) => !_jsNumbers && n is int;
+
 const int _minInt = -0x8000000000000000;
 final BigInt _minBig = BigInt.from(_minInt);
 // Computed, not a literal: dart2js rejects integer literals a double cannot
@@ -127,30 +135,30 @@ const double _twoTo63 = 9223372036854775808.0;
 int? _fit(BigInt exact) =>
     exact < _minBig || exact > _maxBig ? null : exact.toInt();
 
-num? _add(num a, num b) => a is int && b is int
+num? _add(num a, num b) => _isInteger(a) && _isInteger(b)
     ? _fit(BigInt.from(a) + BigInt.from(b))
     : a.toDouble() + b.toDouble();
 
-num? _subtract(num a, num b) => a is int && b is int
+num? _subtract(num a, num b) => _isInteger(a) && _isInteger(b)
     ? _fit(BigInt.from(a) - BigInt.from(b))
     : a.toDouble() - b.toDouble();
 
-num? _multiply(num a, num b) => a is int && b is int
+num? _multiply(num a, num b) => _isInteger(a) && _isInteger(b)
     ? _fit(BigInt.from(a) * BigInt.from(b))
     : a.toDouble() * b.toDouble();
 
 /// The remainder of truncating division, made non-negative by adding |b|.
 num? _mod(num a, num b) {
   if (b == 0) return null;
-  if (a is int && b is int) return a % b;
+  if (_isInteger(a) && _isInteger(b)) return a % b;
   return a.toDouble() % b.toDouble();
 }
 
 /// [a] itself if it is an integer, else [a] rounded by [round] if the result
 /// is finite and fits in 64 bits.
 int? _toInteger(num a, double Function(double) round) {
-  if (a is int) return a;
-  final double rounded = round(a as double);
+  if (_isInteger(a)) return a as int;
+  final double rounded = round(a.toDouble());
   if (!rounded.isFinite || rounded < -_twoTo63 || rounded >= _twoTo63) {
     return null;
   }
