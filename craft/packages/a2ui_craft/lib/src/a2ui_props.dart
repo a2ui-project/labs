@@ -20,7 +20,7 @@ import 'runtime.dart';
 
 /// A resolved property of an A2UI component node, as an A2UI renderer hands it
 /// to a component implementation (see the `craft_a2ui_integration` blueprint,
-/// requirement 2). [host] is the renderer's own object for it (a binding, an
+/// requirement 5). [host] is the renderer's own object for it (a binding, an
 /// action, a child node), which the integration never looks into.
 sealed class A2uiProp {
   const A2uiProp();

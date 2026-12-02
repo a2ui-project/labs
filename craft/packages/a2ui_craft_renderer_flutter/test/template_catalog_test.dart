@@ -281,6 +281,38 @@ void main() {
     expect(h.templateErrors, isEmpty);
   });
 
+  testWidgets('a component that becomes another template renders it', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness();
+    await h.pump(tester, <Map<String, Object?>>[
+      <String, Object?>{
+        'id': 'root',
+        'component': 'Counter',
+        'title': 'Clicks',
+      },
+    ]);
+    expect(find.text('Clicks: 0'), findsOneWidget);
+    expect(find.text('more'), findsOneWidget);
+
+    h.send('updateComponents', <String, Object?>{
+      'components': <Object?>[
+        <String, Object?>{
+          'id': 'root',
+          'component': 'Card',
+          'title': 'Details',
+        },
+      ],
+    });
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Details'), findsOneWidget);
+    expect(find.text('save'), findsOneWidget);
+    expect(find.text('Details: 0'), findsNothing);
+    expect(find.text('more'), findsNothing);
+  });
+
   testWidgets('a two-way binding writes to the data model', (
     WidgetTester tester,
   ) async {

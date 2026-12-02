@@ -61,6 +61,13 @@ CatalogImplementation templateCatalog({
               ComponentProps props,
               ChildWidgetBuilder buildChild,
             ) => _TemplateComponent(
+              // A node whose component becomes another template, or whose
+              // catalog has another registry or library, gets a new runtime.
+              key: ValueKey<(TemplateRegistry, LibraryName, String)>((
+                registry,
+                library,
+                c.key,
+              )),
               template: _Template(
                 registry,
                 library,
@@ -125,6 +132,7 @@ class _Template {
 /// rendered with [CraftView].
 class _TemplateComponent extends StatefulWidget {
   const _TemplateComponent({
+    super.key,
     required this.template,
     required this.node,
     required this.props,

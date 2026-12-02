@@ -109,4 +109,49 @@ void main() {
       'event': <String, Object?>{'name': 'e', 'context': <String, Object?>{}},
     });
   });
+
+  test('an argument named with the empty string has a setter name', () {
+    expect(setterName(''), 'set');
+    const LibraryName main = LibraryName(<String>['main']);
+    final TemplateRegistry registry = TemplateRegistry()
+      ..setPrimitiveLibrary(
+        coreLibrary,
+        const _Primitives(<String, Map<String, Object?>>{
+          'Button': <String, Object?>{
+            'args': <String, Object?>{
+              'label': 'string',
+              'onPressed': 'handler',
+            },
+          },
+        }),
+      )
+      ..setTemplateLibrary(
+        main,
+        const RemoteWidgetLibrary(
+          <Import>[Import(coreLibrary)],
+          <WidgetDeclaration>[
+            WidgetDeclaration(
+              'Bad',
+              null,
+              ConstructorCall('Button', <String, Object>{
+                'label': ArgsReference(<Object>['']),
+                'onPressed': ArgsReference(<Object>['onTap']),
+              }),
+              exported: true,
+            ),
+          ],
+        ),
+      );
+    expect(() => templateInterfaces(registry, main), returnsNormally);
+  });
+}
+
+class _Primitives extends PrimitiveLibrary {
+  const _Primitives(this.widgetMeta);
+
+  @override
+  Iterable<String> get widgetNames => widgetMeta.keys;
+
+  @override
+  final Map<String, Map<String, Object?>> widgetMeta;
 }

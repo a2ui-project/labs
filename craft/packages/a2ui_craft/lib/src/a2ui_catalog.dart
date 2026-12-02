@@ -19,7 +19,7 @@ import 'template_registry.dart';
 
 /// How a template uses one of its arguments, which decides the shape of the
 /// matching property in its A2UI catalog schema (see the
-/// `craft_a2ui_integration` blueprint, requirement 1).
+/// `craft_a2ui_integration` blueprint, requirement 2).
 enum ArgKind {
   /// Fired as a handler: an A2UI `Action`.
   action,
@@ -71,9 +71,10 @@ const Set<String> reservedArgs = <String>{
 
 /// The two-way setter that A2UI supplies next to a path-bound [arg]: `set`
 /// followed by [arg] with its first letter in upper case (`value` →
-/// `setValue`).
-String setterName(String arg) =>
-    'set${arg.substring(0, 1).toUpperCase()}${arg.substring(1)}';
+/// `setValue`). An argument read from a binary blob may be named `''`.
+String setterName(String arg) => arg.isEmpty
+    ? 'set'
+    : 'set${arg.substring(0, 1).toUpperCase()}${arg.substring(1)}';
 
 /// What an A2UI renderer offers a template as a catalog component: the
 /// properties it takes and whether it takes `@checks`.
