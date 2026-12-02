@@ -53,20 +53,30 @@ void main() {
       return decodeLibraryBlob(blob).widgets.single.root as Switch;
     }
 
-    test('an integer and a double that is not exactly it stay distinct', () {
-      // 2^53 + 1 == 2^53.0 in Dart, because the integer rounds to the double.
-      final Switch value = decodeSwitch(
-        '9007199254740993: A(), 9007199254740992.0: B()',
-      );
-      expect(value.outputs, hasLength(2));
-      expect(value.outputs.keys.toList(), <Object?>[
-        9007199254740993,
-        9007199254740992.0,
-      ]);
-      expect(value.outputs.keys.last, isA<double>());
-      expect((value.outputs[9007199254740993]! as ConstructorCall).name, 'A');
-      expect((value.outputs[9007199254740992.0]! as ConstructorCall).name, 'B');
-    });
+    test(
+      'an integer and a double that is not exactly it stay distinct',
+      () {
+        // 2^53 + 1 == 2^53.0 in Dart, because the integer rounds to the
+        // double. Parsed, as dart2js rejects the literal.
+        final int twoTo53Plus1 = int.parse('9007199254740993');
+        final Switch value = decodeSwitch(
+          '9007199254740993: A(), 9007199254740992.0: B()',
+        );
+        expect(value.outputs, hasLength(2));
+        expect(value.outputs.keys.toList(), <Object?>[
+          twoTo53Plus1,
+          9007199254740992.0,
+        ]);
+        expect(value.outputs.keys.last, isA<double>());
+        expect((value.outputs[twoTo53Plus1]! as ConstructorCall).name, 'A');
+        expect(
+          (value.outputs[9007199254740992.0]! as ConstructorCall).name,
+          'B',
+        );
+      },
+      // JavaScript numbers cannot hold 2^53 + 1.
+      testOn: 'vm',
+    );
 
     test('an integer and a double that is exactly it are the same case', () {
       final Switch value = decodeSwitch('9007199254740992: A(), 1: B()');
