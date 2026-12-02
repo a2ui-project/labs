@@ -904,9 +904,13 @@ class _Pass {
     }
   }
 
-  void _step() {
-    if (firing case final _Firing firing) return firing._step();
-    _steps += 1;
+  void _step() => _charge(1);
+
+  /// Counts [steps] more steps of this pass's budget, or, in a firing, of
+  /// the firing's.
+  void _charge(int steps) {
+    if (firing case final _Firing firing) return firing._step(steps);
+    _steps += steps;
     if (_steps > limits.maxSteps) {
       throw _Stop(
         ExpansionErrorKind.stepsExceeded,
@@ -1431,13 +1435,19 @@ class _Pass {
       case FunctionCall(:final String key):
         final LocalFunction function = registry.functionsFor(env.library)[key]!;
         checkCallArguments(call, function.arguments.keys.toSet());
-        return invokeFunction(key, function, <String, Object>{
-          for (final MapEntry<String, Object?> a in call.arguments.entries)
-            a.key: _values(
-              eval(a.value, env),
-              'The argument ${a.key} of ${call.name}',
-            ),
-        }, limits);
+        return invokeFunction(
+          key,
+          function,
+          <String, Object>{
+            for (final MapEntry<String, Object?> a in call.arguments.entries)
+              a.key: _values(
+                eval(a.value, env),
+                'The argument ${a.key} of ${call.name}',
+              ),
+          },
+          limits,
+          charge: _charge,
+        );
       case UnknownCall():
         if (call.name == env.declaration ||
             call.name == '${env.library}::${env.declaration}') {
