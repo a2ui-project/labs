@@ -1645,3 +1645,87 @@
           - at: []
             widget: main::root
             value: {a: [[[{$: int, value: 1}]]], b: {$: int, value: 0}}
+- name: the_payloads_of_a_firing_share_one_step_budget
+  action: expand_template
+  features: [F-CRAFT-LIMIT-09]
+  description:
+    "The payloads that a firing evaluates (craft_runtime, requirement 14) take their steps from the
+    firing's budget of maxSteps (49), which each firing starts afresh. A setter value
+    [...for x in event.items: x] over n items takes 2n + 4 steps to evaluate (the list, the loop,
+    its input, one per item, then checking the list and each item is a value); each setter is also
+    one step, the 2 entries of the state map it copies, the value it replaces (1) and the n + 1
+    nodes it sets, and the list is one: 6n + 19 steps. With 10 items (79) the firing runs out:
+    stepsExceeded, and neither setter sets its state; with 5 items (49) both fit exactly."
+  limits: {maxSteps: 49}
+  libraries:
+    main: |
+      import core;
+      widget root { a: [], b: [] } = Button(onPressed: [
+        set state.a = [...for x in event.items: x],
+        set state.b = [...for x in event.items: x],
+      ]);
+  expect:
+    states: [{at: [], widget: main::root, value: {a: [], b: []}}]
+  steps:
+    - fire: [onPressed]
+      event_args: "{ items: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }"
+      expect:
+        fire_errors: [stepsExceeded]
+        states: [{at: [], widget: main::root, value: {a: [], b: []}}]
+    - fire: [onPressed]
+      event_args: "{ items: [1, 2, 3, 4, 5] }"
+      expect:
+        states:
+          [
+            {
+              at: [],
+              widget: main::root,
+              value:
+                {
+                  a:
+                    [
+                      {$: int, value: 1},
+                      {$: int, value: 2},
+                      {$: int, value: 3},
+                      {$: int, value: 4},
+                      {$: int, value: 5},
+                    ],
+                  b:
+                    [
+                      {$: int, value: 1},
+                      {$: int, value: 2},
+                      {$: int, value: 3},
+                      {$: int, value: 4},
+                      {$: int, value: 5},
+                    ],
+                },
+            },
+          ]
+- name: payloads_are_evaluated_as_deep_as_they_are_written
+  action: expand_template
+  features: [F-CRAFT-LIMIT-09]
+  description:
+    "A payload evaluated when its handler fires is evaluated at the depth it would have at expansion:
+    with maxDepth 5, the setters are 3 deep (the Button 2), their values 4 and the values' arguments
+    5, so the inner add's arguments (6) fail with the firing error depthExceeded; the control one
+    level shallower sets its state."
+  limits: {maxDepth: 5}
+  libraries:
+    main: |
+      import core;
+      widget root { v: 0 } = Button(
+        onA: set state.v = add(a: event.x, b: add(a: 1, b: 1)),
+        onB: set state.v = add(a: event.x, b: 1),
+      );
+  expect:
+    states: [{at: [], widget: main::root, value: {v: {$: int, value: 0}}}]
+  steps:
+    - fire: [onA]
+      event_args: "{ x: 1 }"
+      expect:
+        fire_errors: [depthExceeded]
+        states: [{at: [], widget: main::root, value: {v: {$: int, value: 0}}}]
+    - fire: [onB]
+      event_args: "{ x: 1 }"
+      expect:
+        states: [{at: [], widget: main::root, value: {v: {$: int, value: 2}}}]

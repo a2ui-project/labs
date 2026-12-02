@@ -851,3 +851,234 @@
             name: Text
             args:
               text: "a\r\nb"
+
+# --- 7. Event argument references --------------------------------------------
+
+- name: event_reference_in_a_setter_value
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "event followed by .part in a setter's value is an event argument reference."
+  source: |
+    import core;
+    widget Search { q: "" } = TextInput(value: state.q, onChanged: set state.q = event.value);
+  expect:
+    library:
+      imports: [core]
+      widgets:
+        - name: Search
+          state: {q: ""}
+          root:
+            $: call
+            name: TextInput
+            args:
+              value: {$: stateRef, parts: [q]}
+              onChanged:
+                $: setState
+                target: {$: stateRef, parts: [q]}
+                value: {$: eventRef, parts: [value]}
+- name: event_references_in_call_and_event_arguments
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "Event argument references in the arguments of call and of an event handler, with identifier, integer and string parts, at any depth of the payload; event followed by a string is still an event handler (control)."
+  source: |
+    widget root = Slider(
+      onChanged: call args.onValue { value: event.value, first: [event.items.0] },
+      onEnd: event "end" { at: add(a: event."x y", b: 1) },
+      onStart: event "start" { at: 0 },
+    );
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: root
+          root:
+            $: call
+            name: Slider
+            args:
+              onChanged:
+                $: call
+                name: call
+                args:
+                  handler: {$: argsRef, parts: [onValue]}
+                  arguments:
+                    value: {$: eventRef, parts: [value]}
+                    first:
+                      - $: eventRef
+                        parts: [items, 0]
+              onEnd:
+                $: event
+                name: end
+                args:
+                  at:
+                    $: call
+                    name: add
+                    args:
+                      a: {$: eventRef, parts: ["x y"]}
+                      b: {$: int, value: 1}
+              onStart:
+                $: event
+                name: start
+                args:
+                  at: {$: int, value: 0}
+- name: event_reference_in_a_switch_of_a_setter_value
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "An event argument reference may be a switch input, key or value inside a payload."
+  source: |
+    widget W { n: 0 } = Stepper(onStep: set state.n = switch event.direction { "up": add(a: state.n, b: 1), default: event.n });
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: W
+          state: {"n": {$: int, value: 0}}
+          root:
+            $: call
+            name: Stepper
+            args:
+              onStep:
+                $: setState
+                target: {$: stateRef, parts: [n]}
+                value:
+                  $: switch
+                  input: {$: eventRef, parts: [direction]}
+                  cases:
+                    - key: up
+                      value:
+                        $: call
+                        name: add
+                        args:
+                          a: {$: stateRef, parts: [n]}
+                          b: {$: int, value: 1}
+                    - default: true
+                      value: {$: eventRef, parts: [n]}
+- name: event_reference_in_a_let_bound_handler
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "A let binding whose value is a whole setter may read event in the setter's value; the binding is substituted at its use."
+  source: |
+    widget W { q: "" } = let onChanged = set state.q = event.value in TextInput(onChanged: onChanged);
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: W
+          state: {q: ""}
+          root:
+            $: call
+            name: TextInput
+            args:
+              onChanged:
+                $: setState
+                target: {$: stateRef, parts: [q]}
+                value: {$: eventRef, parts: [value]}
+- name: event_reference_after_a_nested_handler_in_a_payload
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "A handler nested in a payload does not end the payload: an event argument reference after it, in the same arguments map, still parses."
+  source: |
+    widget root = Button(onPressed: event "e" { h: call args.x {}, v: event.v });
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: root
+          root:
+            $: call
+            name: Button
+            args:
+              onPressed:
+                $: event
+                name: e
+                args:
+                  h:
+                    $: call
+                    name: call
+                    args:
+                      handler: {$: argsRef, parts: [x]}
+                      arguments: {}
+                  v: {$: eventRef, parts: [v]}
+- name: event_reference_anywhere_inside_a_payload
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "Everything inside a payload is in it, also the handler of a call nested there: call event.h {} in a setter's value parses (craft_runtime fails it when fired, since a setter's value must be a value)."
+  source: |
+    widget W { a: 0 } = Button(onPressed: set state.a = call event.h {});
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: W
+          state: {a: {$: int, value: 0}}
+          root:
+            $: call
+            name: Button
+            args:
+              onPressed:
+                $: setState
+                target: {$: stateRef, parts: [a]}
+                value:
+                  $: call
+                  name: call
+                  args:
+                    handler: {$: eventRef, parts: [h]}
+                    arguments: {}
+- name: event_reference_outside_a_payload_is_rejected
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "An event argument reference in a widget argument, outside any handler's payload, is rejected at the event token."
+  source: |
+    widget root = Column(children: [
+      Text(text: event.value),
+    ]);
+  expect:
+    error:
+      line: 2
+- name: event_reference_as_the_handler_of_call_is_rejected
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "The handler of call is no payload (it is evaluated at expansion), so an event argument reference there is rejected."
+  source: |
+    widget root = Button(
+      onPressed: call switch event.kind { default: args.h } {},
+    );
+  expect:
+    error:
+      line: 2
+- name: event_reference_in_a_let_value_is_rejected
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "A let binding's value is parsed where it is written, outside any payload, so a bare event argument reference there is rejected even when the binding is used in a payload."
+  source: |
+    widget W { q: "" } =
+      let v = event.value in TextInput(onChanged: set state.q = v);
+  expect:
+    error:
+      line: 2
+- name: event_without_a_part_or_name_is_rejected
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "event alone, followed by neither .part nor an event name, is rejected, also in a payload."
+  source: |
+    widget W { q: "" } = TextInput(onChanged: set state.q = event);
+  expect:
+    error:
+      line: 1
+- name: event_reference_in_initial_state_is_rejected
+  action: parse_library
+  features: [F-CRAFT-TEXT-07]
+  description: "Initial state is a data value, so an event argument reference there is rejected."
+  source: |
+    widget W { q: event.value } = Text(text: state.q);
+  expect:
+    error:
+      line: 1
+- name: event_reference_is_rejected_in_a_data_file
+  action: parse_data
+  features: [F-CRAFT-TEXT-07]
+  description: "A data file has no references, so an event argument reference in one is rejected."
+  source: |
+    { value: event.value }
+  expect:
+    error:
+      line: 1

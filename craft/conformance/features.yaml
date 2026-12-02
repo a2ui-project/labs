@@ -53,6 +53,12 @@
   blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#6-line-breaks
   claimedBy:
     - dart-craft
+- id: F-CRAFT-TEXT-07
+  title: "Text Format: event argument references"
+  specAnchor: blueprints/features/craft_text_format.blueprint.md#7-event-argument-references
+  blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#7-event-argument-references
+  claimedBy:
+    - dart-craft
 - id: F-CRAFT-NAMES-01
   title: "Libraries and Names: qualified names"
   specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#1-qualified-names
@@ -447,6 +453,12 @@
   title: "Runtime: updates"
   specAnchor: blueprints/features/craft_runtime.blueprint.md#13-updates
   blueprintAnchor: blueprints/features/craft_runtime.blueprint.md#13-updates
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-RT-14
+  title: "Runtime: event arguments"
+  specAnchor: blueprints/features/craft_runtime.blueprint.md#14-event-arguments
+  blueprintAnchor: blueprints/features/craft_runtime.blueprint.md#14-event-arguments
   claimedBy:
     - dart-craft
 - id: F-CRAFT-A2UI-01

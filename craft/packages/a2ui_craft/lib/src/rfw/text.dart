@@ -2844,6 +2844,20 @@ class _Parser {
 
   final List<String> _loopIdentifiers = <String>[];
 
+  /// Whether a handler's payload is being read: a setter's value or the
+  /// arguments of `call` or `event`, where `event.<parts>` may be read.
+  bool _inPayload = false;
+
+  T _payload<T>(T Function() read) {
+    final bool outer = _inPayload;
+    _inPayload = true;
+    try {
+      return read();
+    } finally {
+      _inPayload = outer;
+    }
+  }
+
   /// The `let` bindings of the declaration being read, by name.
   final Map<String, Object> _letValues = <String, Object>{};
 
@@ -3110,9 +3124,13 @@ class _Parser {
           widgetBuilderScope: widgetBuilderScope,
           extended: true,
         );
-        final DynamicMap arguments = _nested(
-          () =>
-              _readMap(widgetBuilderScope: widgetBuilderScope, extended: true),
+        final DynamicMap arguments = _payload(
+          () => _nested(
+            () => _readMap(
+              widgetBuilderScope: widgetBuilderScope,
+              extended: true,
+            ),
+          ),
         );
         return _withSourceRange(
           ConstructorCall('call', <String, Object?>{
@@ -3124,11 +3142,29 @@ class _Parser {
       }
       if (identifier == 'event') {
         final SourceLocation? start = _getSourceLocation();
+        final _Token eventToken = _source.current;
         _advance();
+        if (_foundSymbol(_SymbolToken.dot)) {
+          if (!_inPayload) {
+            throw ParserException._fromToken(
+              'event.<parts> can only be read in the value of a setter or '
+              'the arguments of call or event, which are evaluated when the '
+              'handler fires',
+              eventToken,
+            );
+          }
+          return _withSourceRange(EventArgReference(_readParts()), start);
+        }
+        final String name = _readString();
         return _withSourceRange(
           EventHandler(
-            _readString(),
-            _readMap(widgetBuilderScope: widgetBuilderScope, extended: true),
+            name,
+            _payload(
+              () => _readMap(
+                widgetBuilderScope: widgetBuilderScope,
+                extended: true,
+              ),
+            ),
           ),
           start,
         );
@@ -3173,9 +3209,11 @@ class _Parser {
           innerStart,
         );
         _expectSymbol(_SymbolToken.equals);
-        final Object value = _readValue(
-          widgetBuilderScope: widgetBuilderScope,
-          extended: true,
+        final Object value = _payload(
+          () => _readValue(
+            widgetBuilderScope: widgetBuilderScope,
+            extended: true,
+          ),
         );
         return _withSourceRange(SetStateHandler(stateReference, value), start);
       }

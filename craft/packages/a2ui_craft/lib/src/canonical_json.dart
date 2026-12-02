@@ -114,6 +114,7 @@ Object? canonicalValue(Object? node) {
     StateReference() => _reference('stateRef', node.parts),
     ThemeReference() => _reference('themeRef', node.parts),
     MediaReference() => _reference('mediaRef', node.parts),
+    EventArgReference() => _reference('eventRef', node.parts),
     _ => throw ArgumentError.value(
       node,
       'node',
