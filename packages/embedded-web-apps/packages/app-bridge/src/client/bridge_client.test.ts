@@ -156,4 +156,38 @@ describe('BridgeClient', () => {
     expect(((await afterDispose) as BridgeError).code).toBe(BridgeErrorCode.InternalError);
     expect(host.received).toHaveLength(1);
   });
+
+  it('clears the timeout timer and pending entry if postMessage or onTraffic throws synchronously', async () => {
+    vi.useFakeTimers();
+    const events = new EventTarget();
+    const failingPeer = {
+      postMessage() {
+        throw new DOMException('Could not clone function', 'DataCloneError');
+      },
+    };
+    const client = new BridgeClient(
+      failingPeer,
+      events as unknown as {
+        addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+        removeEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+      },
+    );
+
+    const err = await client.request('data/set', {path: '/a', value: () => {}}, 5000).catch(e => e);
+    expect(err).toBeInstanceOf(DOMException);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const host = new FakeHost();
+    const throwingTrafficClient = new BridgeClient(host, host.events, () => {
+      throw new Error('traffic hook failed');
+    });
+    const trafficErr = await throwingTrafficClient
+      .request('data/get', {path: '/a'}, 5000)
+      .catch(e => e);
+    expect((trafficErr as Error).message).toBe('traffic hook failed');
+    expect(vi.getTimerCount()).toBe(0);
+
+    client.dispose();
+    throwingTrafficClient.dispose();
+  });
 });

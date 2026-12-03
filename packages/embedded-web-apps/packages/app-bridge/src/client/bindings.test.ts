@@ -188,11 +188,15 @@ describe('linkBindings', () => {
     expect(made).toEqual([]);
   });
 
-  it('does not rewrite import snippets inside inline string literals', () => {
+  it('does not rewrite import snippets inside inline strings or multiline template literals', () => {
     const code = [
       'const help = "Use import from \'a2ui:bindings\'";',
       'const example = "Try import { fake } from \'a2ui:bindings\'";',
-      'export default function App() { return help + example; }',
+      'const semi = "Tip; import { stop } from \'a2ui:bindings\'";',
+      'const doc = `',
+      "  import { templated } from 'a2ui:bindings';",
+      '`;',
+      'export default function App() { return help + example + semi + doc; }',
     ].join('\n');
 
     expect(bindingNames(code)).toEqual([]);
@@ -201,7 +205,7 @@ describe('linkBindings', () => {
     expect(made).toEqual([]);
   });
 
-  it('preserves matched specifier quotes and leading indentation on multiline files', () => {
+  it('preserves matched specifier quotes and leading indentation while leaving strings intact', () => {
     const code = [
       'const a = 1;',
       "  import { go } from 'a2ui:bindings';",
@@ -216,8 +220,42 @@ describe('linkBindings', () => {
         'const a = 1;',
         "  import { go } from 'blob:o\\'clock';",
         'const help = "Use import from \'a2ui:bindings\'";',
-        "const semi = \"Tip; import { stop } from 'blob:o\\'clock'\";",
+        'const semi = "Tip; import { stop } from \'a2ui:bindings\'";',
       ].join('\n'),
+    );
+  });
+
+  it('strips comments inside import lists and handles semicolon-free preceding exports', () => {
+    const code = [
+      'export const config = {a: 1}',
+      'import {',
+      '  // line comment before binding',
+      '  estimateTravelTime,',
+      '  /* block comment */ formatCurrency as money,',
+      "} from 'a2ui:bindings'",
+      'export {go} from "a2ui:bindings"',
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual(['estimateTravelTime', 'formatCurrency', 'go']);
+    const {linked} = link(code);
+    expect(linked).toContain(`} from '${BLOB}'`);
+    expect(linked).toContain(`export {go} from "${BLOB}"`);
+    expect(linked).toContain('export const config = {a: 1}');
+  });
+
+  it('finds namespace members inside template interpolations and handles regexes and division', () => {
+    const code = [
+      'const re = /"import"/g;',
+      'const ratio = a / b / c;',
+      "import * as fns from 'a2ui:bindings';",
+      "const out = `import { fake } from 'a2ui:bindings' ${fns.formatCurrency({value: ratio})}`;",
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual(['formatCurrency']);
+    const {linked} = link(code);
+    expect(linked).toContain(`import * as fns from '${BLOB}';`);
+    expect(linked).toContain(
+      "`import { fake } from 'a2ui:bindings' ${fns.formatCurrency({value: ratio})}`",
     );
   });
 });

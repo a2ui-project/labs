@@ -103,6 +103,22 @@ export function cspViolationMessage(directive: string, blockedUri: string): stri
 
 const FORBIDDEN_LOG_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
+function toLoggableObject(value: object, depth: number): unknown {
+  if (depth >= 3) {
+    return Array.isArray(value) ? '[…]' : '{…}';
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map(item => toLoggable(item, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value).slice(0, 50)) {
+    if (!FORBIDDEN_LOG_KEYS.has(key)) {
+      out[key] = toLoggable(item, depth + 1);
+    }
+  }
+  return out;
+}
+
 /** Makes a logged value JSON-safe and small, dropping prototype-pollution keys. */
 export function toLoggable(value: unknown, depth = 0): unknown {
   if (value instanceof Error) {
@@ -117,20 +133,7 @@ export function toLoggable(value: unknown, depth = 0): unknown {
   if (typeof value !== 'object') {
     return String(value);
   }
-  if (depth >= 3) {
-    return Array.isArray(value) ? '[…]' : '{…}';
-  }
-  if (Array.isArray(value)) {
-    return value.slice(0, 50).map(item => toLoggable(item, depth + 1));
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value).slice(0, 50)) {
-    if (FORBIDDEN_LOG_KEYS.has(key)) {
-      continue;
-    }
-    out[key] = toLoggable(item, depth + 1);
-  }
-  return out;
+  return toLoggableObject(value, depth);
 }
 
 const LEVELS = ['debug', 'info', 'warn', 'error'] as const;

@@ -44,7 +44,7 @@ sequenceDiagram
 
 ## 3. Methods
 
-All `params` and `result` values are JSON objects. Paths are JSON pointers: an absolute path (`/loan/rate`) addresses the surface data model, and a relative path (`rate`) resolves against the component's data context, as A2UI `@path` bindings do.
+All `params` and `result` values are JSON objects. Receivers MUST ignore unknown fields in `params` and `result` objects so additive fields stay backwards-compatible. Paths are JSON pointers: an absolute path (`/loan/rate`) addresses the surface data model, and a relative path (`rate`) resolves against the component's data context, as A2UI `@path` bindings do.
 
 ### 3.1. `app/initialize` (app to host, request)
 
@@ -64,7 +64,7 @@ Result:
 | `theme`           | `{colorScheme, cssVars, fontFaces?}` | `colorScheme` is `"light"` or `"dark"`; `cssVars` maps each `--a2ui-*` custom property name to its computed value on the host element. `fontFaces` lists the faces of the theme fonts as `{family, src, weight?, style?}`, where `src` is a CSS `src` value such as `url(data:font/woff2;base64,...) format("woff2")`; the frame cannot see the page's `@font-face` rules, so without them a theme font falls back to a system font. |
 | `containerSize`   | `{width, height}`                    | Size of the frame in CSS pixels.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `dataSnapshot`    | `{[path]: value}`                    | Current value of every requested path the allowlist permits. A path with no value is omitted.                                                                                                                                                                                                                                                                                                                                        |
-| `deniedPaths`     | string[]                             | Requested paths the allowlist refused.                                                                                                                                                                                                                                                                                                                                                                                               |
+| `deniedPaths`     | string[]                             | Requested paths the host refused (outside `dataPaths` or containing a forbidden segment from section 8).                                                                                                                                                                                                                                                                                                                             |
 
 The host MUST subscribe to every permitted requested path as if the app had sent `data/subscribe`, so changes made between the snapshot and the app's first render reach the app. The runtime MUST seed its store with `dataSnapshot` before the first render, so initial reads return real values on the first paint.
 
@@ -76,7 +76,7 @@ Params `{path}`. Result `{value}`; `value` is absent when the path holds nothing
 
 ### 3.3. `data/set` (app to host, request)
 
-Params `{path, value, seq}`. `seq` is a positive integer that increases with every write the session sends (across all paths). Result `{seq, value}`, where `value` is the value at `path` after the write.
+Params `{path, value, seq?}`. `seq` is an optional non-negative integer echoed in the result (defaulting to `0` when omitted); runtimes typically increment it with every write across all paths to correlate acknowledgements. Result `{seq, value}`, where `value` is the value at `path` after the write.
 
 1. The host MUST apply writes in the order it receives them. `postMessage` preserves order, so this is the order the app sent them.
 2. A write whose value equals the current value (by JSON structural equality) MUST succeed without touching the data model.
@@ -141,7 +141,7 @@ Params `{phase, message, stack?, line?, column?, blockedUri?, directive?}`. `pha
 5. `bridge`: a bridge request failed (the runtime also rejects the caller's promise).
 6. `csp`: the frame's content security policy blocked a request or a load, for example a `fetch` or a script from a CDN. `blockedUri` is what was blocked (a URL, `inline` or `eval`) and `directive` the directive that blocked it. The runtime reports each distinct violation once, and at most 5 per second.
 
-The runtime SHOULD show an error card in the frame for `compile`, `load` and `render`. The host MUST log every `ui/error` and SHOULD surface it to the page.
+The runtime SHOULD show an error card in the frame for `compile`, `load` and `render`. The host MUST log every accepted `ui/error` (within the rate limit of section 8) and SHOULD surface it to the page.
 
 ### 3.11. `ui/log` (app to host, notification)
 
@@ -223,10 +223,12 @@ The agent wrote the app, so it needs to learn when the app fails. For a `ui/erro
 
 ## 8. Limits
 
-1. The host MUST check every message from the app with `validateMessagePayload` from `@a2ui/sandbox`: at most 64 KB serialized, at most 10 levels of nesting, and no `__proto__`, `constructor` or `prototype` keys. A request that fails gets error `-32001`; a notification that fails is dropped and logged.
-2. Path segments MUST NOT be `__proto__`, `constructor` or `prototype` (after JSON pointer unescaping); the host answers `-32602`.
-3. Host-to-app messages have no size limit, since the host trusts its own data model.
-4. `ui/resize` heights are clamped by `FrameSizing`; `ui/log` and `ui/error` are rate limited to 50 messages per second per frame, and the host drops the rest.
+1. The host MUST check every message from the app with `validateMessagePayload` from `@a2ui/sandbox` (at most 64 KB serialized, at most 10 levels of nesting, and no `__proto__`, `constructor` or `prototype` keys) and MUST reject non-JSON structured-clone values (`ArrayBuffer`, `Blob`, `Map`, `Set`, `Date`, `RegExp`, typed arrays, `BigInt`, non-finite numbers such as `NaN` and `Infinity`, and functions). A request that fails gets error `-32001`; a notification that fails is dropped and logged.
+2. Path segments MUST NOT be `__proto__`, `constructor` or `prototype` (after JSON pointer unescaping); the host answers `-32602` on `data/*` requests and lists such paths in `deniedPaths` on `app/initialize`.
+3. A session MAY hold at most 256 active subscribed paths (`data/subscribe` and `app/initialize`). Exceeding this limit fails with error `-32001`.
+4. Host-to-app messages have no size limit, since the host trusts its own data model.
+5. `ui/resize` heights are clamped by `FrameSizing`; `ui/log` and `ui/error` are each independently rate limited to 50 messages per second per frame, and the host drops the rest.
+6. Receivers MUST ignore unknown fields in `params` and `result` objects.
 
 ## 9. Modules available to the app
 
@@ -240,3 +242,8 @@ Framework-specific runtimes (such as a React runtime) add their own framework mo
 ## 10. Versioning
 
 Runtimes are served under a versioned directory whose files have content hashes in their names. The catalog version pins the runtime major version, so the agent prompt, type declarations and host agree. A breaking change to this protocol increments `protocolVersion` and the catalog version together.
+
+## 11. Security considerations
+
+1. **Page-wide user activation:** `navigator.userActivation.isActive` applies to the whole host page rather than to one embedded frame. A click or key press anywhere in the host page or in another frame temporarily activates `action/dispatch` for every embedded app on that page. Hosts MUST therefore treat the default-deny `actions` allowlist (section 4) and the per-frame rate limit (section 3.7) as the primary authorization boundary, and transient user activation as defense-in-depth against unattended background dispatches.
+2. **Advisory proxy-ready and render telemetry:** Because the outer proxy forwards messages from the untrusted inner frame, an app can post a forged `a2ui_sandbox_proxy_ready` envelope or fabricated `ui/rendered` timings. Hosts MUST treat `ready` and `rendered` events as advisory observability telemetry and MUST NOT use them for security decisions. Resetting the bridge session on `a2ui_sandbox_proxy_ready` only tears down that frame's own subscriptions and pending requests, so spoofing it cannot escalate privileges.

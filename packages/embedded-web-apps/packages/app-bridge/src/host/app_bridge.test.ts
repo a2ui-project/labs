@@ -27,6 +27,7 @@ import {
   createFrameTransport,
   MAX_ACTIONS_PER_SECOND,
   MAX_DIAGNOSTICS_PER_SECOND,
+  MAX_SUBSCRIPTIONS,
   type AppBridgeEvent,
   type AppBridgeProps,
   type AppBridgeTransport,
@@ -537,20 +538,224 @@ describe('AppBridge', () => {
     });
   });
 
-  it('rate-limits ui/log and ui/error notifications to MAX_DIAGNOSTICS_PER_SECOND', () => {
+  it('rate-limits ui/log and ui/error notifications independently to MAX_DIAGNOSTICS_PER_SECOND', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     for (let i = 0; i < MAX_DIAGNOSTICS_PER_SECOND + 10; i++) {
       transport.fromApp({jsonrpc: '2.0', method: 'ui/log', params: {level: 'info', args: [i]}});
     }
     expect(events.filter(e => e.type === 'log')).toHaveLength(MAX_DIAGNOSTICS_PER_SECOND);
 
+    // Exhausting ui/log in the same second must not suppress ui/error notifications.
+    for (let i = 0; i < MAX_DIAGNOSTICS_PER_SECOND + 5; i++) {
+      transport.fromApp({
+        jsonrpc: '2.0',
+        method: 'ui/error',
+        params: {phase: 'runtime', message: `e${i}`},
+      });
+    }
+    expect(events.filter(e => e.type === 'error')).toHaveLength(MAX_DIAGNOSTICS_PER_SECOND);
+
     clock += 1000;
+    transport.fromApp({jsonrpc: '2.0', method: 'ui/log', params: {level: 'info', args: ['next']}});
     transport.fromApp({
       jsonrpc: '2.0',
       method: 'ui/error',
-      params: {phase: 'runtime', message: 'e'},
+      params: {phase: 'runtime', message: 'next'},
     });
-    expect(events.filter(e => e.type === 'error')).toHaveLength(1);
+    expect(events.filter(e => e.type === 'log')).toHaveLength(MAX_DIAGNOSTICS_PER_SECOND + 1);
+    expect(events.filter(e => e.type === 'error')).toHaveLength(MAX_DIAGNOSTICS_PER_SECOND + 1);
+  });
+
+  it('suppresses replies for in-flight async requests settling after dispose', async () => {
+    props = {functions: ['slowOk', 'slowFail']};
+    let resolveOk!: (value: unknown) => void;
+    let rejectFail!: (error: Error) => void;
+    host.functions.set(
+      'slowOk',
+      () =>
+        new Promise(resolve => {
+          resolveOk = resolve;
+        }),
+    );
+    host.functions.set(
+      'slowFail',
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFail = reject;
+        }),
+    );
+    await initialize();
+
+    transport.fromApp({jsonrpc: '2.0', id: 2, method: 'function/call', params: {name: 'slowOk'}});
+    transport.fromApp({jsonrpc: '2.0', id: 3, method: 'function/call', params: {name: 'slowFail'}});
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const sentBeforeDispose = transport.sent.length;
+    bridge.dispose();
+    resolveOk('late result');
+    rejectFail(new Error('late error'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(transport.sent).toHaveLength(sentBeforeDispose);
+  });
+
+  it('resets subscriptions and in-flight requests on proxy ready or valid re-initialize', async () => {
+    props = {dataPaths: ['/loan'], functions: ['slow']};
+    let resolveSlow!: (value: unknown) => void;
+    host.functions.set(
+      'slow',
+      () =>
+        new Promise(resolve => {
+          resolveSlow = resolve;
+        }),
+    );
+    await initialize(['/loan/rate']);
+    expect(host.subscriberCount).toBe(1);
+
+    // Start an in-flight request with id 2, then reload via a new app/initialize.
+    transport.fromApp({jsonrpc: '2.0', id: 2, method: 'function/call', params: {name: 'slow'}});
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const reinit = await transport.request(10, APP_INITIALIZE_METHOD, {
+      protocolVersion: BRIDGE_PROTOCOL_VERSION,
+      paths: ['/loan/principal'],
+    });
+    expect(reinit['result']).toMatchObject({dataSnapshot: {'/loan/principal': 250000}});
+    expect(host.subscriberCount).toBe(1);
+
+    // Resolving the pre-reload request must not emit a reply for id 2.
+    resolveSlow('stale');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(transport.sent.some(m => m['id'] === 2)).toBe(false);
+
+    // A malformed re-initialize must not tear down the active session.
+    const badReinit = await transport.request(11, APP_INITIALIZE_METHOD, {protocolVersion: '99'});
+    expect((badReinit['error'] as {code: number}).code).toBe(AppBridgeErrorCode.InvalidParams);
+    expect(host.subscriberCount).toBe(1);
+
+    // Proxy ready resets the session and drops subscriptions.
+    transport.fromApp({type: 'a2ui_sandbox_proxy_ready'});
+    expect(host.subscriberCount).toBe(0);
+    const afterProxyReady = await transport.request(12, 'data/get', {path: '/loan/principal'});
+    expect((afterProxyReady['error'] as {code: number}).code).toBe(
+      AppBridgeErrorCode.NotInitialized,
+    );
+  });
+
+  it('refreshes entry.last on data/get and data/subscribe after temporary dataPaths revocation', async () => {
+    props = {dataPaths: ['/loan']};
+    await initialize(['/loan/rate', '/loan/principal']);
+
+    props = {dataPaths: []};
+    host.setData('/loan/rate', 7);
+    host.setData('/loan/principal', 300000);
+    expect(transport.notifications('data/changed')).toEqual([]);
+
+    props = {dataPaths: ['/loan']};
+    const got = await transport.request(2, 'data/get', {path: '/loan/rate'});
+    const sub = await transport.request(3, 'data/subscribe', {path: '/loan/principal'});
+    expect(got['result']).toEqual({value: 7});
+    expect(sub['result']).toEqual({value: 300000});
+
+    // Returning to the original values must now be pushed because entry.last was refreshed.
+    host.setData('/loan/rate', 5);
+    host.setData('/loan/principal', 250000);
+    expect(transport.notifications('data/changed').map(m => m['params'])).toEqual([
+      {path: '/loan/rate', value: 5},
+      {path: '/loan/principal', value: 250000},
+    ]);
+  });
+
+  it('caps active subscriptions per session at MAX_SUBSCRIPTIONS and cleans up on initialize failure', async () => {
+    props = {dataPaths: ['/items']};
+    const tooMany = Array.from({length: MAX_SUBSCRIPTIONS + 1}, (_, i) => `/items/p${i}`);
+    const failedInit = await initialize(tooMany);
+    expect((failedInit['error'] as {code: number}).code).toBe(AppBridgeErrorCode.PayloadRejected);
+    expect(host.subscriberCount).toBe(0);
+
+    await initialize();
+    for (let i = 0; i < MAX_SUBSCRIPTIONS; i++) {
+      const res = await transport.request(100 + i, 'data/subscribe', {path: `/items/p${i}`});
+      expect(res['error']).toBeUndefined();
+    }
+    expect(host.subscriberCount).toBe(MAX_SUBSCRIPTIONS);
+
+    // Re-subscribing an existing path still succeeds at the cap.
+    const dup = await transport.request(1000, 'data/subscribe', {path: '/items/p0'});
+    expect(dup['error']).toBeUndefined();
+    expect(host.subscriberCount).toBe(MAX_SUBSCRIPTIONS);
+
+    // Adding one more distinct path fails with PayloadRejected.
+    const overflow = await transport.request(1001, 'data/subscribe', {path: '/items/overflow'});
+    expect((overflow['error'] as {code: number}).code).toBe(AppBridgeErrorCode.PayloadRejected);
+
+    // Unsubscribing frees a slot for a new subscription.
+    await transport.request(1002, 'data/unsubscribe', {path: '/items/p0'});
+    const replacement = await transport.request(1003, 'data/subscribe', {path: '/items/overflow'});
+    expect(replacement['error']).toBeUndefined();
+  });
+
+  it('rejects non-JSON structured-clone values in requests and notifications', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await initialize();
+
+    const nonJsonPayloads = [
+      new ArrayBuffer(16),
+      new Blob(['hello']),
+      new Map([['a', 1]]),
+      new Set([1]),
+      new Date(0),
+      Number.NaN,
+    ];
+    for (let i = 0; i < nonJsonPayloads.length; i++) {
+      const res = await transport.request(20 + i, 'data/set', {
+        path: '/loan/rate',
+        value: nonJsonPayloads[i],
+        seq: i + 1,
+      });
+      expect((res['error'] as {code: number}).code).toBe(AppBridgeErrorCode.PayloadRejected);
+    }
+
+    transport.fromApp({
+      jsonrpc: '2.0',
+      method: 'ui/log',
+      params: {level: 'info', args: [new Map([['k', 'v']])]},
+    });
+    expect(events.filter(e => e.type === 'log')).toEqual([]);
+    expect(denials()).toHaveLength(nonJsonPayloads.length + 1);
+  });
+
+  it('supports duplicate data/subscribe, omitted or zero seq, value: null, and forbidden paths in initialize', async () => {
+    props = {dataPaths: ['/loan']};
+    const init = await initialize(['/loan/rate', '/loan/__proto__/x']);
+    expect(init['result']).toMatchObject({
+      dataSnapshot: {'/loan/rate': 5},
+      deniedPaths: ['/loan/__proto__/x'],
+    });
+    expect(denials()).toEqual([
+      expect.objectContaining({
+        reason: 'payload',
+        method: APP_INITIALIZE_METHOD,
+        target: '/loan/__proto__/x',
+        code: AppBridgeErrorCode.InvalidParams,
+      }),
+    ]);
+
+    await transport.request(2, 'data/subscribe', {path: '/loan/rate'});
+    await transport.request(3, 'data/subscribe', {path: '/loan/rate'});
+    expect(host.subscriberCount).toBe(1);
+
+    const omittedSeq = await transport.request(4, 'data/set', {path: '/loan/rate', value: 6});
+    const zeroSeq = await transport.request(5, 'data/set', {path: '/loan/rate', value: 7, seq: 0});
+    const nullWrite = await transport.request(6, 'data/set', {
+      path: '/loan/rate',
+      value: null,
+      seq: 1,
+    });
+    expect(omittedSeq['result']).toEqual({seq: 0, value: 6});
+    expect(zeroSeq['result']).toEqual({seq: 0, value: 7});
+    expect(nullWrite['result']).toEqual({seq: 1, value: null});
+    expect(host.getData('/loan/rate')).toBeNull();
   });
 
   it('drops oversized notifications silently after reporting a payload denial', () => {

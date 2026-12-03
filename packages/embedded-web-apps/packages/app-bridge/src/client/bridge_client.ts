@@ -131,7 +131,13 @@ export class BridgeClient {
         );
       }, timeoutMs);
       this.pending.set(id, {resolve: value => resolve(value as R), reject, timer});
-      this.post({jsonrpc: '2.0', id, method, params});
+      try {
+        this.post({jsonrpc: '2.0', id, method, params});
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(error);
+      }
     });
   }
 
@@ -179,22 +185,30 @@ export class BridgeClient {
     }
     this.onTraffic?.({direction: 'in', message: data});
     if (typeof data['method'] === 'string') {
-      if (data['id'] !== undefined) {
-        // The host never sends requests in version 1 of the protocol.
-        this.post({
-          jsonrpc: '2.0',
-          id: data['id'],
-          error: {
-            code: BridgeErrorCode.MethodNotFound,
-            message: `Unknown method ${data['method']}`,
-          },
-        });
-        return;
-      }
-      const handler = this.handlers.get(data['method']);
-      handler?.(isRecord(data['params']) ? data['params'] : {});
+      this.handleIncomingMethod(data, data['method']);
       return;
     }
+    this.handleResponse(data);
+  }
+
+  private handleIncomingMethod(data: Record<string, unknown>, method: string): void {
+    if (data['id'] !== undefined) {
+      // The host never sends requests in version 1 of the protocol.
+      this.post({
+        jsonrpc: '2.0',
+        id: data['id'],
+        error: {
+          code: BridgeErrorCode.MethodNotFound,
+          message: `Unknown method ${method}`,
+        },
+      });
+      return;
+    }
+    const handler = this.handlers.get(method);
+    handler?.(isRecord(data['params']) ? data['params'] : {});
+  }
+
+  private handleResponse(data: Record<string, unknown>): void {
     const id = data['id'];
     if (typeof id !== 'number') {
       return;

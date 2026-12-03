@@ -58,11 +58,14 @@ export const AppBridgeErrorCode = {
   ActionNotAllowed: -32017,
 } as const;
 
-/** Most `ui/log` and `ui/error` notifications accepted per second (section 8). */
+/** Most `ui/log` or `ui/error` notifications accepted per second per channel (section 8). */
 export const MAX_DIAGNOSTICS_PER_SECOND = 50;
 
 /** Most `action/dispatch` requests accepted per second (section 3.7). */
 export const MAX_ACTIONS_PER_SECOND = 5;
+
+/** Most active data subscriptions allowed per session (section 8). */
+export const MAX_SUBSCRIPTIONS = 256;
 
 /** Timings of `ui/rendered`, in milliseconds since the app document's time origin. */
 export interface AppTimings {
@@ -272,6 +275,54 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isPlainObject(value: object): boolean {
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto === null || proto === Object.prototype) {
+    return true;
+  }
+  return (
+    Object.getPrototypeOf(proto) === null &&
+    Object.prototype.toString.call(value) === '[object Object]'
+  );
+}
+
+/** Rejects non-JSON structured-clone values (for example `ArrayBuffer`, `Blob`, `Map`, `Set`, `NaN`). */
+function findNonJsonPayload(value: unknown): string | undefined {
+  if (
+    value === undefined ||
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
+    return undefined;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? undefined : `Non-JSON number (${String(value)})`;
+  }
+  if (typeof value !== 'object') {
+    return `Non-JSON value of type ${typeof value}`;
+  }
+  if (!Array.isArray(value) && !isPlainObject(value)) {
+    return `Non-JSON object (${Object.prototype.toString.call(value)})`;
+  }
+  const children = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
+  for (const child of children) {
+    const bad = findNonJsonPayload(child);
+    if (bad) {
+      return bad;
+    }
+  }
+  return undefined;
+}
+
+function validateIncomingPayload(message: Record<string, unknown>): string | undefined {
+  const security = validateMessagePayload(message);
+  if (!security.valid) {
+    return security.reason;
+  }
+  return findNonJsonPayload(message);
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -285,25 +336,48 @@ function valueField(value: unknown): {value?: unknown} {
   return value === undefined ? {} : {value};
 }
 
+function optionalFiniteNumber(raw: Record<string, unknown>, key: string): number | undefined {
+  const value = raw[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function optionalString(raw: Record<string, unknown>, key: string): string | undefined {
+  const value = raw[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
 function readTimings(raw: unknown): AppTimings {
   if (!isRecord(raw)) {
     return {};
   }
-  const num = (key: string): number | undefined => {
-    const value = raw[key];
-    return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-  };
-  const runtimeReady = num('runtimeReady');
-  const initialized = num('initialized');
-  const compiled = num('compiled');
-  const rendered = num('rendered');
-  const transpileMs = num('transpileMs');
+  const runtimeReady = optionalFiniteNumber(raw, 'runtimeReady');
+  const initialized = optionalFiniteNumber(raw, 'initialized');
+  const compiled = optionalFiniteNumber(raw, 'compiled');
+  const rendered = optionalFiniteNumber(raw, 'rendered');
+  const transpileMs = optionalFiniteNumber(raw, 'transpileMs');
   return {
     ...(runtimeReady !== undefined ? {runtimeReady} : {}),
     ...(initialized !== undefined ? {initialized} : {}),
     ...(compiled !== undefined ? {compiled} : {}),
     ...(rendered !== undefined ? {rendered} : {}),
     ...(transpileMs !== undefined ? {transpileMs} : {}),
+  };
+}
+
+function readAppError(params: Record<string, unknown>): AppError {
+  const stack = optionalString(params, 'stack');
+  const line = optionalFiniteNumber(params, 'line');
+  const column = optionalFiniteNumber(params, 'column');
+  const blockedUri = optionalString(params, 'blockedUri');
+  const directive = optionalString(params, 'directive');
+  return {
+    phase: optionalString(params, 'phase') ?? 'runtime',
+    message: optionalString(params, 'message') ?? 'Unknown error',
+    ...(stack !== undefined ? {stack} : {}),
+    ...(line !== undefined ? {line} : {}),
+    ...(column !== undefined ? {column} : {}),
+    ...(blockedUri !== undefined ? {blockedUri} : {}),
+    ...(directive !== undefined ? {directive} : {}),
   };
 }
 
@@ -321,13 +395,15 @@ export class AppBridge {
   private writingPath: string | null = null;
   private readyAt: number;
   private readonly now: () => number;
-  private readonly diagnosticsLimiter: RateLimiter;
+  private readonly errorLimiter: RateLimiter;
+  private readonly logLimiter: RateLimiter;
   private readonly actionsLimiter: RateLimiter;
 
   constructor(private readonly options: AppBridgeOptions) {
     this.now = options.now ?? (() => performance.now());
     this.readyAt = this.now();
-    this.diagnosticsLimiter = new RateLimiter(MAX_DIAGNOSTICS_PER_SECOND, this.now);
+    this.errorLimiter = new RateLimiter(MAX_DIAGNOSTICS_PER_SECOND, this.now);
+    this.logLimiter = new RateLimiter(MAX_DIAGNOSTICS_PER_SECOND, this.now);
     this.actionsLimiter = new RateLimiter(MAX_ACTIONS_PER_SECOND, this.now);
   }
 
@@ -343,14 +419,26 @@ export class AppBridge {
 
   /** Stops listening and unsubscribes from every path. */
   dispose(): void {
-    this.sessionId++;
     this.stopListening?.();
     this.stopListening = null;
-    this.initialized = false;
+    this.resetSession();
+  }
+
+  private clearSubscriptions(): void {
     for (const {subscription} of this.subscriptions.values()) {
       subscription.unsubscribe();
     }
     this.subscriptions.clear();
+  }
+
+  private resetSession(): void {
+    this.sessionId++;
+    this.initialized = false;
+    this.clearSubscriptions();
+  }
+
+  private isActiveSession(activeSession: number): boolean {
+    return this.stopListening !== null && this.sessionId === activeSession;
   }
 
   /** Sends `theme/changed`, once the app is initialized. */
@@ -362,6 +450,7 @@ export class AppBridge {
 
   private handleMessage(message: unknown): void {
     if (isSandboxProxyReadyMessage(message, 'a2ui')) {
+      this.resetSession();
       this.readyAt = this.now();
       this.emit({type: 'ready', time: this.readyAt});
       return;
@@ -375,22 +464,40 @@ export class AppBridge {
     const {id, method} = message;
     const hasRequestId = typeof id === 'string' || typeof id === 'number';
     const isRequest = typeof method === 'string' && hasRequestId;
-    const security = validateMessagePayload(message);
-    if (!security.valid) {
-      console.warn(`${LOG_PREFIX} Message rejected:`, security.reason);
-      const reason = `Message rejected: ${security.reason}`;
-      this.emitDenied({
-        reason: 'payload',
-        ...(typeof method === 'string' ? {method} : {}),
-        code: AppBridgeErrorCode.PayloadRejected,
-        message: reason,
-      });
-      if (isRequest) {
-        this.sendError(id as string | number, AppBridgeErrorCode.PayloadRejected, reason);
-      }
+    const payloadError = validateIncomingPayload(message);
+    if (payloadError !== undefined) {
+      this.rejectPayload(payloadError, method, isRequest ? (id as string | number) : undefined);
       return;
     }
     this.emit({type: 'message', direction: 'in', message, time: this.now()});
+    this.routeJsonRpcMessage(message, id, method, hasRequestId, isRequest);
+  }
+
+  private rejectPayload(
+    failureReason: string,
+    method: unknown,
+    requestId: string | number | undefined,
+  ): void {
+    console.warn(`${LOG_PREFIX} Message rejected:`, failureReason);
+    const reason = `Message rejected: ${failureReason}`;
+    this.emitDenied({
+      reason: 'payload',
+      ...(typeof method === 'string' ? {method} : {}),
+      code: AppBridgeErrorCode.PayloadRejected,
+      message: reason,
+    });
+    if (requestId !== undefined) {
+      this.sendError(requestId, AppBridgeErrorCode.PayloadRejected, reason);
+    }
+  }
+
+  private routeJsonRpcMessage(
+    message: Record<string, unknown>,
+    id: unknown,
+    method: unknown,
+    hasRequestId: boolean,
+    isRequest: boolean,
+  ): void {
     if ('method' in message && typeof method !== 'string') {
       if (hasRequestId) {
         this.sendError(
@@ -413,41 +520,46 @@ export class AppBridge {
   }
 
   private handleRequest(request: JsonRpcRequest): void {
+    if (
+      request.method === APP_INITIALIZE_METHOD &&
+      this.initialized &&
+      request.params['protocolVersion'] === BRIDGE_PROTOCOL_VERSION
+    ) {
+      this.resetSession();
+    }
     const activeSession = this.sessionId;
     Promise.resolve()
-      .then(() => {
-        if (!this.stopListening || this.sessionId !== activeSession) {
-          return undefined;
-        }
-        return this.dispatchRequest(request);
-      })
+      .then(() => (this.isActiveSession(activeSession) ? this.dispatchRequest(request) : undefined))
       .then(
         result => {
-          if (result !== undefined && this.stopListening && this.sessionId === activeSession) {
+          if (result !== undefined && this.isActiveSession(activeSession)) {
             this.send({jsonrpc: '2.0', id: request.id, result});
           }
         },
         (error: unknown) => {
-          if (!this.stopListening || this.sessionId !== activeSession) {
-            return;
-          }
-          if (error instanceof RequestDenied) {
-            this.emitDenied({
-              reason: error.reason,
-              method: request.method,
-              ...(error.target === undefined ? {} : {target: error.target}),
-              code: error.code,
-              message: error.message,
-            });
-          }
-          if (error instanceof RequestError) {
-            this.sendError(request.id, error.code, error.message, error.data);
-          } else {
-            console.error(`${LOG_PREFIX} ${request.method} failed:`, error);
-            this.sendError(request.id, AppBridgeErrorCode.InternalError, errorMessage(error));
+          if (this.isActiveSession(activeSession)) {
+            this.handleRequestError(request, error);
           }
         },
       );
+  }
+
+  private handleRequestError(request: JsonRpcRequest, error: unknown): void {
+    if (error instanceof RequestDenied) {
+      this.emitDenied({
+        reason: error.reason,
+        method: request.method,
+        ...(error.target === undefined ? {} : {target: error.target}),
+        code: error.code,
+        message: error.message,
+      });
+    }
+    if (error instanceof RequestError) {
+      this.sendError(request.id, error.code, error.message, error.data);
+      return;
+    }
+    console.error(`${LOG_PREFIX} ${request.method} failed:`, error);
+    this.sendError(request.id, AppBridgeErrorCode.InternalError, errorMessage(error));
   }
 
   private async dispatchRequest(request: JsonRpcRequest): Promise<Record<string, unknown>> {
@@ -463,7 +575,7 @@ export class AppBridge {
     }
     switch (method) {
       case 'data/get':
-        return valueField(this.options.host.getData(this.checkedPath(params)));
+        return this.getData(params);
       case 'data/set':
         return this.setData(params);
       case 'data/subscribe':
@@ -483,6 +595,16 @@ export class AppBridge {
     }
   }
 
+  private getData(params: Record<string, unknown>): Record<string, unknown> {
+    const path = this.checkedPath(params);
+    const value = snapshot(this.options.host.getData(path));
+    const entry = this.subscriptions.get(path);
+    if (entry) {
+      entry.last = value;
+    }
+    return valueField(value);
+  }
+
   private initialize(params: Record<string, unknown>): Record<string, unknown> {
     if (params['protocolVersion'] !== BRIDGE_PROTOCOL_VERSION) {
       throw new RequestError(
@@ -496,33 +618,38 @@ export class AppBridge {
     const {dataPaths} = this.options.getProps();
     const dataSnapshot: Record<string, unknown> = {};
     const deniedPaths: string[] = [];
-    for (const path of requested) {
-      if (hasForbiddenSegment(path)) {
-        deniedPaths.push(path);
-        this.emitDenied({
-          reason: 'payload',
-          method: APP_INITIALIZE_METHOD,
-          target: path,
-          code: AppBridgeErrorCode.InvalidParams,
-          message: `Path ${path} has a forbidden segment.`,
-        });
-        continue;
+    try {
+      for (const path of requested) {
+        if (hasForbiddenSegment(path)) {
+          deniedPaths.push(path);
+          this.emitDenied({
+            reason: 'payload',
+            method: APP_INITIALIZE_METHOD,
+            target: path,
+            code: AppBridgeErrorCode.InvalidParams,
+            message: `Path ${path} has a forbidden segment.`,
+          });
+          continue;
+        }
+        if (!isPathAllowed(path, dataPaths)) {
+          deniedPaths.push(path);
+          this.emitDenied({
+            reason: 'path',
+            method: APP_INITIALIZE_METHOD,
+            target: path,
+            code: AppBridgeErrorCode.PathNotAllowed,
+            message: `Path ${path} is not in the app's dataPaths.`,
+          });
+          continue;
+        }
+        const value = this.subscribe(path);
+        if (value !== undefined) {
+          dataSnapshot[path] = value;
+        }
       }
-      if (!isPathAllowed(path, dataPaths)) {
-        deniedPaths.push(path);
-        this.emitDenied({
-          reason: 'path',
-          method: APP_INITIALIZE_METHOD,
-          target: path,
-          code: AppBridgeErrorCode.PathNotAllowed,
-          message: `Path ${path} is not in the app's dataPaths.`,
-        });
-        continue;
-      }
-      const value = this.subscribe(path);
-      if (value !== undefined) {
-        dataSnapshot[path] = value;
-      }
+    } catch (error) {
+      this.clearSubscriptions();
+      throw error;
     }
     this.initialized = true;
     return {
@@ -568,8 +695,18 @@ export class AppBridge {
   /** Subscribes to `path` once per session and returns its current value. */
   private subscribe(path: string): unknown {
     const value = snapshot(this.options.host.getData(path));
-    if (this.subscriptions.has(path)) {
+    const existing = this.subscriptions.get(path);
+    if (existing) {
+      existing.last = value;
       return value;
+    }
+    if (this.subscriptions.size >= MAX_SUBSCRIPTIONS) {
+      throw new RequestDenied(
+        'payload',
+        AppBridgeErrorCode.PayloadRejected,
+        `Too many subscriptions: at most ${MAX_SUBSCRIPTIONS} per session.`,
+        path,
+      );
     }
     const entry: PathSubscription = {
       last: value,
@@ -709,57 +846,55 @@ export class AppBridge {
 
   private handleNotification(method: string, params: Record<string, unknown>): void {
     switch (method) {
-      case 'ui/rendered': {
-        const timings = readTimings(params['timings']);
-        this.emit({
-          type: 'rendered',
-          timings,
-          frameReadyToRenderedMs: Math.round(this.now() - this.readyAt),
-        });
+      case 'ui/rendered':
+        this.handleRenderedNotification(params);
         return;
-      }
-      case 'ui/resize': {
-        const height = params['height'];
-        const width = params['width'];
-        if (typeof height === 'number' && Number.isFinite(height)) {
-          this.options.onResize?.(
-            height,
-            typeof width === 'number' && Number.isFinite(width) ? width : undefined,
-          );
-        }
+      case 'ui/resize':
+        this.handleResizeNotification(params);
         return;
-      }
-      case 'ui/error': {
-        if (!this.diagnosticsLimiter.allow()) {
-          return;
-        }
-        const line = params['line'];
-        const column = params['column'];
-        const error: AppError = {
-          phase: typeof params['phase'] === 'string' ? params['phase'] : 'runtime',
-          message: typeof params['message'] === 'string' ? params['message'] : 'Unknown error',
-          ...(typeof params['stack'] === 'string' ? {stack: params['stack']} : {}),
-          ...(typeof line === 'number' && Number.isFinite(line) ? {line} : {}),
-          ...(typeof column === 'number' && Number.isFinite(column) ? {column} : {}),
-          ...(typeof params['blockedUri'] === 'string' ? {blockedUri: params['blockedUri']} : {}),
-          ...(typeof params['directive'] === 'string' ? {directive: params['directive']} : {}),
-        };
-        console.warn(`${LOG_PREFIX} App error (${error.phase}):`, error.message);
-        this.emit({type: 'error', error});
+      case 'ui/error':
+        this.handleErrorNotification(params);
         return;
-      }
-      case 'ui/log': {
-        if (!this.diagnosticsLimiter.allow()) {
-          return;
-        }
-        const level = typeof params['level'] === 'string' ? params['level'] : 'info';
-        const args = Array.isArray(params['args']) ? params['args'] : [];
-        this.emit({type: 'log', level, args});
+      case 'ui/log':
+        this.handleLogNotification(params);
         return;
-      }
       default:
         return;
     }
+  }
+
+  private handleRenderedNotification(params: Record<string, unknown>): void {
+    const timings = readTimings(params['timings']);
+    this.emit({
+      type: 'rendered',
+      timings,
+      frameReadyToRenderedMs: Math.round(this.now() - this.readyAt),
+    });
+  }
+
+  private handleResizeNotification(params: Record<string, unknown>): void {
+    const height = optionalFiniteNumber(params, 'height');
+    if (height !== undefined) {
+      this.options.onResize?.(height, optionalFiniteNumber(params, 'width'));
+    }
+  }
+
+  private handleErrorNotification(params: Record<string, unknown>): void {
+    if (!this.errorLimiter.allow()) {
+      return;
+    }
+    const error = readAppError(params);
+    console.warn(`${LOG_PREFIX} App error (${error.phase}):`, error.message);
+    this.emit({type: 'error', error});
+  }
+
+  private handleLogNotification(params: Record<string, unknown>): void {
+    if (!this.logLimiter.allow()) {
+      return;
+    }
+    const level = optionalString(params, 'level') ?? 'info';
+    const args = Array.isArray(params['args']) ? params['args'] : [];
+    this.emit({type: 'log', level, args});
   }
 
   private sendError(

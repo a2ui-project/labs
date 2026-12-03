@@ -75,7 +75,7 @@ export class AppFrameHost implements FrameHost {
   }
 
   /** The catalog whose invoker runs `name`; see the class comment for the order. */
-  resolveCatalog(name: string): InvokableCatalog | undefined {
+  private resolveCatalog(name: string): InvokableCatalog | undefined {
     const own = this.context.componentModel.catalog as InvokableCatalog | undefined;
     const surface = this.context.dataContext.surface;
     const fallback = (surface?.defaultCatalog as InvokableCatalog | undefined) ?? own;
