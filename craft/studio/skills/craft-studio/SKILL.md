@@ -74,7 +74,14 @@ light` (sizes: `compact`, `medium`, `expanded` or a width such as
    right. For many edits, run `craft-studio watch <dir>` in the background:
    it checks and renders again on every save and prints one JSON line per
    version.
-6. **Know what the agent sees**: `craft-studio schema <dir>` prints each
+6. **Show the human**: start `craft-studio preview <dir> --json` once, in
+   the background; it prints `{"url", "localUrl", "port"}` when serving
+   (default `http://127.0.0.1:8130/`) and reloads on every save. When their
+   browser is on another machine, use `--remote` and give them the full URL
+   with its `?token=`, or have them forward the port with `ssh -L`. Never
+   write a proxy or port forwarder of your own. Stop it with Ctrl-C (or by
+   ending the process you started; leave previews you didn't start alone).
+7. **Know what the agent sees**: `craft-studio schema <dir>` prints each
    component's A2UI schema, which the engine derives from how the template
    uses its arguments.
 
@@ -82,7 +89,7 @@ light` (sizes: `compact`, `medium`, `expanded` or a width such as
 
 - Don't claim a template works without a clean check and a look at the
   renders.
-- Renders are static: buttons don't respond. Show other local states with
+- Renders and the preview are static: buttons don't respond. Show other local states with
   `$state`.
 - The files are the source of truth: don't commit render output
   (`.craft-studio/` is ignored by the `.gitignore` that `init` writes).

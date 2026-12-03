@@ -263,6 +263,49 @@ void main() {
     }
   });
 
+  test('preview serves the project until stopped', () async {
+    await craftStudio(<String>['init', project]);
+    expect(
+      (await craftStudio(<String>[
+        'preview',
+        project,
+        '--host',
+        '0.0.0.0',
+      ])).exitCode,
+      64,
+    );
+    final Process preview = await Process.start('dart', <String>[
+      'run',
+      _cli,
+      'preview',
+      project,
+      '--port',
+      '0',
+      '--json',
+      '--sizes',
+      'compact',
+    ]);
+    try {
+      final String line = await preview.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first;
+      final Map<String, Object?> json =
+          jsonDecode(line) as Map<String, Object?>;
+      expect(json['url'], 'http://127.0.0.1:${json['port']}/');
+      expect(json['localUrl'], json['url']);
+      final HttpClient client = HttpClient();
+      final HttpClientResponse page = await (await client.getUrl(
+        Uri.parse(json['url']! as String),
+      )).close();
+      expect(page.statusCode, 200);
+      client.close();
+    } finally {
+      preview.kill(ProcessSignal.sigint);
+      expect(await preview.exitCode.timeout(const Duration(seconds: 30)), 0);
+    }
+  });
+
   test('schema prints the component schemas the engine derives', () async {
     await craftStudio(<String>['init', project]);
     final ProcessResult schema = await craftStudio(<String>['schema', project]);
