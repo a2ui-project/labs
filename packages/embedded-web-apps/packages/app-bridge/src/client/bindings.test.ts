@@ -187,4 +187,37 @@ describe('linkBindings', () => {
     expect(linked).toBe('const label = "a2ui:bindings";\nexport default 1;');
     expect(made).toEqual([]);
   });
+
+  it('does not rewrite import snippets inside inline string literals', () => {
+    const code = [
+      'const help = "Use import from \'a2ui:bindings\'";',
+      'const example = "Try import { fake } from \'a2ui:bindings\'";',
+      'export default function App() { return help + example; }',
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual([]);
+    const {linked, made} = link(code);
+    expect(linked).toBe(code);
+    expect(made).toEqual([]);
+  });
+
+  it('preserves matched specifier quotes and leading indentation on multiline files', () => {
+    const code = [
+      'const a = 1;',
+      "  import { go } from 'a2ui:bindings';",
+      'const help = "Use import from \'a2ui:bindings\'";',
+      'const semi = "Tip; import { stop } from \'a2ui:bindings\'";',
+    ].join('\n');
+
+    const linked = linkBindings(code, () => "blob:o'clock");
+
+    expect(linked).toBe(
+      [
+        'const a = 1;',
+        "  import { go } from 'blob:o\\'clock';",
+        'const help = "Use import from \'a2ui:bindings\'";',
+        "const semi = \"Tip; import { stop } from 'blob:o\\'clock'\";",
+      ].join('\n'),
+    );
+  });
 });
