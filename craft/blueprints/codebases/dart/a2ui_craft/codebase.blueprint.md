@@ -7,6 +7,7 @@ implemented_features:
   craft_libraries_and_names: null
   craft_binary_format: null
   craft_language_extensions: null
+  craft_functions: null
 local_development:
   test_command: 'dart test'
   lint_command: 'dart analyze --fatal-infos'
@@ -23,11 +24,14 @@ The Dart implementation of the framework-independent part of the Craft engine (`
 - **Language extensions**: also in `lib/src/rfw/text.dart`. The parser reads `absent`, `call`, `...if` and `let` straight into existing nodes (calls, loops and switches, and the bound values), so the model and the binary format are unchanged. `NameResolver` never resolves the names `absent` and `call` to a widget, and lists standard functions with those names only bare.
 - **Binary format**: `lib/src/rfw/binary.dart`, forked from RFW 2.0.0 like the text format. It writes the Craft signatures, version header and declaration flags, decodes RFW blobs as version 0, skips extension values, and reports every decoding error as a `BlobFormatException` with a `BlobErrorKind` and a byte offset.
 - **Name resolution**: `lib/src/name_resolution.dart`. `NameResolver` applies the `craft_libraries_and_names` rules over a live map of registered libraries (template libraries and `PrimitiveLibrary` implementations provided by framework adapters) and caches results until `invalidate`.
+- **Functions**: `lib/src/functions.dart` defines a function (`LocalFunction`: parameters with a `FunctionArgType` and an implementation), the `FunctionRegistry` of standard and host functions, which checks host keys, and the value helpers the functions share (equality, exact number comparison, number display). `lib/src/standard_functions.dart` holds the standard functions. `lib/src/evaluator.dart` evaluates the values that need no runtime (literals, lists, maps, `absent`, args/data/state references, function calls), tells function calls from widget calls with `NameResolver`, and reports every failure as an `EvaluationException` with an `EvaluationErrorKind`.
 - **Canonical JSON form**: `lib/src/canonical_json.dart`, used by the conformance harness.
 - **Conformance harness** (`dart-craft`): `test/conformance/conformance_harness.dart` loads each suite of `conformance/craft/`, runs every case with the handler of its `action` (handlers shared by several suites are in `parse_cases.dart` and `resolution_cases.dart`), fails a case with an unknown action or key, and writes an executed-case manifest when `A2UI_CONFORMANCE_MANIFEST_DIR` is set. `suite_registry.dart` names the test file of each suite.
 
 ## **Local Technical Decisions & Overrides**
 
+- **Deep nesting**: until the `craft_limits` feature lands, deeply nested input (for example a data blob of about 90 KB holding 10,000 nested lists, or an equally deep source or expression) overflows the stack in the text parser, the binary decoder and the evaluator.
+- **Numbers on the web**: compiled with dart2js, every number is a JavaScript number (a double), and a whole one is also an `int`, so integers and doubles cannot be told apart and integers are exact only up to 2^53 in magnitude. There the standard functions follow the double rules of `craft_functions` wherever they differ from the integer rules: `add`, `subtract` and `multiply` give absent only for a result that is not finite, `round`, `floor` and `ceil` give absent outside the 64-bit range, `abs` never gives absent, a number displays as a double does, and comparisons compare the doubles, which is exact. The canonical JSON form gives every whole number the integer form, so the conformance cases that tell integers from doubles or need integers beyond 2^53 are skipped there (`test/conformance/js_skips.dart`). Compiled with dart2wasm, numbers behave as on the VM.
 - **Pinned commits**: `module_blueprint_commit` and the commits in `implemented_features` are filled in after the PR that adds them merges, because the repository squashes PRs and the final commit isn't known before (see "Blueprint commits" in the Craft README).
 
 ## **Validation & Execution Recipes**
@@ -35,4 +39,5 @@ The Dart implementation of the framework-independent part of the Craft engine (`
 - **Test execution**: `dart test` runs RFW's own tests, the unit tests and the shared conformance cases in `conformance/craft/`.
 - **Static analysis**: `dart analyze --fatal-infos`.
 - **Web compilation**: CI compiles a small program that imports the package with `dart compile js` and `dart compile wasm` (see `.github/workflows/presubmit-craft.yml`).
+- **JavaScript tests**: `dart test -p node` runs the unit and conformance tests compiled with dart2js, in Node.js (the harness reads the suites through Node's `fs` module); CI runs it too.
 - **Formatting**: `dart format .`.

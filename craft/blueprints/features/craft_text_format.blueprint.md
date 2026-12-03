@@ -23,6 +23,7 @@ The format is the RFW 2.0.0 text format plus three kinds of reference: theme ref
 - A rejection MUST report the source position (line and column) where it was detected.
 - Data files keep RFW's data syntax: a theme, media or symbol reference in a data file MUST be rejected, like the other references.
 - As in RFW, a reference used as a switch case key never duplicates another key, even one written the same way: a switch with two cases keyed `theme.a`, two keyed `media.w` or two keyed `A.b` MUST parse, keeping both cases in source order.
+- These requirements hold for sources nested within the engine's limits; how an engine treats deeper nesting is defined by the `craft_limits` feature (see the module blueprint).
 
 ### **2. Theme references**
 
