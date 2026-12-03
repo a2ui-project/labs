@@ -293,6 +293,275 @@ void main() {
     });
   });
 
+  group('one firing does bounded work', () {
+    // Each source replicates a handler 4^levels times through templates that
+    // pass it on four times, in a few steps and source lines.
+    String replicate(String name, String argument, int levels, String leaf) {
+      final StringBuffer source = StringBuffer();
+      for (int i = 0; i < levels; i += 1) {
+        final String next = i == levels - 1 ? leaf : '$name${i + 1}';
+        final String a = 'args.$argument';
+        source.writeln('widget $name$i = $next($argument: [$a, $a, $a, $a]);');
+      }
+      return source.toString();
+    }
+
+    const Timeout timeout = Timeout(Duration(seconds: 60));
+    const Duration quick = Duration(seconds: 10);
+
+    test('repeated setters on a large payload cannot cause quadratic work in '
+        'fire()', () {
+      // Small limits so the test runs fast while demonstrating
+      // O(maxNodes^2) work: X0..X2 builds a 4^3 = 64-leaf (85-node) list;
+      // U0..U2 repeats the setter 64 times. With maxNodes: 200, the
+      // expansion must not succeed and then copy ~64 * 85 nodes in fire().
+      const String source = '''
+import core;
+widget S { v: 0 } = X0(x: [0, 0, 0, 0]);
+widget X0 = X1(x: [args.x, args.x, args.x, args.x]);
+widget X1 = X2(x: [args.x, args.x, args.x, args.x]);
+widget X2 = U0(s: set state.v = args.x);
+widget U0 = U1(s: [args.s, args.s, args.s, args.s]);
+widget U1 = U2(s: [args.s, args.s, args.s, args.s]);
+widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
+''';
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(source, limits: CraftLimits(maxNodes: 200, maxSteps: 500)),
+        library: _main,
+        widget: 'S',
+      );
+      final Expansion expansion = runtime.expand();
+      final List<FireError> fireErrors = expansion.errors.isEmpty
+          ? runtime
+                .fire((expansion.root as WidgetNode).arguments['onPressed']!)
+                .errors
+          : const <FireError>[];
+      expect(expansion.errors.isNotEmpty || fireErrors.isNotEmpty, isTrue);
+    });
+
+    test('setters of a large value count it at each place', () {
+      // 4^7 = 16,384 setters of a 21,845-node list: 1.4 billion nodes
+      // copied by one firing if a setter were one node.
+      final String source =
+          'import core;\n'
+          'widget S { v: 0 } = X0(x: [0, 0, 0, 0]);\n'
+          '${replicate('X', 'x', 6, 'Y')}'
+          'widget Y = U0(s: set state.v = args.x);\n'
+          '${replicate('U', 's', 7, 'Button')}';
+      final Stopwatch watch = Stopwatch()..start();
+      final Expansion expansion = CraftRuntime(
+        _registry(source.replaceFirst('Button(s:', 'Button(onPressed:')),
+        library: _main,
+        widget: 'S',
+      ).expand();
+      expect(
+        expansion.errors.single.node.kind,
+        ExpansionErrorKind.nodesExceeded,
+      );
+      expect(watch.elapsed, lessThan(quick));
+    }, timeout: timeout);
+
+    // Roots whose onPressed fires [setters] on a state of 2,000 items of 5
+    // nodes each (about 10,000 nodes) or more.
+    String items(int count) => <String>[
+      for (int i = 0; i < count; i += 1) '{ id: $i, a: "x", b: "y", c: false }',
+    ].join(', ');
+
+    FireResult fireRoot(CraftRuntime runtime, [int? child]) {
+      final Expansion expansion = runtime.expand();
+      expect(expansion.errors, isEmpty);
+      WidgetNode node = expansion.root as WidgetNode;
+      if (child != null) {
+        node =
+            (node.arguments['children']! as List<Object>)[child] as WidgetNode;
+      }
+      return runtime.fire(node.arguments['onPressed']!);
+    }
+
+    test('setters cost what they change, not the rest of the state', () {
+      // 12 setters on about 10,000 nodes, and 4 on about 30,000: each costs
+      // its copy of the state map and one node replaced and set.
+      for (final (int count, int setters) in <(int, int)>[
+        (2000, 12),
+        (6000, 4),
+      ]) {
+        final String fields = <String>[
+          for (int i = 0; i < setters; i += 1) 'f$i: ""',
+        ].join(', ');
+        final String fire = <String>[
+          for (int i = 0; i < setters; i += 1) 'set state.f$i = "saved"',
+        ].join(', ');
+        final CraftRuntime runtime = CraftRuntime(
+          _registry(
+            'import core;\n'
+            'widget S { items: [${items(count)}], $fields } = '
+            'Button(onPressed: [$fire]);',
+          ),
+          library: _main,
+          widget: 'S',
+        );
+        final FireResult result = fireRoot(runtime);
+        expect(result.errors, isEmpty);
+        expect(runtime.expand().states.single.value['f0'], 'saved');
+      }
+    });
+
+    test('many setters on a large state are no quadratic work', () {
+      // The first tap stores a 50,000-node list; the second fires 16,384
+      // setters of another key, which copied the whole state each before.
+      final String source =
+          'import core;\n'
+          'widget S { big: 0, x: 0 } = List(children: [\n'
+          '  Button(onPressed: set state.big = data.big),\n'
+          '  U0(s: set state.x = 1),\n'
+          ']);\n'
+          '${replicate('U', 's', 7, 'Button')}';
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(source.replaceFirst('Button(s:', 'Button(onPressed:')),
+        library: _main,
+        widget: 'S',
+        data: <String, Object?>{'big': List<int>.filled(49999, 0)},
+      );
+      expect(fireRoot(runtime, 0).errors, isEmpty);
+      final Stopwatch watch = Stopwatch()..start();
+      final FireResult result = fireRoot(runtime, 1);
+      expect(watch.elapsed, lessThan(quick));
+      expect(result.errors, isEmpty);
+      expect(runtime.expand().states.single.value['x'], 1);
+    }, timeout: timeout);
+
+    test('setters that copy a wide state map stop at maxSteps', () {
+      // 16,384 setters of one key of a 20,000-key map: each copies the map.
+      final String keys = <String>[
+        for (int i = 0; i < 20000; i += 1) 'k$i: 0',
+      ].join(', ');
+      final String source =
+          'import core;\n'
+          'widget S { $keys } = U0(s: set state.k0 = 1);\n'
+          '${replicate('U', 's', 7, 'Button')}';
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(source.replaceFirst('Button(s:', 'Button(onPressed:')),
+        library: _main,
+        widget: 'S',
+      );
+      final Stopwatch watch = Stopwatch()..start();
+      final FireResult result = fireRoot(runtime);
+      expect(watch.elapsed, lessThan(quick));
+      expect(result.errors.single.kind, FireErrorKind.stepsExceeded);
+      expect(result.stateChanged, isFalse);
+      expect(runtime.expand().states.single.value['k0'], 0);
+    }, timeout: timeout);
+
+    test('at the default limits a setter beyond maxNodes fails alone', () {
+      // Three taps each add 37,000 nodes; the third would give 111,003.
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(
+          'import core;\n'
+          'widget S { step: 0, a: 0, b: 0, c: 0 } = Button(\n'
+          '  onPressed: switch state.step {\n'
+          '    0: [set state.a = data.chunk, set state.step = 1],\n'
+          '    1: [set state.b = data.chunk, set state.step = 2],\n'
+          '    default: [set state.c = data.chunk, event "after" {}],\n'
+          '  },\n'
+          ');',
+        ),
+        library: _main,
+        widget: 'S',
+        data: <String, Object?>{'chunk': List<int>.filled(36999, 0)},
+      );
+      expect(fireRoot(runtime).errors, isEmpty);
+      expect(fireRoot(runtime).errors, isEmpty);
+      final FireResult third = fireRoot(runtime);
+      expect(third.errors.single.kind, FireErrorKind.nodesExceeded);
+      expect(third.events.single, isA<TemplateEvent>());
+    }, timeout: timeout);
+
+    test('a setter subtracts the value it replaces', () {
+      // The state reaches maxNodes (1,000) with a in the first tap, shrinks
+      // to 15 nodes in the second and reaches 1,000 again with b in the
+      // third, which only counts if the second subtracted the 986 nodes it
+      // replaced; the fourth would give 1,985.
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(
+          'import core;\n'
+          'widget S { a: 0, b: 0, step: 0, pad: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }'
+          ' = Button(\n'
+          '  onPressed: switch state.step {\n'
+          '    0: [set state.a = data.chunk, set state.step = 1],\n'
+          '    1: [set state.a = 0, set state.step = 2],\n'
+          '    2: [set state.b = data.chunk, set state.step = 3],\n'
+          '    default: set state.a = data.chunk,\n'
+          '  },\n'
+          ');',
+          limits: CraftLimits(maxNodes: 1000),
+        ),
+        library: _main,
+        widget: 'S',
+        data: <String, Object?>{'chunk': List<int>.filled(985, 0)},
+      );
+      for (int tap = 0; tap < 3; tap += 1) {
+        expect(fireRoot(runtime).errors, isEmpty, reason: 'tap $tap');
+      }
+      expect(runtime.expand().states.single.value['step'], 3);
+      expect(fireRoot(runtime).errors.single.kind, FireErrorKind.nodesExceeded);
+    });
+
+    test('instances share their initial state', () {
+      // 2,000 instances of a 90,001-node initial state: 180 million nodes
+      // copied by one expansion if each instance copied it.
+      final String zeros = List<String>.filled(90000, '0').join(', ');
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(
+          'import core;\n'
+          'widget root = List(children: [...for i in data.items: S()]);\n'
+          'widget S { l: [$zeros] } = Button(onPressed: set state.l.0 = 1);',
+        ),
+        library: _main,
+        widget: 'root',
+        data: <String, Object?>{'items': List<int>.filled(2000, 0)},
+      );
+      final Stopwatch watch = Stopwatch()..start();
+      final Expansion expansion = runtime.expand();
+      // About 0.1 s shared; seconds when each instance copies.
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+      expect(expansion.errors, isEmpty);
+      expect(expansion.states, hasLength(2000));
+      expect(fireRoot(runtime, 0).errors, isEmpty);
+      final List<ExpandedState> states = runtime.expand().states;
+      expect((states[0].value['l']! as List<Object>).first, 1);
+      expect((states[1].value['l']! as List<Object>).first, 0);
+    }, timeout: timeout);
+
+    test('events under a handler application with many arguments stop at '
+        'maxSteps', () {
+      // 4^7 = 16,384 events, each given the 10,000 arguments of the
+      // application around them: 163.8 million map entries in one firing's
+      // events without the budget.
+      final String arguments = <String>[
+        for (int i = 0; i < 10000; i += 1) 'k$i: 0',
+      ].join(', ');
+      final String source =
+          'import core;\n'
+          'widget S = H0(h: event "e" {});\n'
+          '${replicate('H', 'h', 7, 'A')}'
+          'widget A = Button(onPressed: call args.h {$arguments});\n';
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(source),
+        library: _main,
+        widget: 'S',
+      );
+      final Expansion expansion = runtime.expand();
+      expect(expansion.errors, isEmpty);
+      final Stopwatch watch = Stopwatch()..start();
+      final FireResult result = runtime.fire(
+        (expansion.root as WidgetNode).arguments['onPressed']!,
+      );
+      expect(watch.elapsed, lessThan(quick));
+      expect(result.errors.single.kind, FireErrorKind.stepsExceeded);
+      expect(result.events, isEmpty);
+    }, timeout: timeout);
+  });
+
   group('CraftLimits', () {
     test('limits must be positive and maxDepth at most the ceiling', () {
       expect(() => CraftLimits(maxSteps: 0), throwsArgumentError);

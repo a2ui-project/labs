@@ -12,7 +12,7 @@ date_added: 2026-11-21
 
 # **Limits Feature Blueprint**
 
-This document specifies the limits under which an engine loads and expands templates. Templates are untrusted by default, so every stage runs under limits: the text parser and the binary decoder on the size, nesting, node count and strings of what they read; the registry on each library; the evaluator and the runtime on the nesting of evaluation, the values they are given and compute, and the work and output of each expansion. Every limit has an engine default that a host can raise or lower.
+This document specifies the limits under which an engine loads and expands templates. Templates are untrusted by default, so every stage runs under limits: the text parser and the binary decoder on the size, nesting, node count and strings of what they read; the registry on each library; the evaluator and the runtime on the nesting of evaluation, the values they are given and compute, the work and output of each expansion, and the work of each firing. Every limit has an engine default that a host can raise or lower.
 
 Where a limit can be checked exactly when a library loads, it is checked there and the library is rejected. What depends on data (the cost of an expansion) is counted while expanding, and an expansion that runs out stops with one error node, a bounded placeholder, instead of a partial tree. No stage that reads a template or its input overflows the stack: each one stops at its depth limit first.
 
@@ -24,14 +24,14 @@ Where a limit can be checked exactly when a library loads, it is checked there a
 
 An engine MUST have these six limits, each a positive integer, with these defaults:
 
-| Limit             | Default   | What it bounds                                                           |
-| ----------------- | --------- | ------------------------------------------------------------------------ |
-| `maxSourceBytes`  | 1,048,576 | the size of a text source or data file (in UTF-8) or of a blob, in bytes |
-| `maxStringBytes`  | 65,536    | the length of a string value, in UTF-8 bytes                             |
-| `maxDeclarations` | 1,000     | the declarations of a library                                            |
-| `maxDepth`        | 100       | the nesting of a declaration, a data value, a value, and of evaluation   |
-| `maxNodes`        | 100,000   | the nodes of a declaration or a data file or blob, and of an expansion   |
-| `maxSteps`        | 100,000   | the evaluation steps of an expansion                                     |
+| Limit             | Default   | What it bounds                                                            |
+| ----------------- | --------- | ------------------------------------------------------------------------- |
+| `maxSourceBytes`  | 1,048,576 | the size of a text source or data file (in UTF-8) or of a blob, in bytes  |
+| `maxStringBytes`  | 65,536    | the length of a string value, in UTF-8 bytes                              |
+| `maxDeclarations` | 1,000     | the declarations of a library                                             |
+| `maxDepth`        | 100       | the nesting of a declaration, a data value, a value, and of evaluation    |
+| `maxNodes`        | 100,000   | the nodes of a declaration, a data file or blob, an expansion and a state |
+| `maxSteps`        | 100,000   | the evaluation steps of an expansion, and the steps of a firing           |
 
 - A host MUST be able to set each limit to any positive integer, keeping the defaults of the others, except that an engine MUST reject, when the limits are set, a value it cannot honor without exhausting its own resources (such as a depth its stack cannot hold), and MUST document the largest value it accepts.
 - The parser and the decoders MUST take a set of limits, and a registry MUST have one, which applies to the libraries registered in it and to every evaluation and expansion over it. Where the host gives none, the defaults apply.
@@ -87,16 +87,22 @@ The **depth** of a value is 1 for a boolean, a number, a string, the absent valu
 An expansion of the root, and each expansion of a builder's output, has its own budget:
 
 - **Steps.** Each evaluation of a node is one step: every node evaluated, loop elements included, and a template argument's value each time it is evaluated (once, on its first read). Each value that must be a value (`craft_runtime`, requirements 5, 7 and 8) is one more step for each of its nodes, a list or map being one node plus the nodes of its elements and anything else one node: the arguments of a function call, a switch's input and each key evaluated, an event's arguments (as one map), a setter's value, and a `call`'s handler and arguments.
-- **Nodes.** The nodes of an expansion are its widget, error, builder and host widget nodes, and each value placed in a primitive's arguments: one node, plus the nodes of the elements of a list or map, a handler being one node, except that a handler application (`call`) is one node plus the nodes of the handler it applies, counted the same way, so that an expansion's nodes count everything that firing its handlers would run. A value placed at several positions counts at each, and so does a handler applied at several places.
+- **Nodes.** The nodes of an expansion are its widget, error, builder and host widget nodes, and each value placed in a primitive's arguments: one node, plus the nodes of the elements of a list or map. A handler is one node plus the nodes of the values it holds: an event's argument values, a setter's value, and a handler application's (`call`'s) argument values and the handler it applies, counted the same way (the argument maps themselves are no nodes), so that an expansion's nodes count everything that firing its handlers would run and every value it would give. A value placed at several positions counts at each, and so does a handler applied at several places.
+- **Instances.** Creating a stateful instance is no step and no node: its initial state is part of its declaration, which is within the limits (requirement 2). An engine MUST NOT do work in proportion to the size of an initial state for each instance it creates; for example, the instances of a declaration share one copy of its initial state, which a setter never changes in place (requirement 9).
 - When the steps exceed `maxSteps`, or the nodes `maxNodes`, the expansion MUST stop: it is one error node `stepsExceeded` or `nodesExceeded` at the position of the root (or of the builder's output), its errors are that node's error alone, it lists no stateful instance, and the runtime MUST NOT drop any instance because of it (the instances of `craft_runtime`, requirement 10, are kept or dropped after expansions that complete).
 - An expansion of the root whose arguments or data, or an expansion of a builder's output whose argument, is beyond requirement 6 MUST stop the same way, with `depthExceeded` or `stringTooLong`, until the host replaces them; the arguments and data are no host error.
 
 ### **9. Firing**
 
-- Firing evaluates nothing (`craft_runtime`, requirement 9), so it has no budget of its own: the value it fires was built, and its values checked, by an expansion within its budget, whose nodes include everything the value fires (requirement 8).
+Firing evaluates nothing (`craft_runtime`, requirement 9): the value it fires was built, and its values checked, by an expansion within its budget, whose nodes include everything the value fires (requirement 8). Firing still copies: each event and handler application merges argument maps, and each setter gives a new state. So each firing has its own budget of `maxSteps` steps:
+
+- Each value fired is one step: the value the host fires, and each value fired inside a list or by a handler application.
+- An event is one more step for each entry of its own arguments and of the event arguments it is fired with; a host handler, for each entry of the event arguments; a handler application, for each entry of the event arguments and of its own arguments.
+- A setter whose parts name existing state is one more step for each node of the value it replaces and of the value it sets (a list or map being one node plus the nodes of its elements), and for each entry of the state map and of each list or map that its parts go through before the last: it gives a new state that copies these and shares the rest, so it costs what it changes, not the size of the rest of the state. A setter whose parts name no existing state is no more step.
+- When the steps exceed `maxSteps`, the firing MUST give no event and set no state, not even by the setters fired before, and MUST give exactly one firing error, `stepsExceeded`.
 - A firing whose event arguments are beyond requirement 6 MUST fire nothing and give one firing error, `depthExceeded` or `stringTooLong`.
-- A setter whose state would become deeper than `maxDepth` MUST fail with the firing error `depthExceeded`, changing nothing; the rest of the firing goes on.
-- A setter whose state would have more than `maxNodes` nodes (the state map and, for each list or map in it, the nodes of its elements) MUST fail with the firing error `nodesExceeded` in the same way, so that state cannot grow without bound across firings.
+- A setter whose state would have more than `maxNodes` nodes (the state map and, for each list or map in it, the nodes of its elements) MUST fail with the firing error `nodesExceeded`, changing nothing, so that state cannot grow without bound across firings; the rest of the firing goes on. Otherwise, a setter whose state would be deeper than `maxDepth` MUST fail with the firing error `depthExceeded` in the same way.
+- A setter's steps come first: when they exceed `maxSteps`, the firing stops with `stepsExceeded` as above, whatever the state it would give. Since they do not count the rest of the state, a setter whose own steps fit fails alone with `nodesExceeded`, also at the default limits: three firings that each add a list of 37,000 numbers to a state, the third with an event after its setter, give that event and `nodesExceeded`.
 
 ---
 
@@ -116,8 +122,10 @@ The defaults are chosen so that real templates never meet them and an expansion 
 
 - `maxSourceBytes` (1 MiB) and `maxDeclarations` (1,000) are far above a library of templates, whose components each become an entry of the catalog that an agent reads.
 - `maxDepth` (100) holds about fifty levels of widgets in one tree (each primitive with its list of children is two levels, each template call one), and keeps every stage far from its stack's limit.
-- `maxNodes` (100,000) bounds the work of loading a declaration and of rendering an expansion; `maxSteps` (100,000) is the work of an expansion: on a desktop, an expansion that runs out of steps takes a few tens of milliseconds once compiled.
+- `maxNodes` (100,000) bounds the work of loading a declaration and of rendering an expansion; `maxSteps` (100,000) is the work of an expansion, and of a firing: on a desktop, an expansion that runs out of steps takes a few tens of milliseconds once compiled.
 - `maxStringBytes` (64 KiB) bounds what a function can build from a string: without it, a template that sets `state.s = concat(a: state.s, b: state.s)` doubles its state at each tap.
+
+A firing counts its own steps because firing copies what an expansion shares. An application `call H {M}` whose `M` has 10,000 entries, wrapped around 16,384 events, is a few thousand nodes and steps to expand, yet merging `M` into each event's arguments would build 160 million map entries; and a template whose state map has 20,000 keys would copy that map for each of thousands of setters fired together. With its own `maxSteps`, a firing that would do either stops quickly with `stepsExceeded` and changes nothing, so no firing does more work than an expansion may. Setters cost what they copy and change, so a tap that sets a dozen fields of a large state costs a few dozen steps.
 
 Some measures exist because of how values are shared. A `let` binding stands for its value at each use, so bindings that use each other twice could otherwise make a library of a billion nodes from a hundred bytes of source; the parser counts each use. A value read once can be placed many times (`[...for i in data.items: data.items]`), so placed values count at each place. Checked values count their nodes as steps, so passing a large list to a function in a loop costs its size at each call.
 
@@ -154,10 +162,10 @@ The shared cases are in `conformance/craft/craft_limits.yaml`; the YAML header d
 - **Registration**: `parsed_libraries_register` (the library measures cases also run through registration).
 - **Values**: `values_read_are_checked`; `strings_read_are_checked`; `function_results_strings`; `function_results_depth`; `host_input_beyond_the_limits` and `a_builder_argument_beyond_the_limits` (requirement 8) and `event_arguments_beyond_the_limits` (requirement 9) cover host input.
 - **Evaluation depth**: `evaluation_depth`; `depth_of_primitive_arguments` with its control; `depth_of_template_calls`; `arguments_are_evaluated_where_read` with its control; `placed_values_are_not_evaluated`; `depth_of_builder_outputs` with its control; `depth_of_loops_in_an_expansion` with its control; `a_failing_template_keeps_its_instance`.
-- **Expansion budget**: `steps_of_an_expansion` with `steps_of_an_expansion_beyond`; `checked_values_are_steps`; `an_argument_is_evaluated_once` with `an_argument_is_evaluated_once_beyond`; `nodes_of_an_expansion`; `shared_values_count_at_each_place` with `shared_values_count_at_each_place_beyond`; `each_builder_output_has_its_own_budget`; `handler_applications_count_what_they_fire` with `handler_applications_count_what_they_fire_beyond`; `a_stopped_expansion_keeps_the_state`; `host_input_beyond_the_limits`; `a_builder_argument_beyond_the_limits`.
-- **Firing**: `event_arguments_beyond_the_limits`; `setters_beyond_the_limits`; `setters_beyond_the_node_limit`.
+- **Expansion budget**: `steps_of_an_expansion` with `steps_of_an_expansion_beyond`; `checked_values_are_steps`; `an_argument_is_evaluated_once` with `an_argument_is_evaluated_once_beyond`; `nodes_of_an_expansion`; `shared_values_count_at_each_place` with `shared_values_count_at_each_place_beyond`; `each_builder_output_has_its_own_budget`; `handler_applications_count_what_they_fire` with `handler_applications_count_what_they_fire_beyond`; `handlers_count_their_values` with `handlers_count_their_values_beyond`; `a_stopped_expansion_keeps_the_state`; `host_input_beyond_the_limits`; `a_builder_argument_beyond_the_limits`.
+- **Firing**: `event_arguments_beyond_the_limits`; `setters_beyond_the_limits`; `setters_beyond_the_node_limit`; `setters_check_nodes_before_depth`; `steps_of_a_firing` with `steps_of_a_firing_beyond`.
 
-The engine's unit tests additionally cover, at the default limits, inputs that used to overflow the stack: a source and a data file nesting 10,000 lists, a 90 KB blob nesting 10,000 lists, a deeply nested expression and value in the evaluator, a deeply nested library built without the parser, a chain of 900 templates and deeply nested host data, a setter that nests the state deeper at each firing, a string that doubles at each firing, `let` bindings that would multiply a source exponentially and nested loops over host data. The A2UI integration's unit tests cover a resolved prop 100,000 deep and one exactly 100 deep as an entry of the arguments, which stop the expansion, with a control just within the limit. The unit tests also cover this engine's ceiling on `maxDepth`, UTF-8 lengths, the registry left unchanged by a rejected library, and a builder output that stops while evaluating a template argument, which a later output then reads.
+The engine's unit tests additionally cover, at the default limits, inputs that used to overflow the stack: a source and a data file nesting 10,000 lists, a 90 KB blob nesting 10,000 lists, a deeply nested expression and value in the evaluator, a deeply nested library built without the parser, a chain of 900 templates and deeply nested host data, a setter that nests the state deeper at each firing, a string that doubles at each firing, handler applications that double at each template, setters that would copy a large value, a large state or a wide state map thousands of times in one firing, events under an application with 10,000 arguments, setters on a large state that cost what they change, a state that shrinks and grows back to exactly `maxNodes`, a setter beyond `maxNodes` at the default limits that fails alone, 2,000 instances of a 90,000-node initial state, `let` bindings that would multiply a source exponentially and nested loops over host data. The A2UI integration's unit tests cover a resolved prop 100,000 deep and one exactly 100 deep as an entry of the arguments, which stop the expansion, with a control just within the limit. The unit tests also cover this engine's ceiling on `maxDepth`, UTF-8 lengths, the registry left unchanged by a rejected library, and a builder output that stops while evaluating a template argument, which a later output then reads.
 
 ---
 
@@ -167,5 +175,5 @@ The engine's unit tests additionally cover, at the default limits, inputs that u
 2. Count depth, nodes and string lengths in the parser, the decoders and the registry.
 3. Check host values and function results.
 4. Count the depth of evaluation in the evaluator and the runtime, and the steps and nodes of each expansion; stop an expansion that runs out, dropping no state.
-5. Check event arguments and the state a setter gives.
+5. Check event arguments and the state a setter gives, and count the steps of each firing; stop a firing that runs out, setting no state.
 6. Run the conformance cases.

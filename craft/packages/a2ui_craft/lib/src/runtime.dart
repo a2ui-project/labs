@@ -56,7 +56,7 @@ final class HostHandlerEvent extends HostEvent {
   String toString() => 'HostHandlerEvent(${handler.id}, $arguments)';
 }
 
-/// Why a `set state` did nothing when fired.
+/// Why a `set state`, or a whole firing, did nothing.
 enum FireErrorKind {
   /// The instance is no longer in the expansion, or the parts do not name
   /// existing state.
@@ -74,9 +74,12 @@ enum FireErrorKind {
 
   /// The state that a setter would give has more than `maxNodes` nodes.
   nodesExceeded,
+
+  /// The firing took more than `maxSteps` steps, so it fired nothing.
+  stepsExceeded,
 }
 
-/// A `set state` that did nothing when fired.
+/// A `set state`, or a whole firing, that did nothing.
 final class FireError {
   /// Creates a firing error of [kind].
   const FireError(this.kind, this.message);
@@ -99,7 +102,8 @@ final class FireResult {
   /// The events for the host, in order.
   final List<HostEvent> events;
 
-  /// The setters that did nothing, in order.
+  /// The setters that did nothing, in order, or the one error of a firing
+  /// that did nothing.
   final List<FireError> errors;
 
   /// Whether some state was set.
@@ -154,6 +158,15 @@ class CraftRuntime {
   MediaContext? _media;
   final Map<String, StateInstance> _instances = <String, StateInstance>{};
   final List<void Function()> _listeners = <void Function()>[];
+
+  /// Each declaration's initial state, converted once and shared by its
+  /// instances, since state is never changed in place.
+  final Expando<Map<String, Object>> _initialStates =
+      Expando<Map<String, Object>>();
+
+  /// The nodes of each state this runtime gave an instance, so that a setter
+  /// need not count them again (see `_Firing._set`).
+  final Expando<int> _stateNodes = Expando<int>();
 
   /// The limits of expansions and of host input: those of [registry].
   CraftLimits get limits => registry.limits;
@@ -324,45 +337,15 @@ class CraftRuntime {
   /// the primitive firing it supplies (see the `craft_runtime` blueprint,
   /// requirement 9). Tells listeners when it set state.
   ///
+  /// A firing that takes more than `maxSteps` steps (see the `craft_limits`
+  /// blueprint, requirement 9) gives no event, sets no state and has one
+  /// error, [FireErrorKind.stepsExceeded].
+  ///
   /// Throws an [ArgumentError] when [eventArguments] is not a map of values.
   FireResult fire(
     Object handler, [
     Map<String, Object?> eventArguments = const <String, Object?>{},
   ]) {
-    final List<HostEvent> events = <HostEvent>[];
-    final List<FireError> errors = <FireError>[];
-    bool changed = false;
-    void run(Object entry, Map<String, Object> arguments) {
-      switch (entry) {
-        case EventValue():
-          events.add(
-            TemplateEvent(entry.name, <String, Object>{
-              ...entry.arguments,
-              ...arguments,
-            }),
-          );
-        case SetStateValue():
-          final FireError? error = _setState(entry);
-          if (error == null) {
-            changed = true;
-          } else {
-            errors.add(error);
-          }
-        case HandlerCallValue():
-          run(entry.handler, <String, Object>{
-            ...arguments,
-            ...entry.arguments,
-          });
-        case HostHandler():
-          events.add(HostHandlerEvent(entry, arguments));
-        case List<Object>():
-          for (final Object e in entry) {
-            run(e, arguments);
-          }
-        default:
-      }
-    }
-
     final Map<String, Object> arguments;
     try {
       arguments =
@@ -376,85 +359,30 @@ class CraftRuntime {
         }, failure.message),
       ], stateChanged: false);
     }
-    run(handler, arguments);
+    final _Firing firing = _Firing(this);
+    try {
+      firing.run(handler, arguments);
+    } on _OutOfSteps {
+      return FireResult(const <HostEvent>[], <FireError>[
+        FireError(
+          FireErrorKind.stepsExceeded,
+          'The firing took more than ${limits.maxSteps} steps.',
+        ),
+      ], stateChanged: false);
+    }
+    for (final MapEntry<StateInstance, Map<String, Object>> set
+        in firing.states.entries) {
+      set.key.value = set.value;
+    }
+    final bool changed = firing.states.isNotEmpty;
     if (changed) _notify();
-    return FireResult(events, errors, stateChanged: changed);
+    return FireResult(firing.events, firing.errors, stateChanged: changed);
   }
 
-  FireError? _setState(SetStateValue setter) {
-    final StateInstance owner = setter.owner;
-    final List<Object> parts = setter.parts;
-    if (!identical(_instances[_instanceKey(owner.path, owner.widget)], owner)) {
-      return const FireError(
-        FireErrorKind.unknownState,
-        'The template instance is no longer expanded.',
-      );
-    }
-    if (setter.value is Missing) {
-      return FireError(
-        FireErrorKind.absentValue,
-        'state.${parts.join('.')} was not set to an absent value.',
-      );
-    }
-    final Map<String, Object> state =
-        toValue(owner.value) as Map<String, Object>;
-    final Object value = toValue(setter.value);
-    Object current = state;
-    for (int i = 0; i < parts.length; i += 1) {
-      final bool last = i == parts.length - 1;
-      switch ((current, parts[i])) {
-        case (final Map<String, Object> map, final String key)
-            when map.containsKey(key):
-          if (last) map[key] = value;
-          current = map[key]!;
-        case (final List<Object> list, final int index)
-            when index >= 0 && index < list.length:
-          if (last) list[index] = value;
-          current = list[index];
-        default:
-          return FireError(
-            FireErrorKind.unknownState,
-            'state.${parts.join('.')} does not name existing state.',
-          );
-      }
-    }
-    if (parts.isNotEmpty) {
-      try {
-        limitedValue(state, limits);
-      } on CraftLimitException catch (failure) {
-        return FireError(FireErrorKind.depthExceeded, failure.message);
-      }
-      if (_hasMoreNodes(state, limits.maxNodes)) {
-        return FireError(
-          FireErrorKind.nodesExceeded,
-          'The state would have more than ${limits.maxNodes} nodes.',
-        );
-      }
-      owner.value = state;
-      return null;
-    }
-    return FireError(
-      FireErrorKind.unknownState,
-      'state.${parts.join('.')} does not name existing state.',
-    );
-  }
-
-  /// Whether [value] has more than [max] nodes: itself and, for a list or a
-  /// map, the nodes of its elements. Stops counting past [max].
-  static bool _hasMoreNodes(Object value, int max) {
-    int nodes = 0;
-    bool count(Object node) {
-      nodes += 1;
-      return nodes > max ||
-          switch (node) {
-            List<Object>() => node.any(count),
-            Map<String, Object>() => node.values.any(count),
-            _ => false,
-          };
-    }
-
-    return count(value);
-  }
+  bool _isExpanded(StateInstance instance) => identical(
+    _instances[_instanceKey(instance.path, instance.widget)],
+    instance,
+  );
 
   StateInstance _instance(
     ExpansionPath path,
@@ -474,8 +402,30 @@ class CraftRuntime {
       resolved.fullName,
       declaration,
       generation,
-      toValue(declaration.initialState) as Map<String, Object>,
+      _initialState(declaration),
     );
+  }
+
+  Map<String, Object> _initialState(WidgetDeclaration declaration) {
+    if (_initialStates[declaration] case final Map<String, Object> state) {
+      return state;
+    }
+    final Map<String, Object> state =
+        toValue(declaration.initialState) as Map<String, Object>;
+    int nodes = 0;
+    void count(Object node) {
+      nodes += 1;
+      switch (node) {
+        case List<Object>():
+          node.forEach(count);
+        case Map<String, Object>():
+          node.values.forEach(count);
+      }
+    }
+
+    count(state);
+    _stateNodes[state] = nodes;
+    return _initialStates[declaration] = state;
   }
 
   static String _instanceKey(
@@ -509,6 +459,161 @@ class CraftRuntime {
     } on FormatException catch (error) {
       throw ArgumentError.value(value, 'value', error.message);
     }
+  }
+}
+
+/// A firing that ran out of steps.
+class _OutOfSteps implements Exception {
+  const _OutOfSteps();
+}
+
+/// One firing: the events and errors it gives, the state its setters give,
+/// set only when it completes, and its steps (see the `craft_limits`
+/// blueprint, requirement 9).
+class _Firing {
+  _Firing(this.runtime);
+
+  final CraftRuntime runtime;
+  final List<HostEvent> events = <HostEvent>[];
+  final List<FireError> errors = <FireError>[];
+  final Map<StateInstance, Map<String, Object>> states =
+      Map<StateInstance, Map<String, Object>>.identity();
+  int _steps = 0;
+
+  CraftLimits get limits => runtime.limits;
+
+  /// Takes [count] steps, before doing the work they stand for.
+  void _step([int count = 1]) {
+    _steps += count;
+    if (_steps > limits.maxSteps) throw const _OutOfSteps();
+  }
+
+  void run(Object handler, Map<String, Object> arguments) {
+    _step();
+    switch (handler) {
+      case EventValue():
+        _step(handler.arguments.length + arguments.length);
+        events.add(
+          TemplateEvent(handler.name, <String, Object>{
+            ...handler.arguments,
+            ...arguments,
+          }),
+        );
+      case SetStateValue():
+        if (_set(handler) case final FireError error) errors.add(error);
+      case HandlerCallValue():
+        _step(arguments.length + handler.arguments.length);
+        run(handler.handler, <String, Object>{
+          ...arguments,
+          ...handler.arguments,
+        });
+      case HostHandler():
+        _step(arguments.length);
+        events.add(HostHandlerEvent(handler, arguments));
+      case List<Object>():
+        for (final Object e in handler) {
+          run(e, arguments);
+        }
+      default:
+    }
+  }
+
+  /// Sets the state of [setter] in [states], or gives why it did not. Its
+  /// steps are its copies and the nodes of the values it replaces and sets
+  /// (see the `craft_limits` blueprint, requirement 9), so it does not count
+  /// the rest of the state: the old state's nodes are known, and the old
+  /// state is within `maxDepth`.
+  FireError? _set(SetStateValue setter) {
+    final StateInstance owner = setter.owner;
+    final List<Object> parts = setter.parts;
+    if (!runtime._isExpanded(owner)) {
+      return const FireError(
+        FireErrorKind.unknownState,
+        'The template instance is no longer expanded.',
+      );
+    }
+    final Object value = setter.value;
+    if (value is Missing) {
+      return FireError(
+        FireErrorKind.absentValue,
+        'state.${parts.join('.')} was not set to an absent value.',
+      );
+    }
+    final Map<String, Object> old = states[owner] ?? owner.value;
+    int replaced = 0;
+    int added = 0;
+    int depth = 0;
+    Object? replace(Object current, int i) {
+      if (i == parts.length) {
+        (replaced, _) = _measure(current);
+        (added, depth) = _measure(value);
+        return value;
+      }
+      switch ((current, parts[i])) {
+        case (final Map<String, Object> map, final String key)
+            when map.containsKey(key):
+          final Object? element = replace(map[key]!, i + 1);
+          if (element == null) return null;
+          _step(map.length);
+          return <String, Object>{...map}..[key] = element;
+        case (final List<Object> list, final int index)
+            when index >= 0 && index < list.length:
+          final Object? element = replace(list[index], i + 1);
+          if (element == null) return null;
+          _step(list.length);
+          return List<Object>.of(list)..[index] = element;
+        default:
+          return null;
+      }
+    }
+
+    final Object? state = parts.isEmpty ? null : replace(old, 0);
+    if (state is! Map<String, Object>) {
+      return FireError(
+        FireErrorKind.unknownState,
+        'state.${parts.join('.')} does not name existing state.',
+      );
+    }
+    final int nodes =
+        (runtime._stateNodes[old] ?? _measure(old).$1) - replaced + added;
+    if (nodes > limits.maxNodes) {
+      return FireError(
+        FireErrorKind.nodesExceeded,
+        'The state would have more than ${limits.maxNodes} nodes.',
+      );
+    }
+    // The state map is 1 deep, so the value's root is parts.length + 1 deep.
+    if (parts.length + depth > limits.maxDepth) {
+      return FireError(
+        FireErrorKind.depthExceeded,
+        'The state would be nested deeper than ${limits.maxDepth}.',
+      );
+    }
+    runtime._stateNodes[state] = nodes;
+    states[owner] = state;
+    return null;
+  }
+
+  /// The nodes of [value] and its depth; each node is a step.
+  (int, int) _measure(Object value) {
+    int nodes = 0;
+    int measure(Object node) {
+      nodes += 1;
+      _step();
+      int deepest = 0;
+      for (final Object e in switch (node) {
+        List<Object>() => node,
+        Map<String, Object>() => node.values,
+        _ => const <Object>[],
+      }) {
+        final int depth = measure(e);
+        if (depth > deepest) deepest = depth;
+      }
+      return deepest + 1;
+    }
+
+    final int depth = measure(value);
+    return (nodes, depth);
   }
 }
 
@@ -842,26 +947,44 @@ class _Pass {
               e.key: place(e.value, <Object>[...path, e.key]),
           },
         );
-      case HandlerCallValue():
-        _countFired(value.handler);
+      case HandlerValue():
+        _countHandler(value);
         return value;
       default:
         return value;
     }
   }
 
-  /// Counts the nodes of the handler that a handler application fires, each
-  /// time it would fire it, so that firing does no more than an expansion
-  /// counts (see the `craft_limits` blueprint, requirement 8).
+  /// Counts the nodes that a handler holds besides its own: the values of an
+  /// event's arguments, a setter's value, and the values of a handler
+  /// application's arguments and the handler it fires, each time it would
+  /// fire it (see the `craft_limits` blueprint, requirement 8).
+  void _countHandler(Object handler) {
+    switch (handler) {
+      case EventValue():
+        handler.arguments.values.forEach(_countValue);
+      case SetStateValue():
+        _countValue(handler.value);
+      case HandlerCallValue():
+        handler.arguments.values.forEach(_countValue);
+        _countFired(handler.handler);
+    }
+  }
+
   void _countFired(Object handler) {
     _node();
-    switch (handler) {
-      case HandlerCallValue():
-        _countFired(handler.handler);
+    _countHandler(handler);
+    if (handler is List<Object>) handler.forEach(_countFired);
+  }
+
+  /// Counts a value's nodes: itself and those of its elements.
+  void _countValue(Object value) {
+    _node();
+    switch (value) {
       case List<Object>():
-        for (final Object e in handler) {
-          _countFired(e);
-        }
+        value.forEach(_countValue);
+      case Map<String, Object>():
+        value.values.forEach(_countValue);
     }
   }
 

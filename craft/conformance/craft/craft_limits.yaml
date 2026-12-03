@@ -1194,6 +1194,52 @@
     tree: {$: error, kind: nodesExceeded}
     errors:
       - {at: [], kind: nodesExceeded}
+- name: handlers_count_their_values
+  action: expand_template
+  features: [F-CRAFT-LIMIT-08]
+  description:
+    "A handler counts the values it holds: Button (1), the list (1), the event (1) and its
+    argument [1, 1, 1] (4), the setter (1) and its value (4), the application (1), its argument
+    (4) and its event (1) are 18 nodes. With maxNodes 18 the tree expands."
+  limits: {maxNodes: 18}
+  libraries:
+    main: |
+      import core;
+      widget root { v: 0 } = Button(
+        onPressed: [event "e" {k: data.l}, set state.v = data.l, call event "f" {} {k: data.l}],
+      );
+  data: "{ l: [1, 1, 1] }"
+  expect:
+    states:
+      - {at: [], widget: main::root, value: {v: {$: int, value: 0}}}
+  steps:
+    - fire: [onPressed]
+      expect:
+        events:
+          - {event: e, args: {k: [{$: int, value: 1}, {$: int, value: 1}, {$: int, value: 1}]}}
+          - {event: f, args: {k: [{$: int, value: 1}, {$: int, value: 1}, {$: int, value: 1}]}}
+        states:
+          - {
+              at: [],
+              widget: main::root,
+              value: {v: [{$: int, value: 1}, {$: int, value: 1}, {$: int, value: 1}]},
+            }
+- name: handlers_count_their_values_beyond
+  action: expand_template
+  features: [F-CRAFT-LIMIT-08]
+  description: "Control case for handlers_count_their_values: the same 18 nodes with maxNodes 17."
+  limits: {maxNodes: 17}
+  libraries:
+    main: |
+      import core;
+      widget root { v: 0 } = Button(
+        onPressed: [event "e" {k: data.l}, set state.v = data.l, call event "f" {} {k: data.l}],
+      );
+  data: "{ l: [1, 1, 1] }"
+  expect:
+    tree: {$: error, kind: nodesExceeded}
+    errors:
+      - {at: [], kind: nodesExceeded}
 - name: a_stopped_expansion_keeps_the_state
   action: expand_template
   features: [F-CRAFT-LIMIT-08]
@@ -1334,37 +1380,203 @@
   features: [F-CRAFT-LIMIT-09]
   description:
     "A setter whose state would have more than maxNodes (12) nodes fails with nodesExceeded and
-    changes nothing. The state has 3 nodes (the map, the list and 1); each firing doubles the list:
-    6 nodes, then 12, then 24, which fails."
+    changes nothing. The state has 3 nodes (the map, b and c); the first firing sets b to a list
+    of 5: 8 nodes; the second would set c to it too: 13 nodes. Each expansion has 8 nodes
+    (Button, the setter and its value)."
   limits: {maxNodes: 12}
   libraries:
     main: |
       import core;
-      widget root { v: [1] } = Button(onPressed: set state.v = [state.v, state.v]);
+      widget root { b: 0, c: 0 } = Button(
+        onPressed: switch state.b { 0: set state.b = data.l, default: set state.c = data.l },
+      );
+  data: "{ l: [1, 1, 1, 1, 1] }"
   expect:
     states:
-      - {at: [], widget: main::root, value: {v: [{$: int, value: 1}]}}
+      - {at: [], widget: main::root, value: {b: {$: int, value: 0}, c: {$: int, value: 0}}}
   steps:
     - fire: [onPressed]
       expect:
         states:
-          - {at: [], widget: main::root, value: {v: [[{$: int, value: 1}], [{$: int, value: 1}]]}}
+          - {
+              at: [],
+              widget: main::root,
+              value:
+                {
+                  b:
+                    [
+                      {$: int, value: 1},
+                      {$: int, value: 1},
+                      {$: int, value: 1},
+                      {$: int, value: 1},
+                      {$: int, value: 1},
+                    ],
+                  c: {$: int, value: 0},
+                },
+            }
     - fire: [onPressed]
       expect:
+        fire_errors: [nodesExceeded]
+        states:
+          - {
+              at: [],
+              widget: main::root,
+              value:
+                {
+                  b:
+                    [
+                      {$: int, value: 1},
+                      {$: int, value: 1},
+                      {$: int, value: 1},
+                      {$: int, value: 1},
+                      {$: int, value: 1},
+                    ],
+                  c: {$: int, value: 0},
+                },
+            }
+- name: steps_of_a_firing
+  action: expand_template
+  features: [F-CRAFT-LIMIT-09]
+  description:
+    "A firing's steps: the list (1); the setter of l.8, which names no state (1); the setter of x
+    (1), the entries of the state map it copies (2), the value it replaces (1) and the value it sets
+    (3); the setter of l.0 (1), the entries of the state map and of l (2 + 8), the values replaced
+    and set (1 + 1); the setter of l (1), the state map (2), the value replaced (9) and set (1); the
+    application (1) and the entries it merges (v; m); the event (1) and the entries it merges (k;
+    v, m); the host handler (1) and the event argument v (1). 44 steps, so with maxSteps 44 the
+    firing completes, with the setter of l.8 its one error."
+  limits: {maxSteps: 44}
+  libraries:
+    main: |
+      import core;
+      widget root { l: [1, 1, 1, 1, 1, 1, 1, 1], x: 0 } = Button(
+        onPressed: [
+          set state.l.8 = 1,
+          set state.x = [1, 1],
+          set state.l.0 = 2,
+          set state.l = 0,
+          call event "done" {k: 1} {m: 2},
+          args.h,
+        ],
+      );
+  host_handlers: {h: saved}
+  expect:
+    states:
+      - at: []
+        widget: main::root
+        value:
+          l:
+            [
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+            ]
+          x: {$: int, value: 0}
+  steps:
+    - fire: [onPressed]
+      event_args: "{ v: 1 }"
+      expect:
+        events:
+          - {
+              event: done,
+              args: {k: {$: int, value: 1}, v: {$: int, value: 1}, m: {$: int, value: 2}},
+            }
+          - {hostHandler: saved, args: {v: {$: int, value: 1}}}
+        fire_errors: [unknownState]
         states:
           - at: []
             widget: main::root
             value:
-              v:
-                - [[{$: int, value: 1}], [{$: int, value: 1}]]
-                - [[{$: int, value: 1}], [{$: int, value: 1}]]
+              l: {$: int, value: 0}
+              x: [{$: int, value: 1}, {$: int, value: 1}]
+- name: steps_of_a_firing_beyond
+  action: expand_template
+  features: [F-CRAFT-LIMIT-09]
+  description:
+    "Control case for steps_of_a_firing: the same 44 steps with maxSteps 43. The firing gives
+    exactly one firing error, stepsExceeded (not the setter of l.8's), no event, and sets no state,
+    not even by the setters that ran first."
+  limits: {maxSteps: 43}
+  libraries:
+    main: |
+      import core;
+      widget root { l: [1, 1, 1, 1, 1, 1, 1, 1], x: 0 } = Button(
+        onPressed: [
+          set state.l.8 = 1,
+          set state.x = [1, 1],
+          set state.l.0 = 2,
+          set state.l = 0,
+          call event "done" {k: 1} {m: 2},
+          args.h,
+        ],
+      );
+  host_handlers: {h: saved}
+  expect:
+    states:
+      - at: []
+        widget: main::root
+        value:
+          l:
+            [
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+              {$: int, value: 1},
+            ]
+          x: {$: int, value: 0}
+  steps:
+    - fire: [onPressed]
+      event_args: "{ v: 1 }"
+      expect:
+        fire_errors: [stepsExceeded]
+        states:
+          - at: []
+            widget: main::root
+            value:
+              l:
+                [
+                  {$: int, value: 1},
+                  {$: int, value: 1},
+                  {$: int, value: 1},
+                  {$: int, value: 1},
+                  {$: int, value: 1},
+                  {$: int, value: 1},
+                  {$: int, value: 1},
+                  {$: int, value: 1},
+                ]
+              x: {$: int, value: 0}
+- name: setters_check_nodes_before_depth
+  action: expand_template
+  features: [F-CRAFT-LIMIT-09]
+  description:
+    "A setter whose state would be both too big and too deep fails with nodesExceeded. The state has
+    6 nodes (the map, a and its 3 nodes, b) and is 5 deep; setting b to [[state.a, state.a]] (10
+    nodes, 6 deep) would give 15 nodes, more than maxNodes (14), and a state 7 deep, deeper than
+    maxDepth (6)."
+  limits: {maxNodes: 14, maxDepth: 6}
+  libraries:
+    main: |
+      import core;
+      widget root { a: [[[1]]], b: 0 } = Button(onPressed: set state.b = [[state.a, state.a]]);
+  expect:
+    states:
+      - at: []
+        widget: main::root
+        value: {a: [[[{$: int, value: 1}]]], b: {$: int, value: 0}}
+  steps:
     - fire: [onPressed]
       expect:
         fire_errors: [nodesExceeded]
         states:
           - at: []
             widget: main::root
-            value:
-              v:
-                - [[{$: int, value: 1}], [{$: int, value: 1}]]
-                - [[{$: int, value: 1}], [{$: int, value: 1}]]
+            value: {a: [[[{$: int, value: 1}]]], b: {$: int, value: 0}}
