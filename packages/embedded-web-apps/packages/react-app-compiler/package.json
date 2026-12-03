@@ -1,7 +1,7 @@
 {
   "name": "@a2ui-labs/react-app-compiler",
   "version": "0.1.0",
-  "description": "Server-side compiler and LLM repair loop for A2UI ReactApp components: Sucrase transpilation, warm TypeScript type-checking against a2ui.d.ts and a2ui:bindings, and in-process repair.",
+  "description": "Server-side React TSX compiler and LLM repair loop for A2UI EmbeddedWebApp components: Sucrase transpilation, warm TypeScript type-checking against a2ui.d.ts and a2ui:bindings, and in-process repair.",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -28,7 +28,7 @@
   "dependencies": {
     "@a2ui-labs/react-app-agent": "workspace:*",
     "@a2ui-labs/react-app-runtime": "workspace:*",
-    "@a2ui/web_core": "^0.16.1",
+    "@a2ui/web_core": "^0.17.0",
     "@types/react": "^19.2.17",
     "sucrase": "^3.35.1",
     "typescript": "^5.7.0"

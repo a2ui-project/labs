@@ -86,7 +86,7 @@ export function setSession(session: RuntimeSession | null): void {
 export function getSession(): RuntimeSession {
   if (!current) {
     throw new BridgeError(
-      'The a2ui module is only available inside a ReactApp frame.',
+      'The a2ui module is only available inside an embedded web app frame.',
       BridgeErrorCode.NotInitialized,
     );
   }

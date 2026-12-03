@@ -156,4 +156,31 @@ describe('reactAppBindings', () => {
     });
     expect(emptyPrompt).not.toContain('a2ui:bindings');
   });
+
+  it('escapes comment terminators inside function and parameter descriptions', () => {
+    const globFn = makeFunction(
+      'Matches files such as src/**/*.ts and */end.',
+      {
+        type: 'object',
+        properties: {
+          pattern: {
+            type: 'string',
+            description: 'Glob pattern like app/**/*.tsx.',
+          },
+        },
+        required: ['pattern'],
+      },
+      'array',
+    );
+    const bindings = reactAppBindings(makeCatalogs({findFiles: globFn}), ['findFiles']);
+
+    expect(bindings.declarations).toContain(
+      '   * Matches files such as src/**\\/*.ts and *\\/end.',
+    );
+    expect(bindings.declarations).toContain(
+      '   * @param args.pattern Glob pattern like app/**\\/*.tsx.',
+    );
+    // Only the closing delimiter of the JSDoc block itself should contain `*/`.
+    expect(bindings.declarations.match(/\*\//g)).toEqual(['*/']);
+  });
 });

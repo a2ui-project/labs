@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-/** The prompt fragment that teaches a model to write `ReactApp` components. */
+/** The prompt fragment that teaches a model to write React TSX `EmbeddedWebApp` components. */
 
 import {ExpressDecompiler} from '@a2ui/agent';
 import type {CatalogApi} from '@a2ui/web_core/catalog';
@@ -22,8 +22,8 @@ import type {AgentToRendererMessage} from '@a2ui/web_core/v1_0';
 
 import type {ReactAppBindings} from './bindings.js';
 import {
-  REACT_APP_CATALOG_ID,
-  REACT_APP_COMPONENT,
+  EMBEDDED_WEB_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_COMPONENT,
   exampleDocuments,
   reactAppCatalog,
   readTypings,
@@ -34,29 +34,29 @@ const PROMPT_EXAMPLE = 'Loan amortization explorer';
 const PROTOCOL_VERSION = '1.0';
 
 const RULES = [
-  '## ReactApp: custom interactive apps',
+  '## EmbeddedWebApp: custom interactive React apps',
   '',
-  '`ReactApp` runs a small React app that you write as one TSX file. It renders in an isolated frame inside the surface, next to the native components, and reaches the surface only through the `a2ui` module.',
+  '`EmbeddedWebApp` runs a small React app that you write as one TSX file. It renders in an isolated frame inside the surface, next to the native components, and reaches the surface only through the `a2ui` module.',
   '',
   '### When to use it',
   '',
-  "- Use `ReactApp` only for interactive UI that the native components can't express: custom charts with interactions, drag and drop, brushing, canvases, timers, games, color pickers, and rich interactive data explorers.",
+  "- Use `EmbeddedWebApp` only for interactive UI that the native components can't express: custom charts with interactions, drag and drop, brushing, canvases, timers, games, color pickers, and rich interactive data explorers.",
   '- Layouts are flexible and do not need to follow a rigid format of chips at the top and the app below:',
-  '  * **Embedded widget within a native form**: A form can use native A2UI dropdowns or ChoicePickers for selections (e.g. typography, layout style), embed a specialized `ReactApp` widget (e.g. a color palette picker or interactive swatch) that writes to data model paths (`setData`), and place a native A2UI call-to-action `Button` at the bottom (`action=Event("submitPlan", ...)`) that submits the combined form configuration.',
-  '  * **Standalone interactive app**: When appropriate, the `ReactApp` can contain all its own controls, sliders, and visualizations (e.g. multi-decade retirement planners, interactive physics playgrounds, or calculators) without outer controls.',
+  '  * **Embedded widget within a native form**: A form can use native A2UI dropdowns or ChoicePickers for selections (e.g. typography, layout style), embed a specialized `EmbeddedWebApp` widget (e.g. a color palette picker or interactive swatch) that writes to data model paths (`setData`), and place a native A2UI call-to-action `Button` at the bottom (`action=Event("submitPlan", ...)`) that submits the combined form configuration.',
+  '  * **Standalone interactive app**: When appropriate, the `EmbeddedWebApp` can contain all its own controls, sliders, and visualizations (e.g. multi-decade retirement planners, interactive physics playgrounds, or calculators) without outer controls.',
   '  * **Data explorer with drill-down**: The app calls agent functions (`queryCompanies`, `querySales`) to slice/sort large datasets and renders row action buttons (`dispatchAction`) to drill down.',
-  '- Build standard static headings, labels, and form controls from native components when suitable, and use `ReactApp` for the dynamic parts.',
+  '- Build standard static headings, labels, and form controls from native components when suitable, and use `EmbeddedWebApp` for the dynamic parts.',
   '- Connect the app and the native components through shared data model paths. A native component bound to `$/website/font` and an app reading or writing `/website/font` share the same data model. Give those paths initial values in the data model.',
   "- Put data you already have, such as tool results, lists and chart series, in the data model (for example `$/sales/points = [...]`) and read it in the app with `useData`. Don't copy large datasets into the source.",
   '- List the paths the app reads and writes in `dataPaths`, the functions it calls in `functions`, and the actions it dispatches in `actions`. Never set `compiled`.',
   '',
   '### Writing the source',
   '',
-  '- `source` is one TSX file that default-exports a component named `App`, which takes no props: `export default function App() { ... }`.',
+  '- `source` is one React TSX file that default-exports a component named `App`, which takes no props: `export default function App() { ... }`.',
   '- Import only from `react` and `a2ui`. The app has no network access, no other packages and no access to the host page.',
   "- Never call `fetch`, `XMLHttpRequest`, `WebSocket` or `EventSource`, and never navigate the frame: the browser blocks them. Get outside data through an agent function or put it in the data model. If the user asks for live or external data, or a library, that you can't provide, say so in your text; never simulate it with made-up or random values.",
-  '- Write `ReactApp` with keyword arguments only: `ReactApp(source=r"""...""", title="...", height=360, dataPaths=[...], functions=[...])`.',
-  '- Write `source` inline in the `ReactApp(...)` call as a raw triple-quoted string: `source=r"""` directly followed by the code, then `"""` to close it. Nothing inside a raw string is escaped, so write the code exactly as it should run.',
+  '- Write `EmbeddedWebApp` with keyword arguments only: `EmbeddedWebApp(source=r"""...""", title="...", height=360, dataPaths=[...], functions=[...])`.',
+  '- Write `source` inline in the `EmbeddedWebApp(...)` call as a raw triple-quoted string: `source=r"""` directly followed by the code, then `"""` to close it. Nothing inside a raw string is escaped, so write the code exactly as it should run.',
   "- Never put three double quotes in a row inside the code, and don't end the code with a double quote. Use single quotes or template literals for strings in the code instead.",
   '- Keep values that the surface or the agent needs in the data model with `useData`. Keep purely visual state, such as hover or drag state, in React state.',
   '- Call hooks (`useData`, `useFunction`, `useState`, `useEffect` and the others) only at the top level of a component, never inside effects, event handlers, loops or conditions. To write a value from an effect or a handler, call the setter of a top-level `useData`.',
@@ -73,17 +73,17 @@ const RULES = [
   '    Explore',
   '  </Button>',
   '  ```',
-  '- List the action names in `ReactApp(..., actions=["exploreOrder"])`.',
+  '- List the action names in `EmbeddedWebApp(..., actions=["exploreOrder"])`.',
   '- Calling `dispatchAction` dispatches an A2UI action to the agent and starts a new conversation turn, prompting the agent to provide the requested drill-down view or follow-up response.',
   '- Do not use `setData` alone when the user asks for a button to explore or drill down. `setData` only alters local text on the existing surface; `dispatchAction` triggers the agent to respond.',
   '',
   '### Changing a surface in a later turn',
   '',
-  'Surfaces from earlier turns are still on screen, and creating one again fails. To change one, write `surface("<id>", update=true)` and then only what changes: components under their existing ids (each replaces the component with that id), and `$/path = value` lines for data. Write `root = ...` only when the root itself changes. To change an app, write its `ReactApp` again under the same id with the whole new source; the frame reloads with it. Use a new surface id for a new, unrelated UI.',
+  'Surfaces from earlier turns are still on screen, and creating one again fails. To change one, write `surface("<id>", update=true)` and then only what changes: components under their existing ids (each replaces the component with that id), and `$/path = value` lines for data. Write `root = ...` only when the root itself changes. To change an app, write its `EmbeddedWebApp` again under the same id with the whole new source; the frame reloads with it. Use a new surface id for a new, unrelated UI.',
   '',
   '```',
   'surface("loan", update=true)',
-  'chart = ReactApp(source=r"""...the whole new source...""", title="Loan balance", height=360, dataPaths=["/loan/rate", "/loan/years"])',
+  'chart = EmbeddedWebApp(source=r"""...the whole new source...""", title="Loan balance", height=360, dataPaths=["/loan/rate", "/loan/years"])',
   '$/loan/years = 15',
   '```',
   '',
@@ -239,7 +239,7 @@ function promoteRawSources(dsl: string, messages: readonly AgentToRendererMessag
       for (const component of components) {
         if (
           !isRecord(component) ||
-          component['component'] !== REACT_APP_COMPONENT ||
+          component['component'] !== EMBEDDED_WEB_APP_COMPONENT ||
           typeof component['source'] !== 'string'
         ) {
           continue;
@@ -286,9 +286,9 @@ function exampleSection(catalogs: readonly CatalogApi[]): string | undefined {
 }
 
 /**
- * Returns the Markdown prompt fragment that teaches a model to write `ReactApp` apps.
+ * Returns the Markdown prompt fragment that teaches a model to write React TSX `EmbeddedWebApp` apps.
  *
- * Adds the ReactApp catalog automatically if `catalogs` does not include it.
+ * Adds the embedded web app catalog automatically if `catalogs` does not include it.
  * Includes the worked Express example when `catalogs` covers every catalog the
  * example uses (including the v1.0 basic catalog).
  *
@@ -298,7 +298,7 @@ export function reactAppPrompt(
   catalogs: readonly CatalogApi[],
   options: ReactAppPromptOptions = {},
 ): string {
-  const effectiveCatalogs = catalogs.some(catalog => catalog.id === REACT_APP_CATALOG_ID)
+  const effectiveCatalogs = catalogs.some(catalog => catalog.id === EMBEDDED_WEB_APP_CATALOG_ID)
     ? catalogs
     : [...catalogs, reactAppCatalog()];
   // Substitute typings last so nothing inside them is replaced.

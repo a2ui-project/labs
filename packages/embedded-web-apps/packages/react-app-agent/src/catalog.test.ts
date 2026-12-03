@@ -23,7 +23,12 @@ import {basicCatalog} from '@a2ui/web_core/catalogs/basic/v1';
 import {describe, expect, it} from 'vitest';
 
 import {A2UI_TYPINGS} from './assets/a2ui_typings.js';
-import {REACT_APP_CATALOG_ID, reactAppCatalog, reactAppExamples} from './index.js';
+import {
+  EMBEDDED_WEB_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_COMPONENT,
+  reactAppCatalog,
+  reactAppExamples,
+} from './index.js';
 
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 const NODE_IMPORT_RE =
@@ -43,14 +48,18 @@ function collectRuntimeSourceFiles(dir: string): string[] {
 }
 
 describe('reactAppCatalog and reactAppExamples', () => {
-  it('defines the ReactApp component for A2UI v1.0', () => {
+  it('defines the EmbeddedWebApp component for A2UI v1.0', () => {
     const catalog = reactAppCatalog();
 
-    expect(catalog.id).toBe(REACT_APP_CATALOG_ID);
+    expect(catalog.id).toBe(EMBEDDED_WEB_APP_CATALOG_ID);
+    expect(EMBEDDED_WEB_APP_CATALOG_ID).toBe(
+      'https://a2ui.org/labs/embedded_web_app/v1/catalog.json',
+    );
+    expect(EMBEDDED_WEB_APP_COMPONENT).toBe('EmbeddedWebApp');
     expect(catalog.protocolVersion).toBe('1.0');
     const doc = catalog.toJson();
     const components = doc['components'] as Record<string, Record<string, unknown>>;
-    const component = components['ReactApp'];
+    const component = components['EmbeddedWebApp'];
     expect(component['required']).toEqual(['component', 'source']);
     expect(new Set(Object.keys(component['properties'] as Record<string, unknown>))).toEqual(
       new Set([
@@ -66,7 +75,7 @@ describe('reactAppCatalog and reactAppExamples', () => {
     );
   });
 
-  it('ships example turns that validate against the basic and ReactApp catalogs', () => {
+  it('ships example turns that validate against the basic and embedded web app catalogs', () => {
     const catalogs = [basicCatalog, reactAppCatalog()];
     const examples = reactAppExamples();
 
@@ -78,7 +87,7 @@ describe('reactAppCatalog and reactAppExamples', () => {
         const update = record['updateComponents'] as Record<string, unknown> | undefined;
         return (update?.['components'] as Array<Record<string, unknown>> | undefined) ?? [];
       });
-      expect(components.some(component => component['component'] === 'ReactApp')).toBe(true);
+      expect(components.some(component => component['component'] === 'EmbeddedWebApp')).toBe(true);
     }
   });
 

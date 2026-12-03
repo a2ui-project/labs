@@ -22,8 +22,7 @@ import {
   type AppBridgeEvent,
   type AppError,
 } from '@a2ui-labs/app-bridge/host';
-import {A2uiSandboxMessageType, SandboxErrorCode, resolveSandboxUrl} from '@a2ui-labs/sandbox';
-import {SANDBOX_ERROR_EVENT} from '@a2ui-labs/sandbox/lit';
+import {A2uiSandboxMessageType, resolveSandboxUrl} from '@a2ui/sandbox';
 import {
   Catalog,
   ComponentContext,
@@ -612,7 +611,7 @@ describe('EmbeddedWebAppElement', () => {
     expect(schemeListeners.length).toBe(0);
   });
 
-  it('forwards own sandbox errors and ignores SANDBOX_ERROR_EVENT bubbled from descendants', async () => {
+  it('forwards own sandbox errors and ignores a2ui-sandbox-error bubbled from descendants', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const errorEvents: AppError[] = [];
     const surfaceErrors: Array<Record<string, unknown>> = [];
@@ -630,8 +629,8 @@ describe('EmbeddedWebAppElement', () => {
     const child = document.createElement('div');
     element.appendChild(child);
     child.dispatchEvent(
-      new CustomEvent(SANDBOX_ERROR_EVENT, {
-        detail: {code: SandboxErrorCode.InnerFrameNavigated, message: 'from descendant'},
+      new CustomEvent('a2ui-sandbox-error', {
+        detail: {code: 'inner_frame_navigated', message: 'from descendant'},
         bubbles: true,
         composed: true,
       }),
@@ -639,11 +638,16 @@ describe('EmbeddedWebAppElement', () => {
     expect(errorEvents).toEqual([]);
     expect(surfaceErrors).toEqual([]);
 
-    fromFrame(frame, {
-      type: A2uiSandboxMessageType.SandboxError,
-      code: SandboxErrorCode.InnerFrameNavigated,
-      message: 'The sandboxed content navigated away from the document the host sent.',
-    });
+    element.dispatchEvent(
+      new CustomEvent('a2ui-sandbox-error', {
+        detail: {
+          code: 'inner_frame_navigated',
+          message: 'The sandboxed content navigated away from the document the host sent.',
+        },
+        bubbles: true,
+        composed: true,
+      }),
+    );
 
     expect(errorEvents).toEqual([
       {

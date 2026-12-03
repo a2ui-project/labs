@@ -1,5 +1,5 @@
 {
-  "$comment": "Words that can't name an a2ui:bindings function: JavaScript reserved words, the words strict mode code (every ES module) reserves, and eval and arguments, which strict mode code can't bind. The frame runtime and the Python agent package (a copy in its assets) both read this list.",
+  "$comment": "Words that can't name an a2ui:bindings function: JavaScript reserved words, the words strict mode code (every ES module) reserves, and eval and arguments, which strict mode code can't bind. Mirrors packages/app-bridge/src/client/reserved_words.json (which the frame runtime reads via @a2ui-labs/app-bridge/client) for package consumers and the Python agent package assets copy.",
   "words": [
     "arguments",
     "await",

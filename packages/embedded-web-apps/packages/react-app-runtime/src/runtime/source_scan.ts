@@ -16,7 +16,7 @@
 
 /**
  * Finds the data paths an app reads on its first render, with a lightweight lexical scan, which is
- * enough for the single, model-written file a ReactApp holds.
+ * enough for the single, model-written TSX file an `EmbeddedWebApp` holds.
  */
 
 const PATH_CALL_NAME = /(?<![\w$.])(?:useData|getData|subscribe)(?![\w$])/g;

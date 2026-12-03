@@ -4,7 +4,7 @@ Framework-agnostic host and client implementations of the [embedded web app brid
 
 ## Entry points
 
-1. `@a2ui-labs/app-bridge` and `@a2ui-labs/app-bridge/host`: host-side `AppBridge`, `AppFrameHost`, allowlist checks, theme token extraction, and rate-limited `AgentErrorReporter`. Depends on `@a2ui-labs/sandbox` and `@a2ui/web_core`, with no UI framework dependency.
+1. `@a2ui-labs/app-bridge` and `@a2ui-labs/app-bridge/host`: host-side `AppBridge`, `AppFrameHost`, allowlist checks, theme token extraction, and rate-limited `AgentErrorReporter`. Depends on `@a2ui/sandbox` and `@a2ui/web_core`, with no UI framework dependency.
 2. `@a2ui-labs/app-bridge/client`: inner-frame `BridgeClient`, optimistic `DataStore`, `a2ui:bindings` linker, theme application, font face loader, content height observer, and diagnostics helpers. Ships with zero runtime dependencies so any browser runtime (React, Vue, Svelte, Lit, or plain JavaScript) can bundle it directly.
 
 ## Handshake

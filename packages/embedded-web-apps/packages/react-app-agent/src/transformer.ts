@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-/** Catalog and message transformer that checks and optionally compiles `ReactApp` components. */
+/** Catalog and message transformer that checks and optionally compiles React `EmbeddedWebApp` components. */
 
 import type {CatalogApi} from '@a2ui/web_core/catalog';
 import {A2uiCatalogError} from '@a2ui/web_core/errors';
@@ -22,14 +22,18 @@ import {isAtLeastVersion} from '@a2ui/web_core/semver';
 import type {AgentToRendererMessage} from '@a2ui/web_core/v1_0';
 
 import type {ReactAppBindings} from './bindings.js';
-import {REACT_APP_CATALOG_ID, REACT_APP_COMPONENT, reactAppCatalog} from './catalog.js';
+import {
+  EMBEDDED_WEB_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_COMPONENT,
+  reactAppCatalog,
+} from './catalog.js';
 import {ReactAppDiagnostic, ReactAppValidationError, checkReactApp} from './checks.js';
-import {callableByDefault, functionDefinitions, isRecord} from './schema_ts.js';
+import {isRecord, selectFunctions} from './schema_ts.js';
 import {A2UI_MODULE_EXPORT_SET, type ReactAppSourceFacts, reactAppSourceFacts} from './source.js';
 
 const MAX_TRACKED_SURFACES = 256;
 
-/** Message envelope that can carry `ReactApp` components. */
+/** Message envelope that can carry `EmbeddedWebApp` components. */
 export type ReactAppComponentEnvelope = 'createSurface' | 'updateComponents';
 
 const COMPONENT_ENVELOPES: readonly ReactAppComponentEnvelope[] = [
@@ -44,8 +48,8 @@ function componentProperties(): ReadonlySet<string> {
     const doc = reactAppCatalog().toJson();
     const components = isRecord(doc['components']) ? doc['components'] : undefined;
     const schema =
-      components && isRecord(components[REACT_APP_COMPONENT])
-        ? components[REACT_APP_COMPONENT]
+      components && isRecord(components[EMBEDDED_WEB_APP_COMPONENT])
+        ? components[EMBEDDED_WEB_APP_COMPONENT]
         : undefined;
     const properties = schema && isRecord(schema['properties']) ? schema['properties'] : {};
     cachedComponentProperties = new Set(Object.keys(properties));
@@ -250,7 +254,7 @@ export class ReactAppTransformer {
   }
 
   /**
-   * Returns `catalogs` with the ReactApp catalog added if missing.
+   * Returns `catalogs` with the embedded web app catalog added if missing.
    *
    * @throws {A2uiCatalogError} If any catalog targets a protocol version before v1.0.
    */
@@ -259,20 +263,16 @@ export class ReactAppTransformer {
       if (catalog.protocolVersion && !isAtLeastVersion(catalog.protocolVersion, '1.0')) {
         const bareVersion = catalog.protocolVersion.replace(/^v/i, '');
         throw new A2uiCatalogError(
-          `Catalog '${catalog.id}' targets A2UI v${bareVersion}, but ReactApp needs v1.0 or` +
+          `Catalog '${catalog.id}' targets A2UI v${bareVersion}, but EmbeddedWebApp needs v1.0 or` +
             ' later, where a surface mixes catalogs.',
         );
       }
     }
     const out = [...catalogs];
-    if (!out.some(catalog => catalog.id === REACT_APP_CATALOG_ID)) {
+    if (!out.some(catalog => catalog.id === EMBEDDED_WEB_APP_CATALOG_ID)) {
       out.push(reactAppCatalog());
     }
-    this.declaredFunctionsSet = new Set(
-      [...functionDefinitions(out)]
-        .filter(([, definition]) => callableByDefault(definition))
-        .map(([name]) => name),
-    );
+    this.declaredFunctionsSet = new Set(selectFunctions(out).names);
     return out;
   }
 
@@ -303,7 +303,7 @@ export class ReactAppTransformer {
         throw new ReactAppValidationError(actionable);
       }
       console.warn(
-        `Sending ReactApp components that failed their checks:\n${actionable.map(d => `- ${d.describe()}`).join('\n')}`,
+        `Sending EmbeddedWebApp components that failed their checks:\n${actionable.map(d => `- ${d.describe()}`).join('\n')}`,
       );
     }
     return result.messages;
@@ -467,7 +467,7 @@ export class ReactAppTransformer {
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       console.warn(
-        `ReactApp ${JSON.stringify(componentId)} could not be compiled on the server` +
+        `EmbeddedWebApp ${JSON.stringify(componentId)} could not be compiled on the server` +
           ` (${errorMessage}); sending without compiled so the frame transpiles it.`,
       );
       const unavailable = new ReactAppDiagnostic({
@@ -499,7 +499,7 @@ export class ReactAppTransformer {
 
     if (this.typeErrors === 'warning' && result.diagnostics.some(d => d.phase === 'type')) {
       console.warn(
-        `ReactApp '${componentId ?? '?'}' has type errors:\n${result.diagnostics.map(describeCompileDiagnostic).join('\n')}`,
+        `EmbeddedWebApp '${componentId ?? '?'}' has type errors:\n${result.diagnostics.map(describeCompileDiagnostic).join('\n')}`,
       );
     }
     if (meta.structural.length === 0 && typeof result.compiled === 'string') {
@@ -579,17 +579,17 @@ export class ReactAppTransformer {
     surfaceId: string | undefined,
     surfaces: ReadonlyMap<string, string | null>,
   ): component is Record<string, unknown> {
-    if (!isRecord(component) || component['component'] !== REACT_APP_COMPONENT) {
+    if (!isRecord(component) || component['component'] !== EMBEDDED_WEB_APP_COMPONENT) {
       return false;
     }
     const rawCatalogId = component['@catalogId'] ?? component['catalogId'];
     if (rawCatalogId !== undefined && rawCatalogId !== null) {
-      return rawCatalogId === REACT_APP_CATALOG_ID;
+      return rawCatalogId === EMBEDDED_WEB_APP_CATALOG_ID;
     }
     if (surfaceId === undefined || !surfaces.has(surfaceId)) {
       return true;
     }
     const surfaceCatalog = surfaces.get(surfaceId);
-    return surfaceCatalog === null || surfaceCatalog === REACT_APP_CATALOG_ID;
+    return surfaceCatalog === null || surfaceCatalog === EMBEDDED_WEB_APP_CATALOG_ID;
   }
 }

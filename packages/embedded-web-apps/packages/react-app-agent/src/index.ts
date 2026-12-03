@@ -15,15 +15,20 @@
  */
 
 /**
- * Agent-side support for the A2UI `ReactApp` component (labs).
+ * Agent-side React TSX generation support for the A2UI `EmbeddedWebApp` component (labs).
  *
- * Provides the ReactApp catalog and worked examples, static source inspection
- * and structural checks, typed `a2ui:bindings` declaration generation, the
- * system prompt fragment, and the outbound message transformer.
+ * Provides the embedded web app catalog (with React TSX authoring instructions) and worked
+ * examples, static source inspection and structural checks, typed `a2ui:bindings` declaration
+ * generation, the system prompt fragment, and the outbound message transformer.
  */
 
 export {BINDINGS_MODULE, reactAppBindings, type ReactAppBindings} from './bindings.js';
-export {REACT_APP_CATALOG_ID, reactAppCatalog, reactAppExamples} from './catalog.js';
+export {
+  EMBEDDED_WEB_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_COMPONENT,
+  reactAppCatalog,
+  reactAppExamples,
+} from './catalog.js';
 export {
   ALLOWED_MODULES,
   ReactAppDiagnostic,

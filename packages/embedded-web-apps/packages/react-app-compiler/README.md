@@ -1,6 +1,6 @@
 # `@a2ui-labs/react-app-compiler`
 
-Server-side compiler and in-process LLM repair loop for A2UI `ReactApp` components.
+Server-side React TSX compiler and in-process LLM repair loop for A2UI `EmbeddedWebApp` components.
 
 ## Features
 

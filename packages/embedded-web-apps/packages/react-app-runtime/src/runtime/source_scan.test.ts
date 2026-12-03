@@ -18,6 +18,7 @@ import {describe, expect, it} from 'vitest';
 
 import {isBindingName} from '@a2ui-labs/app-bridge/client';
 
+import appBridgeReservedWordsJson from '../../../app-bridge/src/client/reserved_words.json' with {type: 'json'};
 import loanExampleJson from '../../catalog/v1/examples/loan_explorer.json' with {type: 'json'};
 import reservedWordsJson from '../reserved_words.json' with {type: 'json'};
 import {codeFrame} from './app_root.js';
@@ -31,12 +32,12 @@ const loanExample = loanExampleJson as {
 function exampleSource(): string {
   for (const message of loanExample.messages) {
     for (const component of message.updateComponents?.components ?? []) {
-      if (component['component'] === 'ReactApp') {
+      if (component['component'] === 'EmbeddedWebApp') {
         return component['source'] as string;
       }
     }
   }
-  throw new Error('No ReactApp in the example.');
+  throw new Error('No EmbeddedWebApp in the example.');
 }
 
 describe('findDataPaths', () => {
@@ -76,7 +77,8 @@ describe('findDataPaths', () => {
 });
 
 describe('reserved_words.json', () => {
-  it('agrees with app-bridge isBindingName on every reserved word', () => {
+  it('matches app-bridge reserved_words.json and isBindingName rejects every word', () => {
+    expect(reservedWordsJson.words).toEqual(appBridgeReservedWordsJson.words);
     for (const word of reservedWordsJson.words) {
       expect(isBindingName(word)).toBe(false);
     }

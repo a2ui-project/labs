@@ -34,14 +34,15 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@a2ui-labs/sandbox": "workspace:*"
+    "@a2ui/sandbox": "^0.1.0"
   },
   "peerDependencies": {
-    "@a2ui/web_core": "^0.16.1"
+    "@a2ui/web_core": "^0.17.0"
   },
   "devDependencies": {
-    "@a2ui/web_core": "^0.16.1",
+    "@a2ui/web_core": "^0.17.0",
     "eslint": "^9.20.0",
+    "lit": "^3.3.3",
     "prettier": "3.8.4",
     "typescript": "^5.7.0",
     "vitest": "^3.0.5",

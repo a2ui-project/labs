@@ -15,7 +15,7 @@
  */
 
 /*
- * Base styles of a ReactApp frame. Bare elements and the `.a2ui-*` classes of the primitives use
+ * Base styles of an EmbeddedWebApp frame. Bare elements and the `.a2ui-*` classes of the primitives use
  * the `--a2ui-*` variables the host sends in `app/initialize` and `theme/changed`, with fallbacks
  * close to the basic catalog, so the app looks like the native components around it.
  */

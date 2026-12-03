@@ -14,11 +14,7 @@
  * limitations under the License.
  */
 
-import {
-  ComponentContextFrameHost,
-  type FrameHost,
-  type FrameHostSubscription,
-} from '@a2ui-labs/sandbox';
+import {ComponentContextFrameHost, type FrameHost, type FrameHostSubscription} from '@a2ui/sandbox';
 import {isSignal, peekValue} from '@a2ui/web_core/reactivity';
 import type {ComponentContext} from '@a2ui/web_core/resolution';
 

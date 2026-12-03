@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {FakeFrameHost} from '@a2ui-labs/sandbox/testing';
+import {FakeFrameHost} from '@a2ui/sandbox/testing';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {BridgeClient} from '../client/bridge_client.js';
@@ -208,6 +208,39 @@ describe('AppBridge', () => {
 
     expect(empty['result']).toEqual({});
     expect(transport.notifications('data/changed')).toEqual([]);
+  });
+
+  it('stops pushing data/changed when dataPaths narrows, and preserves last sent value if re-allowed', async () => {
+    props = {dataPaths: ['/loan']};
+    await initialize(['/loan/rate']);
+
+    props = {dataPaths: []};
+    host.setData('/loan/rate', 7);
+    expect(transport.notifications('data/changed')).toEqual([]);
+
+    props = {dataPaths: ['/loan']};
+    // The app still holds 5, so returning to 5 does not push while changing to 8 does.
+    host.setData('/loan/rate', 5);
+    host.setData('/loan/rate', 8);
+    expect(transport.notifications('data/changed').map(m => m['params'])).toEqual([
+      {path: '/loan/rate', value: 8},
+    ]);
+  });
+
+  it('allows data/unsubscribe on a revoked path while rejecting invalid or forbidden paths', async () => {
+    props = {dataPaths: ['/loan']};
+    await initialize(['/loan/rate']);
+    expect(host.subscriberCount).toBe(1);
+
+    props = {dataPaths: []};
+    const unsub = await transport.request(2, 'data/unsubscribe', {path: '/loan/rate'});
+    const badType = await transport.request(3, 'data/unsubscribe', {path: 42});
+    const polluted = await transport.request(4, 'data/unsubscribe', {path: '/loan/__proto__/x'});
+
+    expect(unsub['result']).toEqual({});
+    expect(host.subscriberCount).toBe(0);
+    expect((badType['error'] as {code: number}).code).toBe(AppBridgeErrorCode.InvalidParams);
+    expect((polluted['error'] as {code: number}).code).toBe(AppBridgeErrorCode.InvalidParams);
   });
 
   it('calls functions, awaiting promises, and enforces the functions allowlist', async () => {

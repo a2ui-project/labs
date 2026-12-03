@@ -139,6 +139,20 @@ describe('createEmbeddedWebAppComponent and createEmbeddedWebAppCatalog', () => 
     expect(createEmbeddedWebAppComponent({})).toBe(A2uiEmbeddedWebApp);
   });
 
+  it('defaults catalogId to EMBEDDED_WEB_APP_CATALOG_ID when omitted', () => {
+    const defaultCatalog = createEmbeddedWebAppCatalog();
+    expect(defaultCatalog.id).toBe(EMBEDDED_WEB_APP_CATALOG_ID);
+    expect(defaultCatalog.components.get('EmbeddedWebApp')).toBe(A2uiEmbeddedWebApp);
+
+    const customRuntimeCatalog = createEmbeddedWebAppCatalog({
+      runtimeBaseUrl: '/a2ui-sandbox/custom-runtime/v1/',
+    });
+    expect(customRuntimeCatalog.id).toBe(EMBEDDED_WEB_APP_CATALOG_ID);
+    const component = customRuntimeCatalog.components.get('EmbeddedWebApp');
+    expect(component?.tagName).toBe('a2ui-embedded-web-app');
+    expect(component?.element).toBe(EmbeddedWebAppElement);
+  });
+
   it('reuses constructors per tagName so repeated calls never collide in customElements', () => {
     const defaultTagCustom = createEmbeddedWebAppComponent({
       runtimeBaseUrl: '/a2ui-sandbox/custom-default/v1/',

@@ -49,7 +49,7 @@ function makeSource(body: string, imports = 'useData, callFunction, Button'): st
 function makeApp(props: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 'app',
-    component: 'ReactApp',
+    component: 'EmbeddedWebApp',
     source: VALID_SOURCE,
     dataPaths: ['/count'],
     ...props,
@@ -88,7 +88,7 @@ describe('checkReactApp', () => {
   ])('reports forbidden browser APIs with guidance: %s', (body, api) => {
     const diagnostics = checkReactApp({
       id: 'app',
-      component: 'ReactApp',
+      component: 'EmbeddedWebApp',
       source: makeSource(body),
     });
 
@@ -113,7 +113,7 @@ describe('checkReactApp', () => {
   ])('reports misplaced hooks: %s', (body, hook, where) => {
     const diagnostics = checkReactApp({
       id: 'app',
-      component: 'ReactApp',
+      component: 'EmbeddedWebApp',
       source: makeSource(body),
     });
 
@@ -131,14 +131,14 @@ describe('checkReactApp', () => {
       "  const el = <Button onClick={() => setN(0)}>Don't</Button>;";
 
     expect(
-      codes({id: 'app', component: 'ReactApp', source: makeSource(body), dataPaths: ['/n']}),
+      codes({id: 'app', component: 'EmbeddedWebApp', source: makeSource(body), dataPaths: ['/n']}),
     ).toEqual([]);
   });
 
   it('rejects a2ui module exports passed to callFunction or listed in functions', () => {
     const component = {
       id: 'app',
-      component: 'ReactApp',
+      component: 'EmbeddedWebApp',
       source: makeSource("  callFunction('setData', {path: '/x', value: 1});"),
       functions: ['getData'],
     };
@@ -159,7 +159,7 @@ describe('checkReactApp', () => {
   it('reports undeclared functions when catalog functions are provided', () => {
     const component = {
       id: 'app',
-      component: 'ReactApp',
+      component: 'EmbeddedWebApp',
       source: makeSource("  callFunction('getWeather', {});"),
       functions: ['getWeather'],
     };
@@ -194,7 +194,7 @@ describe('checkReactApp', () => {
     expect(
       codes({
         id: 'app',
-        component: 'ReactApp',
+        component: 'EmbeddedWebApp',
         source,
         dataPaths: ['/loan'],
         functions: ['formatCurrency'],
@@ -205,7 +205,7 @@ describe('checkReactApp', () => {
     expect(
       codes({
         id: 'app',
-        component: 'ReactApp',
+        component: 'EmbeddedWebApp',
         source,
         dataPaths: ['/loan', '/other/x'],
         actions: ['submit'],
@@ -215,7 +215,7 @@ describe('checkReactApp', () => {
     expect(
       codes({
         id: 'app',
-        component: 'ReactApp',
+        component: 'EmbeddedWebApp',
         source,
         dataPaths: ['/loan', '/other/x'],
         functions: ['formatCurrency'],
@@ -227,7 +227,12 @@ describe('checkReactApp', () => {
       "  const [a] = useData('/loan/rate', 1);\n  const [b] = useData('/loan2/rate', 2);",
     );
     expect(
-      codes({id: 'app', component: 'ReactApp', source: siblingSource, dataPaths: ['/loan/']}),
+      codes({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        source: siblingSource,
+        dataPaths: ['/loan/'],
+      }),
     ).toEqual([['unlisted_use', 'dataPaths']]);
   });
 
@@ -236,7 +241,7 @@ describe('checkReactApp', () => {
     expect(
       codes({
         id: 'app',
-        component: 'ReactApp',
+        component: 'EmbeddedWebApp',
         source: relativeSource,
         dataPaths: ['name', '/a~0b'],
       }),
@@ -261,15 +266,57 @@ describe('checkReactApp', () => {
     "/* import _ from 'lodash'; */\nexport default () => null;",
     'const s = \'import _ from "lodash"\';\nexport default () => null;',
     "const url = 'https://example.com';\nexport default () => null;",
+    'const help = "Use require(x) or import(\'lodash\')";\nexport default () => null;',
+    'const help = "Try import a from \'b\'";\nexport default () => null;',
+    "const help = `Try import a from 'b' and require('fs')`;\nexport default () => null;",
+    "loader.import('plugin');\nexport default () => null;",
     'function App() {}\nexport { App as default };',
   ])('allows valid import forms and comments: %s', source => {
     expect(codes(makeApp({source, dataPaths: []}))).toEqual([]);
   });
 
+  it('does not let string literals satisfy default export or hide template-expression imports', () => {
+    expect(
+      codes(
+        makeApp({
+          source: 'const s = "export default function App() {}";',
+          dataPaths: [],
+        }),
+      ),
+    ).toEqual([['missing_default_export', 'source']]);
+    expect(
+      codes(
+        makeApp({
+          source: "const s = `${require('fs')}`;\nexport default () => null;",
+          dataPaths: [],
+        }),
+      ),
+    ).toEqual([['forbidden_import', 'source']]);
+  });
+
+  it('allows drag-and-drop dataTransfer calls and ordinary location variables/props', () => {
+    const source = makeSource(
+      "  const [items] = useData('/items', []);\n" +
+        "  const location = 'Paris';\n" +
+        '  const onDrop = (e: any) => e.dataTransfer.getData("text/plain");\n' +
+        '  const onDragStart = (e: any) => e.dataTransfer.setData("text/plain", location);\n' +
+        '  return <div data-location={location} onDrop={onDrop} onDragStart={onDragStart}>{items.length}</div>;',
+    );
+
+    expect(
+      codes({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        source,
+        dataPaths: ['/items'],
+      }),
+    ).toEqual([]);
+  });
+
   it('allows importing from a2ui:bindings', () => {
     const component = {
       id: 'app',
-      component: 'ReactApp',
+      component: 'EmbeddedWebApp',
       source:
         'import { estimateTravelTime } from "a2ui:bindings";\n' +
         'export default function App() { return null; }\n',
@@ -327,7 +374,7 @@ describe('checkReactApp', () => {
       surfaceId: 's',
     });
     expect(diag.describe()).toBe(
-      "ReactApp 'app' on surface 's', `height`: `height` must be a positive number of CSS pixels, not 0.",
+      "EmbeddedWebApp 'app' on surface 's', `height`: `height` must be a positive number of CSS pixels, not 0.",
     );
 
     const anonymous = new ReactAppDiagnostic({
@@ -336,7 +383,7 @@ describe('checkReactApp', () => {
       propertyName: 'source',
     });
     expect(anonymous.path).toBe('components.?.source');
-    expect(anonymous.describe()).toBe("ReactApp '?', `source`: missing");
+    expect(anonymous.describe()).toBe("EmbeddedWebApp '?', `source`: missing");
     expect(anonymous.toErrorDetail()).toEqual({
       path: 'components.?.source',
       code: 'missing_source',
@@ -346,7 +393,7 @@ describe('checkReactApp', () => {
     const single = new ReactAppValidationError([diag]);
     expect(single).toBeInstanceOf(A2uiValidationError);
     expect(single.message).toBe(
-      "The ReactApp check found 1 problem:\n- ReactApp 'app' on surface 's', `height`: `height` must be a positive number of CSS pixels, not 0.",
+      "The EmbeddedWebApp check found 1 problem:\n- EmbeddedWebApp 'app' on surface 's', `height`: `height` must be a positive number of CSS pixels, not 0.",
     );
     expect(single.details).toEqual([diag.toErrorDetail()]);
   });

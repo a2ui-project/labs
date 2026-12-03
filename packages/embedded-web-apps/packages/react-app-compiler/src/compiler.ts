@@ -15,7 +15,7 @@
  */
 
 /**
- * Server-side compiler for `ReactApp` sources.
+ * Server-side compiler for React `EmbeddedWebApp` sources.
  *
  * Transpiles TSX with Sucrase using the frame runtime's options so the output
  * can populate a component's `compiled` property and let the frame skip
@@ -231,7 +231,7 @@ function transpileDiagnostic(error: unknown): CompileDiagnostic {
 }
 
 /**
- * Server-side `ReactApp` compiler backed by Sucrase and a warm TypeScript
+ * Server-side React `EmbeddedWebApp` compiler backed by Sucrase and a warm TypeScript
  * language service.
  *
  * Calls are synchronous; the first type-check loads the standard DOM/ES2022
@@ -340,7 +340,7 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
     this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
   }
 
-  /** Transpiles and (unless `skipTypeCheck` is set) type-checks one `ReactApp` source. */
+  /** Transpiles and (unless `skipTypeCheck` is set) type-checks one React `EmbeddedWebApp` source. */
   compile(source: string, options: CompileOptions = {}): CompileResult {
     if (this.disposed) {
       throw new Error('ReactAppCompiler has been disposed.');

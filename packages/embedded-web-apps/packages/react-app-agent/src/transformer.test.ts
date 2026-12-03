@@ -24,7 +24,7 @@ import type {AgentToRendererMessage} from '@a2ui/web_core/v1_0';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
 import {
-  REACT_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_CATALOG_ID,
   ReactAppDiagnostic,
   ReactAppTransformer,
   ReactAppValidationError,
@@ -74,8 +74,8 @@ function makeSource(body: string, imports = 'useData, callFunction, Button'): st
 function makeApp(props: Record<string, unknown> = {}): Record<string, unknown> {
   const base: Record<string, unknown> = {
     id: 'app',
-    component: 'ReactApp',
-    catalogId: REACT_APP_CATALOG_ID,
+    component: 'EmbeddedWebApp',
+    catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
     title: 'Counter',
     source: VALID_SOURCE,
     dataPaths: ['/count'],
@@ -110,13 +110,13 @@ function firstApp(messages: readonly AgentToRendererMessage[]): Record<string, u
       const body = message[envelope] as Record<string, unknown> | undefined;
       const components = (body?.['components'] as Array<Record<string, unknown>> | undefined) ?? [];
       for (const component of components) {
-        if (component['component'] === 'ReactApp') {
+        if (component['component'] === 'EmbeddedWebApp') {
           return component;
         }
       }
     }
   }
-  throw new Error('No ReactApp component found');
+  throw new Error('No EmbeddedWebApp component found');
 }
 
 function captureValidationError(fn: () => void): ReactAppValidationError {
@@ -147,10 +147,64 @@ describe('ReactAppTransformer', () => {
     const catalogs = transformer.transformCatalogs([basicCatalog]);
     const again = transformer.transformCatalogs(catalogs);
 
-    expect(catalogs.map(c => c.id)).toEqual([BASIC_ID, REACT_APP_CATALOG_ID]);
+    expect(catalogs.map(c => c.id)).toEqual([BASIC_ID, EMBEDDED_WEB_APP_CATALOG_ID]);
     expect(again).toEqual(catalogs);
     expect(transformer.declaredFunctions?.has('formatCurrency')).toBe(true);
     expect(transformer.declaredFunctions?.has('openUrl')).toBe(false);
+  });
+
+  it('applies first-catalog precedence for declaredFunctions when an earlier catalog marks a function agentOnly', () => {
+    const earlier = Catalog.fromJson(
+      {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'https://example.com/earlier/catalog.json',
+        protocolVersion: '1.0',
+        components: {},
+        functions: {
+          secretFn: {
+            type: 'object',
+            allowedCallers: 'agentOnly',
+            returnType: 'string',
+          },
+          sharedFn: {type: 'object', returnType: 'string'},
+        },
+        $defs: {anyComponent: {not: {}}},
+      },
+      '1.0',
+    );
+    const later = Catalog.fromJson(
+      {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'https://example.com/later/catalog.json',
+        protocolVersion: '1.0',
+        components: {},
+        functions: {
+          secretFn: {type: 'object', returnType: 'string'},
+          laterOnly: {type: 'object', returnType: 'number'},
+        },
+        $defs: {anyComponent: {not: {}}},
+      },
+      '1.0',
+    );
+    const transformer = new ReactAppTransformer({onError: 'raise'});
+
+    transformer.transformCatalogs([earlier, later]);
+
+    expect(transformer.declaredFunctions?.has('secretFn')).toBe(false);
+    expect(transformer.declaredFunctions?.has('sharedFn')).toBe(true);
+    expect(transformer.declaredFunctions?.has('laterOnly')).toBe(true);
+    expect(
+      transformer
+        .check(
+          makeTurn({
+            id: 'app',
+            component: 'EmbeddedWebApp',
+            catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
+            source: makeSource("  callFunction('secretFn', {});"),
+          }),
+        )
+        .map(d => d.code),
+    ).toEqual(['unknown_function', 'unknown_function']);
   });
 
   it('rejects catalogs targeting protocol versions before v1.0', () => {
@@ -237,13 +291,13 @@ describe('ReactAppTransformer', () => {
       transformer.transformToTransport(turn);
     });
     const message = err.message;
-    expect(message.startsWith('The ReactApp check found 4 problems:')).toBe(true);
+    expect(message.startsWith('The EmbeddedWebApp check found 4 problems:')).toBe(true);
     expect(message).toContain(
-      "ReactApp 'app' on surface 's', `source`: The app must default-export",
+      "EmbeddedWebApp 'app' on surface 's', `source`: The app must default-export",
     );
     expect(message).toContain('imports `./x`');
-    expect(message).toContain("ReactApp 'app' on surface 's', `functions`:");
-    expect(message).toContain("ReactApp 'other' on surface 's', `height`:");
+    expect(message).toContain("EmbeddedWebApp 'app' on surface 's', `functions`:");
+    expect(message).toContain("EmbeddedWebApp 'other' on surface 's', `height`:");
   });
 
   it('logs a warning and preserves messages under passthrough policy', () => {
@@ -294,7 +348,7 @@ describe('ReactAppTransformer', () => {
     const catalogs = transformer.transformCatalogs([basicCatalog]);
     const badDsl = [
       'surface("s")',
-      'app = ReactApp(source=r"""export default function App() { return null; }""", height=0)',
+      'app = EmbeddedWebApp(source=r"""export default function App() { return null; }""", height=0)',
       'root = Column(children=[app])',
     ].join('\n');
     const compiled = new ExpressParser(catalogs).compile(badDsl);
@@ -316,9 +370,11 @@ describe('ReactAppTransformer', () => {
     ];
 
     expect(transformer.check(turn)).toHaveLength(1);
-    expect(transformer.check(turn, {surfaceCatalogs: {s: REACT_APP_CATALOG_ID}})).toHaveLength(1);
     expect(
-      transformer.check(turn, {surfaceCatalogs: new Map([['s', REACT_APP_CATALOG_ID]])}),
+      transformer.check(turn, {surfaceCatalogs: {s: EMBEDDED_WEB_APP_CATALOG_ID}}),
+    ).toHaveLength(1);
+    expect(
+      transformer.check(turn, {surfaceCatalogs: new Map([['s', EMBEDDED_WEB_APP_CATALOG_ID]])}),
     ).toHaveLength(1);
     expect(transformer.check(turn, {surfaceCatalogs: {s: BASIC_ID}})).toEqual([]);
   });
@@ -440,7 +496,7 @@ describe('ReactAppTransformer', () => {
   });
 
   it('fillAllowlists handles non-string sources, existing lists, dynamic uses, and literal uses', () => {
-    const nonString = {id: 'a', component: 'ReactApp', source: 123};
+    const nonString = {id: 'a', component: 'EmbeddedWebApp', source: 123};
     expect(ReactAppTransformer.fillAllowlists(nonString)).toBe(nonString);
 
     const alreadyComplete = makeApp({
@@ -452,21 +508,21 @@ describe('ReactAppTransformer', () => {
 
     const noUses = {
       id: 'a',
-      component: 'ReactApp',
+      component: 'EmbeddedWebApp',
       source: 'export default function App() { return null; }',
     };
     expect(ReactAppTransformer.fillAllowlists(noUses)).toBe(noUses);
 
     const dynamic = {
       id: 'a',
-      component: 'ReactApp',
+      component: 'EmbeddedWebApp',
       source: makeSource('  useData(`/x/${id}`, 0);\n  callFunction(fn, {});'),
     };
     expect(ReactAppTransformer.fillAllowlists(dynamic)).toBe(dynamic);
 
     const partial = {
       id: 'a',
-      component: 'ReactApp',
+      component: 'EmbeddedWebApp',
       source: makeSource(
         "  useData('/a', 0);\n  callFunction('formatCurrency', {});\n  dispatchAction('go', {});",
         'useData, callFunction, dispatchAction',
@@ -479,6 +535,17 @@ describe('ReactAppTransformer', () => {
     expect(filled['functions']).toEqual(['formatCurrency']);
     expect(filled['actions']).toEqual(['go']);
     expect(Object.hasOwn(partial, 'functions')).toBe(false);
+
+    const withDndAndSnippets = {
+      id: 'a',
+      component: 'EmbeddedWebApp',
+      source: makeSource(
+        "  const [n] = useData('/n', 0);\n" +
+          "  const label = 'useEffect(() => { useData(';\n" +
+          "  const onDrop = (e: any) => e.dataTransfer.getData('text/plain');",
+      ),
+    };
+    expect(ReactAppTransformer.fillAllowlists(withDndAndSnippets)['dataPaths']).toEqual(['/n']);
   });
 
   it('fills missing allowlists from literal uses without mutating input messages', () => {
@@ -495,7 +562,14 @@ describe('ReactAppTransformer', () => {
         version: '1.0',
         updateComponents: {
           surfaceId: 's',
-          components: [{id: 'app', component: 'ReactApp', catalogId: REACT_APP_CATALOG_ID, source}],
+          components: [
+            {
+              id: 'app',
+              component: 'EmbeddedWebApp',
+              catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
+              source,
+            },
+          ],
         },
       } as unknown as AgentToRendererMessage,
     ];
@@ -515,8 +589,8 @@ describe('ReactAppTransformer', () => {
     const source = makeSource('  const [x] = useData(`/items/${id}`, 0);');
     const turn = makeTurn({
       id: 'app',
-      component: 'ReactApp',
-      catalogId: REACT_APP_CATALOG_ID,
+      component: 'EmbeddedWebApp',
+      catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
       source,
     });
 
@@ -546,8 +620,8 @@ describe('ReactAppTransformer', () => {
     const mk = (body: string) =>
       makeTurn({
         id: 'app',
-        component: 'ReactApp',
-        catalogId: REACT_APP_CATALOG_ID,
+        component: 'EmbeddedWebApp',
+        catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
         source: makeSource(body),
       });
 

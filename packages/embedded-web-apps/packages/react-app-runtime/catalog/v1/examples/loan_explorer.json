@@ -1,6 +1,6 @@
 {
   "name": "Loan amortization explorer",
-  "description": "Native sliders write the interest rate and the annual payment to the data model. A ReactApp reads them live with useData, draws the remaining balance for ten years with VegaChart, and formats amounts with the catalog function formatCurrency. Clicking a bar writes /loan/selectedYear and /loan/selectedYearSummary, which a native Text shows. A native button sends the plan to the agent.",
+  "description": "Native sliders write the interest rate and the annual payment to the data model. An EmbeddedWebApp written in React reads them live with useData, draws the remaining balance for ten years with VegaChart, and formats amounts with the catalog function formatCurrency. Clicking a bar writes /loan/selectedYear and /loan/selectedYearSummary, which a native Text shows. A native button sends the plan to the agent.",
   "messages": [
     {
       "version": "1.0",
@@ -79,8 +79,8 @@
           },
           {
             "id": "chart",
-            "component": "ReactApp",
-            "catalogId": "https://a2ui.org/labs/react_app/v1/catalog.json",
+            "component": "EmbeddedWebApp",
+            "catalogId": "https://a2ui.org/labs/embedded_web_app/v1/catalog.json",
             "title": "Balance by year",
             "height": 340,
             "dataPaths": ["/loan"],

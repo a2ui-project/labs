@@ -1,6 +1,6 @@
 {
   "name": "Lap timer",
-  "description": "A minimal ReactApp: a stopwatch that keeps its running state in React and appends lap objects ({time}) to /timer/laps with the setter of useData. A native List with a template shows the laps.",
+  "description": "A minimal EmbeddedWebApp written in React: a stopwatch that keeps its running state in React and appends lap objects ({time}) to /timer/laps with the setter of useData. A native List with a template shows the laps.",
   "messages": [
     {
       "version": "1.0",
@@ -32,8 +32,8 @@
           },
           {
             "id": "stopwatch",
-            "component": "ReactApp",
-            "catalogId": "https://a2ui.org/labs/react_app/v1/catalog.json",
+            "component": "EmbeddedWebApp",
+            "catalogId": "https://a2ui.org/labs/embedded_web_app/v1/catalog.json",
             "title": "Stopwatch",
             "height": 200,
             "dataPaths": ["/timer/laps"],

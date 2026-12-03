@@ -15,7 +15,7 @@
  */
 
 /**
- * Server-side compiler and in-process LLM repair loop for A2UI `ReactApp` components.
+ * Server-side React TSX compiler and in-process LLM repair loop for A2UI `EmbeddedWebApp` components.
  *
  * Transpiles TSX with Sucrase using the frame runtime's options, type-checks
  * against `@a2ui-labs/react-app-runtime`'s `a2ui.d.ts` and generated

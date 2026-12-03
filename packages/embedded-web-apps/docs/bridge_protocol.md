@@ -8,7 +8,7 @@ This document is normative for the messages an embedded web app frame and its ho
 
 1. The **host** is the A2UI component in the page that renders the embedded web app, backed by `@a2ui-labs/app-bridge` (host side). It owns a `ComponentContext`, so it can read and write the surface data model, invoke catalog functions (including agent functions) and dispatch actions.
 2. The **app** is the embedded web application running in the inner frame of the double-iframe sandbox, on top of a framework runtime built on `@a2ui-labs/app-bridge/client`. App code never posts messages itself; the runtime's `a2ui` module does it for the app.
-3. The **proxy** is the shared sandbox proxy page between them (`@a2ui-labs/sandbox`). It loads the app document into an inner `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, so the app has an opaque origin), then relays every other message unchanged in both directions. The proxy checks origins: it accepts host messages only from the embedding origin, and app messages only from its inner frame.
+3. The **proxy** is the shared sandbox proxy page between them (`@a2ui/sandbox`). It loads the app document into an inner `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, so the app has an opaque origin), then relays every other message unchanged in both directions. The proxy checks origins: it accepts host messages only from the embedding origin, and app messages only from its inner frame.
 4. Every bridge message is a JSON-RPC 2.0 object sent with `postMessage`. The host posts to the proxy window with the proxy origin as the target. The app posts to `window.parent` with target `*`, since its own origin is opaque. The host MUST accept a message only when `event.source` is the proxy window and `event.origin` is the proxy origin. The app MUST accept a message only when `event.source` is `window.parent`.
 5. Messages with a `jsonrpc` value other than `"2.0"`, or a `method` outside this document, MUST be ignored by the receiver, apart from requests with an unknown method, which get a `-32601` error. This leaves room for the proxy's own handshake messages (`ui/notifications/sandbox-proxy-ready`, `a2ui_sandbox_proxy_ready`, `sandbox-init`), which are not part of this protocol.
 
@@ -95,7 +95,7 @@ Params `{path, value}`; `value` is absent when the path no longer holds anything
 
 Params `{name, args}`; `args` is an object of named arguments. Result `{value}`.
 
-1. The host invokes the function with the invoker of the first catalog that declares `name`: the component's own catalog, then the surface's default catalog, then every catalog available to the surface. A name no catalog declares goes to the default catalog's invoker (or the component catalog's, on a surface without a default). This differs from `ComponentContextFrameHost` in `@a2ui-labs/sandbox`, which only checks the component's catalog and the default, and so fails on surfaces without a default catalog. On a v1.0 surface whose message processor has an outbound listener, a function the renderer does not implement locally (undeclared, or declared schema-only) is routed to the agent with a `callAgentFunction` RPC.
+1. The host invokes the function with the invoker of the first catalog that declares `name`: the component's own catalog, then the surface's default catalog, then every catalog available to the surface. A name no catalog declares goes to the default catalog's invoker (or the component catalog's, on a surface without a default). This differs from `ComponentContextFrameHost` in `@a2ui/sandbox`, which only checks the component's catalog and the default, and so fails on surfaces without a default catalog. On a v1.0 surface whose message processor has an outbound listener, a function the renderer does not implement locally (undeclared, or declared schema-only) is routed to the agent with a `callAgentFunction` RPC.
 2. The host MUST await a promise result. A signal result is read once.
 3. A function that throws, rejects or is refused (for example `allowedCallers: agentOnly`, invalid arguments) results in error `-32010` with the error message.
 4. Runtimes SHOULD default to a 30-second timeout for this method (matching the default timeout of `callAgentFunction` in `@a2ui/web_core`), and callers MAY override it per call.
@@ -128,7 +128,7 @@ The host records its own clock at the proxy's ready message and at `ui/rendered`
 
 ### 3.9. `ui/resize` (app to host, notification)
 
-Params `{height, width?}` in CSS pixels: the size the app's content needs. The host applies it within the limits of `FrameSizing` in `@a2ui-labs/sandbox` (clamped and throttled). The runtime sends it when the document's scroll height changes, at most once per animation frame.
+Params `{height, width?}` in CSS pixels: the size the app's content needs. The host applies it within the limits of `FrameSizing` in `@a2ui/sandbox` (clamped and throttled). The runtime sends it when the document's scroll height changes, at most once per animation frame.
 
 ### 3.10. `ui/error` (app to host, notification)
 
@@ -223,7 +223,7 @@ The agent wrote the app, so it needs to learn when the app fails. For a `ui/erro
 
 ## 8. Limits
 
-1. The host MUST check every message from the app with `validateMessagePayload` from `@a2ui-labs/sandbox`: at most 64 KB serialized, at most 10 levels of nesting, and no `__proto__`, `constructor` or `prototype` keys. A request that fails gets error `-32001`; a notification that fails is dropped and logged.
+1. The host MUST check every message from the app with `validateMessagePayload` from `@a2ui/sandbox`: at most 64 KB serialized, at most 10 levels of nesting, and no `__proto__`, `constructor` or `prototype` keys. A request that fails gets error `-32001`; a notification that fails is dropped and logged.
 2. Path segments MUST NOT be `__proto__`, `constructor` or `prototype` (after JSON pointer unescaping); the host answers `-32602`.
 3. Host-to-app messages have no size limit, since the host trusts its own data model.
 4. `ui/resize` heights are clamped by `FrameSizing`; `ui/log` and `ui/error` are rate limited to 50 messages per second per frame, and the host drops the rest.

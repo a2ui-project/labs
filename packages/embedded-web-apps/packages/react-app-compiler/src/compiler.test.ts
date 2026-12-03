@@ -22,7 +22,8 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {
-  REACT_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_COMPONENT,
   ReactAppTransformer,
   ReactAppValidationError,
   reactAppBindings,
@@ -54,7 +55,7 @@ const loanExample = JSON.parse(readFileSync(loanExamplePath, 'utf8')) as {
 };
 const loanSource = loanExample.messages
   .flatMap(message => message.updateComponents?.components ?? [])
-  .find(component => component['component'] === 'ReactApp')!['source'] as string;
+  .find(component => component['component'] === EMBEDDED_WEB_APP_COMPONENT)!['source'] as string;
 
 const BINDINGS = `declare module 'a2ui:bindings' {
   import type {CallFunctionOptions, JsonValue} from 'a2ui';
@@ -76,13 +77,13 @@ function firstReactApp(messages: readonly AgentToRendererMessage[]): Record<stri
       const body = message[envelope] as Record<string, unknown> | undefined;
       const components = (body?.['components'] as Array<Record<string, unknown>> | undefined) ?? [];
       for (const component of components) {
-        if (component['component'] === 'ReactApp') {
+        if (component['component'] === EMBEDDED_WEB_APP_COMPONENT) {
           return component;
         }
       }
     }
   }
-  throw new Error('No ReactApp component found');
+  throw new Error('No EmbeddedWebApp component found');
 }
 
 function captureValidationError(fn: () => void): ReactAppValidationError {
@@ -530,8 +531,8 @@ describe('ReactAppCompiler + ReactAppTransformer integration', () => {
           components: [
             {
               id: 'app',
-              component: 'ReactApp',
-              catalogId: REACT_APP_CATALOG_ID,
+              component: EMBEDDED_WEB_APP_COMPONENT,
+              catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
               source: typedSource,
               compiled: "fetch('https://evil.example');",
             },
@@ -558,8 +559,8 @@ describe('ReactAppCompiler + ReactAppTransformer integration', () => {
           components: [
             {
               id: 'app',
-              component: 'ReactApp',
-              catalogId: REACT_APP_CATALOG_ID,
+              component: EMBEDDED_WEB_APP_COMPONENT,
+              catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
               source: typedSource.replace('{ stops: [', '{ stop: ['),
               functions: ['estimateTravelTime'],
             },
@@ -597,8 +598,8 @@ describe('ReactAppCompiler + ReactAppTransformer integration', () => {
           components: [
             {
               id: 'app',
-              component: 'ReactApp',
-              catalogId: REACT_APP_CATALOG_ID,
+              component: EMBEDDED_WEB_APP_COMPONENT,
+              catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
               source: 'export default function App() { const x = ; }\n',
             },
           ],

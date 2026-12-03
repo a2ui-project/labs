@@ -27,19 +27,22 @@ export const EMBEDDED_WEB_APP_CATALOG_ID = 'https://a2ui.org/labs/embedded_web_a
 
 /** Options for {@link createEmbeddedWebAppCatalog}. */
 export interface EmbeddedWebAppCatalogOptions extends EmbeddedWebAppComponentOptions {
-  /** Unique catalog URI registered with an A2UI `MessageProcessor`. */
-  readonly catalogId: string;
+  /**
+   * Unique catalog URI registered with an A2UI `MessageProcessor`.
+   * Defaults to {@link EMBEDDED_WEB_APP_CATALOG_ID}.
+   */
+  readonly catalogId?: string;
 }
 
 /**
- * Builds an A2UI v1.0 `Catalog` for a specific embedded web app runtime by binding its catalog id,
- * component name, runtime directory URL, and `source` schema description to the shared host element
- * and bridge.
+ * Builds an A2UI v1.0 `Catalog` for an embedded web app runtime by binding its catalog id
+ * (defaulting to {@link EMBEDDED_WEB_APP_CATALOG_ID}), component name, runtime directory URL, and
+ * `source` schema description to the shared host element and bridge.
  */
 export function createEmbeddedWebAppCatalog(
-  options: EmbeddedWebAppCatalogOptions,
+  options: EmbeddedWebAppCatalogOptions = {},
 ): Catalog<WebComponentImplementation> {
-  const {catalogId, ...componentOptions} = options;
+  const {catalogId = EMBEDDED_WEB_APP_CATALOG_ID, ...componentOptions} = options;
   const resolvedCatalogId = catalogId.trim();
   if (resolvedCatalogId === '') {
     throw new Error('catalogId must be a non-empty string.');

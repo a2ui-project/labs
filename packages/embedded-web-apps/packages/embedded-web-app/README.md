@@ -2,27 +2,29 @@
 
 Runtime-agnostic Lit web component, app document builder, runtime loader, and catalog factory for running embedded web applications inside an A2UI surface.
 
-This package builds on [`@a2ui-labs/sandbox`](../sandbox/README.md) and [`@a2ui-labs/app-bridge`](../app-bridge/README.md) and has no UI framework runtime dependency of its own. Any framework or plain JavaScript runtime can bind its own catalog identifier, component name, runtime directory URL, and `source` schema description through `createEmbeddedWebAppCatalog` while reusing the same host element and bridge.
+This package builds on `@a2ui/sandbox` and [`@a2ui-labs/app-bridge`](../app-bridge/README.md) and has no UI framework runtime dependency of its own. Most hosts register the ready-to-use `embeddedWebAppCatalog` (with built-in catalog ID `EMBEDDED_WEB_APP_CATALOG_ID` and component `EmbeddedWebApp`). Hosts that need custom catalog options can call `createEmbeddedWebAppCatalog` while reusing the same host element and bridge.
 
 ## Usage
 
 ### Default catalog
 
-Register `embeddedWebAppCatalog` with a `MessageProcessor` and configure where the host serves the runtime and sandbox proxy:
+Register `embeddedWebAppCatalog` directly with a `MessageProcessor`. By default it loads the runtime from `/a2ui-sandbox/embedded-web-app/v1/` and the sandbox proxy from `/a2ui-sandbox/`:
 
 ```ts
 import {configureEmbeddedWebApp, embeddedWebAppCatalog} from '@a2ui-labs/embedded-web-app';
 import {MessageProcessor, basicCatalog} from '@a2ui/web_core/v1_0';
 
+// Optional: customize runtime/sandbox URLs, inlining, theme variables, or fonts.
 configureEmbeddedWebApp({
-  runtimeBaseUrl: '/a2ui-sandbox/my-runtime/v1/',
-  sandbox: {baseUrl: '/a2ui-sandbox/'},
+  inlineDataUrls: false,
 });
 
 const processor = new MessageProcessor([basicCatalog, embeddedWebAppCatalog]);
 ```
 
-### Binding a custom runtime catalog
+### Customizing a runtime catalog
+
+`catalogId` defaults to `EMBEDDED_WEB_APP_CATALOG_ID` and can be overridden when hosting multiple independent runtimes:
 
 ```ts
 import {createEmbeddedWebAppCatalog} from '@a2ui-labs/embedded-web-app';

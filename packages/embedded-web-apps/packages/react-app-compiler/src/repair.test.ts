@@ -15,7 +15,8 @@
  */
 
 import {
-  REACT_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_COMPONENT,
   ReactAppTransformer,
   reactAppBindings,
   reactAppCatalog,
@@ -101,8 +102,8 @@ function appMessages(
         components: [
           {
             id: 'app',
-            component: 'ReactApp',
-            catalogId: REACT_APP_CATALOG_ID,
+            component: EMBEDDED_WEB_APP_COMPONENT,
+            catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
             source,
             functions: ['estimateTravelTime'],
             ...extra,
@@ -120,13 +121,13 @@ function appOf(messages: readonly AgentToRendererMessage[]): Record<string, unkn
       const body = message[envelope] as Record<string, unknown> | undefined;
       const components = (body?.['components'] as Array<Record<string, unknown>> | undefined) ?? [];
       for (const component of components) {
-        if (component['component'] === 'ReactApp') {
+        if (component['component'] === EMBEDDED_WEB_APP_COMPONENT) {
           return component;
         }
       }
     }
   }
-  throw new Error('No ReactApp component found');
+  throw new Error('No EmbeddedWebApp component found');
 }
 
 describe('repairPrompt, repairSystemInstruction, and extractSource', () => {
@@ -335,7 +336,7 @@ describe('repairReactApp and compileAndRepair', () => {
 
     const component = {
       id: 'app',
-      component: 'ReactApp',
+      component: EMBEDDED_WEB_APP_COMPONENT,
       source: 'broken',
       dataPaths: ['/loan'],
       functions: ['estimateTravelTime'],
@@ -369,7 +370,12 @@ describe('repairReactApp and compileAndRepair', () => {
     const fallbackResult = await repairReactApp(original, ['err'], {
       generate: async () => 'No code block',
       compiler,
-      component: {id: 'app', component: 'ReactApp', source: original, compiled: '/* fallback */'},
+      component: {
+        id: 'app',
+        component: EMBEDDED_WEB_APP_COMPONENT,
+        source: original,
+        compiled: '/* fallback */',
+      },
       maxAttempts: 1,
     });
     expect(fallbackResult.compiled).toBe('/* fallback */');
@@ -377,7 +383,12 @@ describe('repairReactApp and compileAndRepair', () => {
     const explicitNullResult = await repairReactApp(original, ['err'], {
       generate: async () => 'No code block',
       compiler,
-      component: {id: 'app', component: 'ReactApp', source: original, compiled: '/* fallback */'},
+      component: {
+        id: 'app',
+        component: EMBEDDED_WEB_APP_COMPONENT,
+        source: original,
+        compiled: '/* fallback */',
+      },
       initialCompiled: null,
       maxAttempts: 1,
     });
@@ -598,7 +609,7 @@ describe('repairReactApp and compileAndRepair', () => {
         version: '1.0',
         updateComponents: {
           surfaceId: 's',
-          components: [{id: 'app', component: 'ReactApp', source: badSource}],
+          components: [{id: 'app', component: EMBEDDED_WEB_APP_COMPONENT, source: badSource}],
         },
       } as unknown as AgentToRendererMessage,
     ];
@@ -615,7 +626,7 @@ describe('repairReactApp and compileAndRepair', () => {
     const repaired = await compileAndRepair(unannotatedMessages, {
       compiler: compileFn,
       generate: async (_p, _s) => `\`\`\`tsx\n${goodSource}\`\`\``,
-      surfaceCatalogs: new Map([['s', REACT_APP_CATALOG_ID]]),
+      surfaceCatalogs: new Map([['s', EMBEDDED_WEB_APP_CATALOG_ID]]),
     });
     expect(repaired.repairs).toHaveLength(1);
     expect(repaired.repairs[0].ok).toBe(true);
@@ -645,8 +656,8 @@ describe('repairReactApp and compileAndRepair', () => {
           components: [
             {
               id: 'app',
-              component: 'ReactApp',
-              catalogId: REACT_APP_CATALOG_ID,
+              component: EMBEDDED_WEB_APP_COMPONENT,
+              catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
               source: badFirst,
             },
           ],
@@ -659,8 +670,8 @@ describe('repairReactApp and compileAndRepair', () => {
           components: [
             {
               id: 'app',
-              component: 'ReactApp',
-              catalogId: REACT_APP_CATALOG_ID,
+              component: EMBEDDED_WEB_APP_COMPONENT,
+              catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
               source: badSecond,
             },
           ],

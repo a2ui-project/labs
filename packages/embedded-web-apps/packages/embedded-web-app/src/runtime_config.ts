@@ -21,7 +21,7 @@
  */
 
 import type {ThemeFontFace} from '@a2ui-labs/app-bridge/host';
-import {configureSandbox, resetSandboxConfig, type SandboxConfig} from '@a2ui-labs/sandbox';
+import {configureSandbox, resetSandboxConfig, type SandboxConfig} from '@a2ui/sandbox';
 
 /** The runtime's `manifest.json` describing its import map, entry module, and assets. */
 export interface EmbeddedWebAppRuntimeManifest {
@@ -160,14 +160,17 @@ const REGEX_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   'yield',
   'else',
   'do',
+  'default',
 ]);
+
+const STATEMENT_HEADER_KEYWORDS: ReadonlySet<string> = new Set(['if', 'while', 'for', 'with']);
 
 let currentConfig: EmbeddedWebAppConfig = {};
 const loadingCache = new Map<string, CachedLoad>();
 
 /**
  * Configures embedded web app hosting. Unspecified fields keep their current values. `sandbox` is
- * forwarded to `@a2ui-labs/sandbox`.
+ * forwarded to `@a2ui/sandbox`.
  */
 export function configureEmbeddedWebApp(config: EmbeddedWebAppConfig): void {
   const {sandbox, ...rest} = config;
@@ -408,6 +411,7 @@ function readRegexLiteral(source: string, start: number): number | null {
 function findRelativeModuleSpecifiers(source: string): SpecifierSpan[] {
   const spans: SpecifierSpan[] = [];
   const templateBraceStack: number[] = [];
+  const parenStack: boolean[] = [];
   let index = 0;
   let prevSignificant = '';
 
@@ -486,6 +490,18 @@ function findRelativeModuleSpecifiers(source: string): SpecifierSpan[] {
       }
       continue;
     }
+    if (ch === '(') {
+      parenStack.push(prevSignificant === 'header-kw' || prevSignificant === 'for');
+      prevSignificant = ch;
+      index++;
+      continue;
+    }
+    if (ch === ')') {
+      const isStatementHeader = parenStack.pop() ?? false;
+      prevSignificant = isStatementHeader ? 'kw' : ch;
+      index++;
+      continue;
+    }
     if (isIdentStart(source.charCodeAt(index))) {
       const start = index;
       index++;
@@ -494,7 +510,15 @@ function findRelativeModuleSpecifiers(source: string): SpecifierSpan[] {
       }
       const word = source.slice(start, index);
       const isMemberAccess = prevSignificant === '.';
-      prevSignificant = !isMemberAccess && REGEX_PREFIX_KEYWORDS.has(word) ? 'kw' : 'id';
+      if (!isMemberAccess && word === 'await' && prevSignificant === 'for') {
+        prevSignificant = 'header-kw';
+      } else if (!isMemberAccess && word === 'for') {
+        prevSignificant = 'for';
+      } else if (!isMemberAccess && STATEMENT_HEADER_KEYWORDS.has(word)) {
+        prevSignificant = 'header-kw';
+      } else {
+        prevSignificant = !isMemberAccess && REGEX_PREFIX_KEYWORDS.has(word) ? 'kw' : 'id';
+      }
       if (isMemberAccess || (word !== 'from' && word !== 'import')) {
         continue;
       }
@@ -530,6 +554,7 @@ function findRelativeModuleSpecifiers(source: string): SpecifierSpan[] {
             RELATIVE_JS_PATH.test(str.value)
           ) {
             spans.push({start: afterParen, end: str.end, quote: str.quote, specifier: str.value});
+            parenStack.push(false);
             index = str.end;
             prevSignificant = str.quote;
           }

@@ -1,18 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://a2ui.org/labs/react_app/v1/catalog.json",
+  "$id": "https://a2ui.org/labs/embedded_web_app/v1/catalog.json",
   "protocolVersion": "1.0",
-  "title": "A2UI ReactApp Catalog (labs)",
-  "description": "Defines the `ReactApp` component: a small React app, written by the agent as one TSX file, that renders in a sandboxed frame next to the native components and talks to the surface data model and catalog functions through the `a2ui` module.",
-  "catalogId": "https://a2ui.org/labs/react_app/v1/catalog.json",
-  "instructions": "Use `ReactApp` only for interactive UI the native components can't express: custom charts with interactions, drag and drop, brushing, canvases, timers or games. Build everything else (labels, sliders, text fields, buttons, lists) from native components, and connect them to the app through shared data model paths. The app reads and writes those paths with `useData(path, fallback)` from the `a2ui` module, and calls catalog or agent functions with `callFunction(name, args)`. Write `source` as one raw triple-quoted string, `r\"\"\"...\"\"\"`, inline in the `ReactApp(...)` call.",
+  "title": "A2UI Embedded Web App Catalog (labs)",
+  "description": "Defines the `EmbeddedWebApp` component: a small React app, written by the agent as one TSX file, that renders in a sandboxed frame next to the native components and talks to the surface data model and catalog functions through the `a2ui` module.",
+  "catalogId": "https://a2ui.org/labs/embedded_web_app/v1/catalog.json",
+  "instructions": "Use `EmbeddedWebApp` only for interactive UI the native components can't express: custom charts with interactions, drag and drop, brushing, canvases, timers or games. Build everything else (labels, sliders, text fields, buttons, lists) from native components, and connect them to the app through shared data model paths. The app reads and writes those paths with `useData(path, fallback)` from the `a2ui` module, and calls catalog or agent functions with `callFunction(name, args)`. Write `source` as one raw triple-quoted string, `r\"\"\"...\"\"\"`, inline in the `EmbeddedWebApp(...)` call.",
   "components": {
-    "ReactApp": {
+    "EmbeddedWebApp": {
       "type": "object",
       "description": "A small interactive React app written as one TSX file. It renders in an isolated frame inside the surface, sized by `height`. The app can import only `react` and `a2ui`. Through `a2ui` it reads, writes and subscribes to data model paths (`useData`, `getData`, `setData`, `subscribe`), calls catalog and agent functions (`callFunction`, `useFunction`), dispatches actions (`dispatchAction`), draws Vega-Lite charts (`VegaChart`) and uses styled primitives (`Card`, `Button`, `Text`, `Slider`, `Stack`) that match the native components. The app has no network access and no access to the host page.",
       "properties": {
         "component": {
-          "const": "ReactApp"
+          "const": "EmbeddedWebApp"
         },
         "source": {
           "type": "string",
@@ -60,7 +60,7 @@
     "anyComponent": {
       "oneOf": [
         {
-          "$ref": "#/components/ReactApp"
+          "$ref": "#/components/EmbeddedWebApp"
         }
       ],
       "discriminator": {

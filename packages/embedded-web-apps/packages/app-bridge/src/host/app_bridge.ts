@@ -28,7 +28,7 @@ import {
   type FrameHost,
   type FrameHostSubscription,
   type MessageListenerTarget,
-} from '@a2ui-labs/sandbox';
+} from '@a2ui/sandbox';
 
 import {hasForbiddenSegment, isNameAllowed, isPathAllowed} from './allowlist.js';
 import type {ThemeTokens} from './theme_tokens.js';
@@ -469,7 +469,7 @@ export class AppBridge {
       case 'data/subscribe':
         return valueField(this.subscribe(this.checkedPath(params)));
       case 'data/unsubscribe': {
-        const path = this.checkedPath(params);
+        const path = this.requirePath(params);
         this.subscriptions.get(path)?.subscription.unsubscribe();
         this.subscriptions.delete(path);
         return {};
@@ -534,8 +534,8 @@ export class AppBridge {
     };
   }
 
-  /** Validates the `path` param against the limits and the allowlist. */
-  private checkedPath(params: Record<string, unknown>): string {
+  /** Validates that the `path` param is a string with no forbidden segments. */
+  private requirePath(params: Record<string, unknown>): string {
     const path = params['path'];
     if (typeof path !== 'string') {
       throw new RequestError(AppBridgeErrorCode.InvalidParams, 'The path param must be a string.');
@@ -548,6 +548,12 @@ export class AppBridge {
         path,
       );
     }
+    return path;
+  }
+
+  /** Validates the `path` param against the limits and the allowlist. */
+  private checkedPath(params: Record<string, unknown>): string {
+    const path = this.requirePath(params);
     if (!isPathAllowed(path, this.options.getProps().dataPaths)) {
       throw new RequestDenied(
         'path',
@@ -578,6 +584,9 @@ export class AppBridge {
   private handleHostChange(path: string, value: unknown): void {
     const entry = this.subscriptions.get(path);
     if (!entry) {
+      return;
+    }
+    if (!isPathAllowed(path, this.options.getProps().dataPaths)) {
       return;
     }
     if (path === this.writingPath) {

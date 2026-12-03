@@ -1,6 +1,6 @@
 # @a2ui-labs/react-app-runtime
 
-What runs inside a `ReactApp` frame: React 19, the `a2ui` module the app imports (backed by `@a2ui-labs/app-bridge/client`), Sucrase to transpile the app's TSX in the browser, `VegaChart` (`vega-embed`, loaded on first use), the theme sent by the host, and the `a2ui-lite.css` styles of the primitives. The protocol it speaks is in [`docs/bridge_protocol.md`](../../docs/bridge_protocol.md).
+React 19 guest runtime for A2UI `EmbeddedWebApp` frames: React 19, the `a2ui` module the app imports (backed by `@a2ui-labs/app-bridge/client`), Sucrase to transpile the app's TSX in the browser, `VegaChart` (`vega-embed`, loaded on first use), the theme sent by the host, and the `a2ui-lite.css` styles of the primitives. The protocol it speaks is in [`docs/bridge_protocol.md`](../../docs/bridge_protocol.md).
 
 ## The `a2ui` module
 
@@ -22,7 +22,7 @@ The hashed files can be cached forever. `manifest.json` is revalidated.
 - `@a2ui-labs/react-app-runtime`: Node helpers (`REACT_APP_RUNTIME_DIR`, `createReactAppRuntimeHandler`, `readRuntimeManifest`, `isHashedFileName`, `runtimeHeaders`).
 - `@a2ui-labs/react-app-runtime/a2ui.d.ts`: ambient module declaration for the `a2ui` module.
 - `@a2ui-labs/react-app-runtime/manifest.json`: built runtime manifest (`dist/v1/manifest.json`).
-- `@a2ui-labs/react-app-runtime/catalog.json`: `ReactApp` catalog schema (`catalog/v1/catalog.json`).
+- `@a2ui-labs/react-app-runtime/catalog.json`: `EmbeddedWebApp` catalog schema (`catalog/v1/catalog.json`).
 - `@a2ui-labs/react-app-runtime/catalog/examples/*`: example surfaces (`lap_timer.json`, `loan_explorer.json`).
 - `@a2ui-labs/react-app-runtime/reserved_words.json`: reserved identifiers excluded from `a2ui:bindings`.
 - `@a2ui-labs/react-app-runtime/source-scan`: static data-path scanner (`findDataPaths`).

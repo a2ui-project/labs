@@ -15,7 +15,7 @@
  */
 
 /**
- * In-process LLM repair loop for failing `ReactApp` components.
+ * In-process LLM repair loop for failing React `EmbeddedWebApp` components.
  *
  * Sends a failing source and its structural/compiler diagnostics back to a
  * model callback, re-runs structural checks and compilation in-process, and
@@ -25,7 +25,8 @@
 
 import {
   ALLOWED_MODULES,
-  REACT_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_CATALOG_ID,
+  EMBEDDED_WEB_APP_COMPONENT,
   ReactAppTransformer,
   checkReactApp,
   describeCompileDiagnostic,
@@ -155,7 +156,7 @@ export interface RepairReactAppOptions {
 /** Options for {@link compileAndRepair}. */
 export interface CompileAndRepairOptions {
   /**
-   * Outbound transformer that checks and compiles the messages' `ReactApp`
+   * Outbound transformer that checks and compiles the messages' `EmbeddedWebApp`
    * components (must be configured with `compile`). When omitted, a new
    * transformer is constructed with `compiler` and `bindings`.
    */
@@ -273,7 +274,7 @@ export function repairSystemInstruction(options: RepairSystemInstructionOptions 
     .join(', ');
 
   const parts: string[] = [
-    'You wrote the source of a ReactApp: a React app in one TSX file that' +
+    'You wrote the source of an EmbeddedWebApp: a React app in one TSX file that' +
       ' default-exports `App` and runs in a sandboxed frame. It failed to' +
       ' compile, type-check or pass structural checks. Fix it.',
     '',
@@ -304,7 +305,7 @@ export function repairSystemInstruction(options: RepairSystemInstructionOptions 
 }
 
 /**
- * Builds the prompt asking a model to fix one failing `ReactApp` source.
+ * Builds the prompt asking a model to fix one failing React `EmbeddedWebApp` source.
  *
  * Uses a dynamic backtick fence strictly longer than any backtick run in the
  * source so embedded triple backticks cannot close the code block early. Set
@@ -345,7 +346,7 @@ function checkCandidate(
   functions: ReadonlySet<string> | undefined,
   title: string | undefined,
 ): string[] {
-  const sourceComponent = component ?? {id: title || 'app', component: 'ReactApp'};
+  const sourceComponent = component ?? {id: title || 'app', component: EMBEDDED_WEB_APP_COMPONENT};
   const base: Record<string, unknown> = Object.fromEntries(
     Object.entries(sourceComponent).filter(([key]) => key !== 'compiled'),
   );
@@ -390,7 +391,7 @@ async function callGenerate(
 }
 
 /**
- * Asks a model to fix one failing `ReactApp` source, up to `maxAttempts` times.
+ * Asks a model to fix one failing React `EmbeddedWebApp` source, up to `maxAttempts` times.
  *
  * Each candidate is verified with {@link checkReactApp} and compiled with
  * `compiler`. The returned `source` and `compiled` are swapped only when a
@@ -556,7 +557,7 @@ function hasCompilableOwnedReactApp(
         continue;
       }
       for (const component of components) {
-        if (!isRecord(component) || component['component'] !== 'ReactApp') {
+        if (!isRecord(component) || component['component'] !== EMBEDDED_WEB_APP_COMPONENT) {
           continue;
         }
         const source = component['source'];
@@ -565,7 +566,7 @@ function hasCompilableOwnedReactApp(
         }
         const rawCatalogId = component['@catalogId'] ?? component['catalogId'];
         if (rawCatalogId !== undefined && rawCatalogId !== null) {
-          if (rawCatalogId === REACT_APP_CATALOG_ID) {
+          if (rawCatalogId === EMBEDDED_WEB_APP_CATALOG_ID) {
             return true;
           }
           continue;
@@ -575,7 +576,7 @@ function hasCompilableOwnedReactApp(
         }
         if (knownSurfaces.has(surfaceId)) {
           const surfaceCatalog = knownSurfaces.get(surfaceId);
-          if (surfaceCatalog === null || surfaceCatalog === REACT_APP_CATALOG_ID) {
+          if (surfaceCatalog === null || surfaceCatalog === EMBEDDED_WEB_APP_CATALOG_ID) {
             return true;
           }
         }
@@ -586,7 +587,7 @@ function hasCompilableOwnedReactApp(
 }
 
 /**
- * Compiles all `ReactApp` components in `messages` and repairs every component
+ * Compiles all React `EmbeddedWebApp` components in `messages` and repairs every component
  * that fails structural checks, transpilation, or type-checking.
  *
  * Repairs run concurrently across failing components, and improved `source` and

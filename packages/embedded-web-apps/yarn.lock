@@ -9,15 +9,16 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@a2ui-labs/app-bridge@workspace:packages/app-bridge"
   dependencies:
-    "@a2ui-labs/sandbox": "workspace:*"
-    "@a2ui/web_core": "npm:^0.16.1"
+    "@a2ui/sandbox": "npm:^0.1.0"
+    "@a2ui/web_core": "npm:^0.17.0"
     eslint: "npm:^9.20.0"
+    lit: "npm:^3.3.3"
     prettier: "npm:3.8.4"
     typescript: "npm:^5.7.0"
     vitest: "npm:^3.0.5"
     zod: "npm:^3.25.76"
   peerDependencies:
-    "@a2ui/web_core": ^0.16.1
+    "@a2ui/web_core": ^0.17.0
   languageName: unknown
   linkType: soft
 
@@ -26,8 +27,8 @@ __metadata:
   resolution: "@a2ui-labs/embedded-web-app@workspace:packages/embedded-web-app"
   dependencies:
     "@a2ui-labs/app-bridge": "workspace:*"
-    "@a2ui-labs/sandbox": "workspace:*"
-    "@a2ui/web_core": "npm:^0.16.1"
+    "@a2ui/sandbox": "npm:^0.1.0"
+    "@a2ui/web_core": "npm:^0.17.0"
     eslint: "npm:^9.20.0"
     lit: "npm:^3.3.3"
     prettier: "npm:3.8.4"
@@ -35,7 +36,7 @@ __metadata:
     vitest: "npm:^3.0.5"
     zod: "npm:^3.25.76"
   peerDependencies:
-    "@a2ui/web_core": ^0.16.1
+    "@a2ui/web_core": ^0.17.0
     lit: ^3.3.3
   languageName: unknown
   linkType: soft
@@ -45,8 +46,8 @@ __metadata:
   resolution: "@a2ui-labs/react-app-agent@workspace:packages/react-app-agent"
   dependencies:
     "@a2ui-labs/app-bridge": "workspace:*"
-    "@a2ui/agent": "npm:^0.2.1"
-    "@a2ui/web_core": "npm:^0.16.1"
+    "@a2ui/agent": "npm:^0.3.0"
+    "@a2ui/web_core": "npm:^0.17.0"
     eslint: "npm:^9.20.0"
     prettier: "npm:3.8.4"
     typescript: "npm:^5.7.0"
@@ -60,7 +61,7 @@ __metadata:
   dependencies:
     "@a2ui-labs/react-app-agent": "workspace:*"
     "@a2ui-labs/react-app-runtime": "workspace:*"
-    "@a2ui/web_core": "npm:^0.16.1"
+    "@a2ui/web_core": "npm:^0.17.0"
     "@types/node": "npm:^22"
     "@types/react": "npm:^19.2.17"
     eslint: "npm:^9.20.0"
@@ -96,40 +97,32 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui-labs/sandbox@workspace:*, @a2ui-labs/sandbox@workspace:packages/sandbox":
-  version: 0.0.0-use.local
-  resolution: "@a2ui-labs/sandbox@workspace:packages/sandbox"
+"@a2ui/agent@npm:^0.3.0":
+  version: 0.3.0
+  resolution: "@a2ui/agent@npm:0.3.0"
   dependencies:
-    "@a2ui/web_core": "npm:^0.16.1"
-    esbuild: "npm:^0.28.0"
-    eslint: "npm:^9.20.0"
-    lit: "npm:^3.3.3"
-    prettier: "npm:3.8.4"
-    typescript: "npm:^5.7.0"
-    vitest: "npm:^3.0.5"
-    zod: "npm:^3.25.76"
+    "@a2ui/web_core": "npm:^0.17.0"
+    antlr4ng: "npm:3.0.16"
+  checksum: 10c0/7f05fa9e85c2087f9746d6db0e90ee96b0c8ae031e3e7e468464fc65ad212f70e36b00ec09af2683c3c0fcf6ac9f7e84304590aaf15be098ddadd01a14e81313
+  languageName: node
+  linkType: hard
+
+"@a2ui/sandbox@npm:^0.1.0":
+  version: 0.1.0
+  resolution: "@a2ui/sandbox@npm:0.1.0"
   peerDependencies:
-    "@a2ui/web_core": ^0.16.1
+    "@a2ui/web_core": ^0.17.0
     lit: ^3.3.3
   peerDependenciesMeta:
     lit:
       optional: true
-  languageName: unknown
-  linkType: soft
-
-"@a2ui/agent@npm:^0.2.1":
-  version: 0.2.1
-  resolution: "@a2ui/agent@npm:0.2.1"
-  dependencies:
-    "@a2ui/web_core": "npm:^0.16.1"
-    antlr4ng: "npm:3.0.16"
-  checksum: 10c0/2378f1da7206d2b10239f618b57617884eeea9470bf34175b1d56e2f24463f143bab536d90417428fdbb89dff0d4f9f2a89a0662cdbd500b5aae386545f882fd
+  checksum: 10c0/fa74f28d988b8d060c2e0e0edbe12328b7892d007b1a3ab58776ae5aebb35888f7e61e84b7a6b49241a90e997991c7d010fbfdc25011b1e93c41cf7796c90f9b
   languageName: node
   linkType: hard
 
-"@a2ui/web_core@npm:^0.16.1":
-  version: 0.16.1
-  resolution: "@a2ui/web_core@npm:0.16.1"
+"@a2ui/web_core@npm:^0.17.0":
+  version: 0.17.0
+  resolution: "@a2ui/web_core@npm:0.17.0"
   dependencies:
     "@lit/context": "npm:^1.1.6"
     "@preact/signals-core": "npm:^1.14.2"
@@ -137,7 +130,7 @@ __metadata:
     validate-color: "npm:^2.2.4"
     zod: "npm:^3.25.76"
     zod-to-json-schema: "npm:^3.25.2"
-  checksum: 10c0/32d10b91c29b866ee389ebf0a2cfba2e9894a6394157909cd4c9a94f93fb733466b53679d273fc573ea945b2277fa802a486bd78e568a17fc1a96d23809c9760
+  checksum: 10c0/f694d5a5933d588a45b01658990662b5ee0f14354945bd8e37b35893fcee2935be5757913ecdb3ffb520a54d0560a0650fb390e86befee3c2002af23ce5706f2
   languageName: node
   linkType: hard
 
@@ -155,27 +148,27 @@ __metadata:
   linkType: hard
 
 "@babel/code-frame@npm:^7.10.4":
-  version: 7.29.7
-  resolution: "@babel/code-frame@npm:7.29.7"
+  version: 7.29.17
+  resolution: "@babel/code-frame@npm:7.29.17"
   dependencies:
-    "@babel/helper-validator-identifier": "npm:^7.29.7"
+    "@babel/helper-validator-identifier": "npm:^7.29.17"
     js-tokens: "npm:^4.0.0"
     picocolors: "npm:^1.1.1"
-  checksum: 10c0/169fc2080169a40c1760155eaaaf739bcb882df0bec76a83adbda5493645bc17270a3434b8848c494b1933e96fe1d147370001e3cda09a39f43ae30f08ef2069
+  checksum: 10c0/be10e7b2f6b4db50177aab1c8c05b41ac8669a7e0fd9fcf35c1fb09a8f851af9dbb0c70d903aff0f433b0756a33af94b07dc084b571f873fe44e95873c5017c7
   languageName: node
   linkType: hard
 
-"@babel/helper-validator-identifier@npm:^7.29.7":
-  version: 7.29.7
-  resolution: "@babel/helper-validator-identifier@npm:7.29.7"
-  checksum: 10c0/4795354e7ae0dcafa72de1cd04ec51252dc1498517170beaf019e03effc5b7bf13c6b21a3949a77e07b8125be7f106ed1131350d8ebd4566ae874094a726d62b
+"@babel/helper-validator-identifier@npm:^7.29.17":
+  version: 7.29.17
+  resolution: "@babel/helper-validator-identifier@npm:7.29.17"
+  checksum: 10c0/548eca4c37e15c70f116702dbf15a2d9fdceacc16b9a547f4ed61387d357c5843943eb08197ccc2b0bcefbe47c7f13dedc20676d36c1022b120c8d47d67bf89e
   languageName: node
   linkType: hard
 
 "@babel/runtime@npm:^7.12.5":
-  version: 7.29.16
-  resolution: "@babel/runtime@npm:7.29.16"
-  checksum: 10c0/5f75bf58c223c4d0f053e871dcec273bede6dfa988dcb0234a5e34be9a8ddb175b0851b5d019ac683e5496f5a56bb0f4babf59a61044826bcd2dd103db904b09
+  version: 7.29.17
+  resolution: "@babel/runtime@npm:7.29.17"
+  checksum: 10c0/c56bdfd05d0316cc801f289dcae66d610e27993c5fc79f37e94d2a99c3b43312473fdc7e9f595b6e1201eb5d7398c8c614bd3bb7ff8c696ab0b5c7ecbeebcab2
   languageName: node
   linkType: hard
 
@@ -744,9 +737,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@rollup/rollup-linux-x64-gnu@npm:4.69.1, @rollup/rollup-linux-x64-gnu@npm:^4.24.4":
+"@rollup/rollup-linux-x64-gnu@npm:4.69.1":
   version: 4.69.1
   resolution: "@rollup/rollup-linux-x64-gnu@npm:4.69.1"
+  conditions: os=linux & cpu=x64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@rollup/rollup-linux-x64-gnu@npm:^4.24.4":
+  version: 4.69.3
+  resolution: "@rollup/rollup-linux-x64-gnu@npm:4.69.3"
   conditions: os=linux & cpu=x64 & libc=glibc
   languageName: node
   linkType: hard

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-/** The ReactApp catalog, examples, and typings bundled with this package. */
+/** The embedded web app catalog, React examples, and typings bundled with this package. */
 
 import {Catalog, type CatalogApi} from '@a2ui/web_core/catalog';
 import type {AgentToRendererMessage} from '@a2ui/web_core/v1_0';
@@ -24,15 +24,15 @@ import catalogJson from './assets/catalog.json' with {type: 'json'};
 import lapTimerExample from './assets/examples/lap_timer.json' with {type: 'json'};
 import loanExplorerExample from './assets/examples/loan_explorer.json' with {type: 'json'};
 
-/** The ID of the catalog that defines the `ReactApp` component. */
-export const REACT_APP_CATALOG_ID = 'https://a2ui.org/labs/react_app/v1/catalog.json';
+/** The ID of the catalog that defines the `EmbeddedWebApp` component. */
+export const EMBEDDED_WEB_APP_CATALOG_ID = 'https://a2ui.org/labs/embedded_web_app/v1/catalog.json';
 
 /** The name of the component, as messages write it. */
-export const REACT_APP_COMPONENT = 'ReactApp';
+export const EMBEDDED_WEB_APP_COMPONENT = 'EmbeddedWebApp';
 
 const PROTOCOL_VERSION = '1.0';
 
-/** One bundled ReactApp example document (`name`, `description`, and wire `messages`). */
+/** One bundled embedded React app example document (`name`, `description`, and wire `messages`). */
 export interface ReactAppExampleDocument {
   readonly name: string;
   readonly description: string;
@@ -45,7 +45,8 @@ export function readTypings(): string {
 }
 
 /**
- * Returns the catalog that defines the `ReactApp` component.
+ * Returns the catalog that defines the `EmbeddedWebApp` component (with React TSX authoring
+ * instructions for the agent).
  *
  * The catalog targets A2UI v1.0, where a surface mixes components from several
  * catalogs, so it goes next to the app's other catalogs rather than replacing
@@ -61,9 +62,9 @@ export function exampleDocuments(): ReactAppExampleDocument[] {
 }
 
 /**
- * Returns the ReactApp examples as message turns, ordered by file name.
+ * Returns the embedded React app examples as message turns, ordered by file name.
  *
- * Each turn creates a surface on the v1.0 basic catalog and places a `ReactApp`
+ * Each turn creates a surface on the v1.0 basic catalog and places an `EmbeddedWebApp`
  * next to native components that share its data model paths. Pass them to an
  * inference format's `examples` when the basic catalog is one of its catalogs.
  */

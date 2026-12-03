@@ -19,7 +19,7 @@
  * the agent may send them back to the model, so each says what went wrong and what to change.
  */
 
-/** Modules the import map of a ReactApp frame provides (bridge protocol section 9). */
+/** Modules the import map of the React embedded web app runtime provides (bridge protocol section 9). */
 export const AVAILABLE_MODULES: readonly string[] = [
   'a2ui',
   'a2ui:bindings',

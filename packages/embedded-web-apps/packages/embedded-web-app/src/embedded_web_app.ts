@@ -25,12 +25,8 @@ import {
   type AppErrorTarget,
   type AppTimings,
 } from '@a2ui-labs/app-bridge/host';
-import type {SandboxError, SandboxMode, SandboxProtocol, SandboxResource} from '@a2ui-labs/sandbox';
-import {
-  SANDBOX_ERROR_EVENT,
-  SandboxedFrameElement,
-  frameHeightFromProp,
-} from '@a2ui-labs/sandbox/lit';
+import type {SandboxMode, SandboxProtocol, SandboxResource} from '@a2ui/sandbox';
+import {SandboxedFrameElement, frameHeightFromProp} from '@a2ui/sandbox/lit';
 import {
   A2uiController,
   type ComponentApi,
@@ -59,6 +55,13 @@ export const EMBEDDED_WEB_APP_ERROR_EVENT = 'embedded-web-app-error';
 
 /** DOM event dispatched for `ui/rendered`; `detail` is an {@link EmbeddedWebAppRenderedDetail}. */
 export const EMBEDDED_WEB_APP_RENDERED_EVENT = 'embedded-web-app-rendered';
+
+/** Matches `@a2ui/sandbox`'s `a2ui-sandbox-error` event (activates automatically on `@a2ui/sandbox` >= 0.2.0). */
+const SANDBOX_ERROR_EVENT = 'a2ui-sandbox-error';
+
+interface SandboxErrorDetail {
+  readonly message: string;
+}
 
 const DEFAULT_COMPONENT_NAME = 'EmbeddedWebApp';
 const DEFAULT_TAG_NAME = 'a2ui-embedded-web-app';
@@ -154,7 +157,7 @@ interface ComponentBinding {
 
 /**
  * Per-implementation runtime/error bindings keyed by the `WebComponentImplementation` returned by
- * `createEmbeddedWebAppComponent`. Reading bindings via `findCatalogApi()` allows multiple catalogs
+ * `createEmbeddedWebAppComponent`. Reading bindings via `resolveCatalogApi()` allows multiple catalogs
  * to reuse the same custom element class per tag name without colliding in `customElements`.
  */
 const componentBindings = new WeakMap<ComponentApi, ComponentBinding>();
@@ -232,7 +235,7 @@ export class EmbeddedWebAppElement extends SandboxedFrameElement<
       if (event.target !== this) {
         return;
       }
-      const detail = (event as CustomEvent<SandboxError>).detail;
+      const detail = (event as CustomEvent<SandboxErrorDetail>).detail;
       const appError: AppError = {phase: 'runtime', message: detail.message};
       this.dispatchAppEvent(EMBEDDED_WEB_APP_ERROR_EVENT, appError);
       this.agentErrors.report(appError, this.currentAppDocument, this.errorTarget());

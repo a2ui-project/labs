@@ -1,7 +1,7 @@
 {
   "name": "@a2ui-labs/react-app-agent",
   "version": "0.1.0",
-  "description": "Agent-side catalog, static checks, typed bindings, prompt fragment, and message transformer for A2UI ReactApp components.",
+  "description": "Agent-side React TSX catalog, static checks, typed bindings, prompt fragment, and message transformer for A2UI EmbeddedWebApp components.",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -27,8 +27,8 @@
   },
   "dependencies": {
     "@a2ui-labs/app-bridge": "workspace:*",
-    "@a2ui/agent": "^0.2.1",
-    "@a2ui/web_core": "^0.16.1"
+    "@a2ui/agent": "^0.3.0",
+    "@a2ui/web_core": "^0.17.0"
   },
   "devDependencies": {
     "eslint": "^9.20.0",

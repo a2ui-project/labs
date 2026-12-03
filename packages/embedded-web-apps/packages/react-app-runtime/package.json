@@ -1,7 +1,7 @@
 {
   "name": "@a2ui-labs/react-app-runtime",
   "version": "0.1.0",
-  "description": "Runtime of A2UI ReactApp frames: React 19, the `a2ui` bridge module, in-browser TSX transpilation, theming, primitives and VegaChart, built into content-hashed ES modules with an import map.",
+  "description": "React 19 guest runtime for A2UI EmbeddedWebApp frames: React 19, the `a2ui` bridge module, in-browser TSX transpilation, theming, primitives and VegaChart, built into content-hashed ES modules with an import map.",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",

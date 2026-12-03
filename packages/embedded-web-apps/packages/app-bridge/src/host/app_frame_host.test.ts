@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {ComponentContextFrameHost} from '@a2ui-labs/sandbox';
+import {ComponentContextFrameHost} from '@a2ui/sandbox';
 import {
   basicCatalog,
   Catalog,

@@ -39,7 +39,10 @@ function reactAppSources(messages: readonly AgentToRendererMessage[]): string[] 
       const body = message[envelope] as Record<string, unknown> | undefined;
       const components = (body?.['components'] as Array<Record<string, unknown>> | undefined) ?? [];
       for (const component of components) {
-        if (component['component'] === 'ReactApp' && typeof component['source'] === 'string') {
+        if (
+          component['component'] === 'EmbeddedWebApp' &&
+          typeof component['source'] === 'string'
+        ) {
           sources.push(component['source']);
         }
       }
@@ -146,10 +149,10 @@ describe('reactAppPrompt', () => {
     );
   });
 
-  it('writes the worked example ReactApp source as a raw triple-quoted string', () => {
+  it('writes the worked example EmbeddedWebApp source as a raw triple-quoted string', () => {
     const block = exampleBlock(reactAppPrompt(makeCatalogs()));
 
-    expect(block).toMatch(/^chart = ReactApp\(source=r"""import /m);
+    expect(block).toMatch(/^chart = EmbeddedWebApp\(source=r"""import /m);
     expect(block).toContain(`r"""${loanSource()}"""`);
   });
 

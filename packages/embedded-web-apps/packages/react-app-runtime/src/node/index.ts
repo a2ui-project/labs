@@ -45,7 +45,7 @@ export interface ReactAppRuntimeManifest {
   readonly chunks?: readonly string[];
 }
 
-/** Directory of the built runtime: the files to serve at `.../react-app/v1/`. */
+/** Directory of the built runtime: the files to serve at `.../embedded-web-app/v1/`. */
 export const REACT_APP_RUNTIME_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'v1');
 
 /** Reads the manifest of a built runtime directory. */
@@ -85,7 +85,7 @@ export function runtimeHeaders(fileName: string): Record<string, string> {
 export interface RuntimeHandlerOptions {
   /** Directory to serve; defaults to {@link REACT_APP_RUNTIME_DIR}. */
   readonly dir?: string;
-  /** URL path prefix the handler answers under, for example `/a2ui-sandbox/react-app/v1/`. */
+  /** URL path prefix the handler answers under, for example `/a2ui-sandbox/embedded-web-app/v1/`. */
   readonly basePath?: string;
 }
 

@@ -15,9 +15,9 @@
  */
 
 /**
- * The `a2ui` module: everything a ReactApp can use besides `react`.
+ * The `a2ui` module: everything an `EmbeddedWebApp` (written in React TSX) can use besides `react`.
  *
- * A ReactApp is one TSX file that default-exports a component named `App`. It runs in a sandboxed
+ * An app is one React TSX file that default-exports a component named `App`. It runs in a sandboxed
  * frame with no network access. It reaches the surface only through this module: data model
  * paths, catalog and agent functions, actions, the theme, charts and styled primitives.
  *

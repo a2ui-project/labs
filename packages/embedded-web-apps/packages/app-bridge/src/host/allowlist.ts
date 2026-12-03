@@ -18,7 +18,7 @@
  * Allowlist checks of the bridge (bridge protocol section 4) and the path checks of section 8.
  */
 
-import {FORBIDDEN_PROTOTYPE_KEYS} from '@a2ui-labs/sandbox';
+import {FORBIDDEN_PROTOTYPE_KEYS} from '@a2ui/sandbox';
 
 /**
  * Whether `path` is allowed by the component's `dataPaths`: equal to an entry, or below one.

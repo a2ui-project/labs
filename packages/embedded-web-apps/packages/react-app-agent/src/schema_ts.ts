@@ -95,6 +95,8 @@ export function tsType(schema: unknown): string {
   return 'JsonValue';
 }
 
+const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
 /** Writes an object schema with `properties` as a TypeScript object type. */
 export function tsObject(schema: Readonly<Record<string, unknown>>): string {
   const properties = isRecord(schema['properties']) ? schema['properties'] : {};
@@ -102,9 +104,10 @@ export function tsObject(schema: Readonly<Record<string, unknown>>): string {
   const required = new Set(
     rawRequired.filter((entry): entry is string => typeof entry === 'string'),
   );
-  const fields = Object.entries(properties).map(
-    ([name, prop]) => `${name}${required.has(name) ? '' : '?'}: ${tsType(prop)}`,
-  );
+  const fields = Object.entries(properties).map(([name, prop]) => {
+    const key = IDENTIFIER_RE.test(name) ? name : JSON.stringify(name);
+    return `${key}${required.has(name) ? '' : '?'}: ${tsType(prop)}`;
+  });
   return fields.length > 0 ? `{ ${fields.join('; ')} }` : '{}';
 }
 
