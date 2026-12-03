@@ -35,19 +35,15 @@ export widget SettingsSection = Column(gap: 8, crossAxisAlignment: "stretch", ch
 // A boolean setting: A2UI supplies `setValue` when `value` is bound.
 export widget ToggleRow = Column(crossAxisAlignment: "stretch", children: [
   Switch(label: args.label, value: args.value, onChanged: args.setValue),
-  ...if isSet(value: args.description): Text(text: args.description, variant: "caption", color: "#FF5F6368"),
+  ...if isSet(value: args.description): Text(text: args.description, variant: "caption"),
 ]);
 
-// A field's `label` names it for assistive technology; the `Text` shows it.
-export widget SelectRow = Column(gap: 4, crossAxisAlignment: "stretch", children: [
-  Text(text: args.label, variant: "label"),
-  Select(label: args.label, value: args.value, options: args.options, onChanged: args.setValue),
-]);
+// `options` are strings or `{label, value}` pairs.
+export widget SelectRow = Select(label: args.label, value: args.value, options: args.options, onChanged: args.setValue);
 
 // A text setting validated by the agent's `@checks`: A2UI passes the results
 // as `isValid` and `validationErrors`.
 export widget TextRow = let invalid = equals(a: args.isValid, b: false) in Column(gap: 4, crossAxisAlignment: "stretch", children: [
-  Text(text: args.label, variant: "label"),
   TextInput(label: args.label, value: args.value, type: args.type, invalid: invalid, onChanged: args.setValue),
   ...if invalid: ui::FieldError(text: args.validationErrors.0),
 ]);
@@ -57,12 +53,11 @@ export widget TextRow = let invalid = equals(a: args.isValid, b: false) in Colum
 export widget DangerZone { confirming: false, typed: "" } = ui::Card(child: Column(gap: 8, crossAxisAlignment: "stretch", children: [
   Row(gap: 8, crossAxisAlignment: "center", children: [
     Icon(name: "warning", color: "#FFD93025"),
-    Text(text: args.title, variant: "title", color: "#FFD93025"),
+    Text(text: args.title, variant: "title"),
   ]),
   Text(text: args.description, variant: "caption"),
   switch state.confirming {
     true: Column(gap: 8, crossAxisAlignment: "stretch", children: [
-      Text(text: concat(a: "Type ", b: concat(a: args.confirmWord, b: " to confirm")), variant: "label"),
       TextInput(
         label: concat(a: "Type ", b: concat(a: args.confirmWord, b: " to confirm")),
         placeholder: args.confirmWord,

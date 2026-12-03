@@ -54,11 +54,23 @@ void _checkSchemas(ConformanceTestCase c) {
     'schemas',
     'properties',
     'checkable',
+    'empty',
   }, 'expect');
+  final TemplateRegistry registry = _registry(c);
   final Map<String, Map<String, Object?>> schemas = templateCatalogSchemas(
-    _registry(c),
+    registry,
     _catalog(c),
   );
+  if (expected.containsKey('empty')) {
+    expect(
+      emptyCatalogReason(registry, _catalog(c))?.name.replaceAllMapped(
+        RegExp('[A-Z]'),
+        (Match m) => '_${m[0]!.toLowerCase()}',
+      ),
+      expected['empty'],
+      reason: 'empty',
+    );
+  }
   if (expected.containsKey('schemas')) {
     expect(schemas, expected['schemas'], reason: 'schemas');
   }

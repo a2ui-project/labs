@@ -44,7 +44,16 @@ void main() {
     );
     expect(decodeExtent('fill'), isA<Fill>());
     expect(decodeExtent('hug'), isA<Hug>());
-    for (final Object? v in <Object?>['Fill', 'Hug', -3, null, '100']) {
+    expect(decodeExtent(2.5), isA<Fixed>());
+    for (final Object? v in <Object?>[
+      'Fill',
+      'Hug',
+      -3,
+      null,
+      '100',
+      true,
+      <Object?>['fill'],
+    ]) {
       expect(decodeExtent(v), isNull, reason: '$v');
     }
   });

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 // The conformance harness's file access on Node.js, for `dart test -p node`
-// (see harness_io.dart).
+// with dart2js or dart2wasm (see harness_io.dart).
 
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
@@ -36,12 +36,16 @@ extension type _MkdirOptions._(JSObject _) implements JSObject {
 }
 
 extension type _Process(JSObject _) implements JSObject {
+  external _Fs getBuiltinModule(String module);
   external String cwd();
   external JSObject get env;
   external int get pid;
 }
 
-final _Fs _fs = _require('fs');
+// dart2wasm loads tests as ES modules, which have no global `require`.
+final _Fs _fs = _process.has('getBuiltinModule')
+    ? _process.getBuiltinModule('fs')
+    : _require('fs');
 
 String currentDirectory() => _process.cwd();
 

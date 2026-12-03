@@ -27,6 +27,56 @@ import 'package:json_schema_builder/json_schema_builder.dart';
 /// `PrimitiveArgumentError`.
 typedef TemplateErrorCallback = void Function(String componentId, Object error);
 
+/// A template catalog made with no components, so that every component an
+/// agent names in it is rejected: usually the catalog was made before its
+/// library was registered, or for another name.
+class EmptyTemplateCatalog {
+  /// Describes the catalog [catalogId] for [library], empty for [reason];
+  /// [registered] are the names of the registered template libraries.
+  const EmptyTemplateCatalog({
+    required this.catalogId,
+    required this.library,
+    required this.reason,
+    required this.registered,
+  });
+
+  /// The catalog's id.
+  final String catalogId;
+
+  /// The catalog's template library.
+  final LibraryName library;
+
+  /// Why the catalog has no components.
+  final EmptyCatalogReason reason;
+
+  /// The names of the template libraries registered when the catalog was
+  /// made.
+  final List<LibraryName> registered;
+
+  /// What happened, and what to check.
+  String get message {
+    final String why = switch (reason) {
+      EmptyCatalogReason.noTemplateLibraries =>
+        'no template library is registered yet: register "$library" with '
+            'TemplateRegistry.setTemplateLibrary before making the catalog',
+      EmptyCatalogReason.notATemplateLibrary =>
+        '"$library" is not a registered template library (registered: '
+            '${registered.map((LibraryName n) => '"$n"').join(', ')})',
+      EmptyCatalogReason.noExportedComponents =>
+        '"$library" exports no declaration: only `export widget` '
+            'declarations are components',
+      EmptyCatalogReason.noAvailableComponents =>
+        'none of the components of "$library" is available: see '
+            'TemplateRegistry.availability for what the host lacks',
+    };
+    return 'The template catalog "$catalogId" has no components, because '
+        '$why. A catalog keeps the components it has when it is made.';
+  }
+
+  @override
+  String toString() => 'EmptyTemplateCatalog: $message';
+}
+
 /// An A2UI v1.0 catalog [id] whose components are the components that
 /// [registry] offers for the template library [library] (see the
 /// `craft_a2ui_integration` blueprint), with schemas derived from the
@@ -39,7 +89,10 @@ typedef TemplateErrorCallback = void Function(String componentId, Object error);
 /// `@checks` on these components may call.
 ///
 /// The catalog's components and schemas are made from the registrations as
-/// they are now. Components on screen follow later registrations: when
+/// they are now. A catalog with no components is almost always a mistake, so
+/// it is reported: to [onEmpty] when given; otherwise to
+/// [FlutterError.reportError], and in debug builds it also fails an
+/// assertion. Components on screen follow later registrations: when
 /// [registry] notifies a change, they render again, and a template whose
 /// library was registered again starts from its initial state. This holds
 /// while a component's property interface is unchanged: a property that a
@@ -53,6 +106,49 @@ CatalogImplementation templateCatalog({
   TemplateErrorCallback? onError,
   MediaSource media = MediaSource.layout,
   Widget Function(BuildContext context, ErrorNode node)? errorBuilder,
+  void Function(EmptyTemplateCatalog empty)? onEmpty,
+}) {
+  if (emptyCatalogReason(registry, library) case final EmptyCatalogReason r) {
+    final EmptyTemplateCatalog empty = EmptyTemplateCatalog(
+      catalogId: id,
+      library: library,
+      reason: r,
+      registered: <LibraryName>[...registry.templateLibraryNames],
+    );
+    if (onEmpty != null) {
+      onEmpty(empty);
+    } else {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: empty,
+          library: 'a2ui_craft_renderer_flutter',
+          context: ErrorDescription('while making a template catalog'),
+        ),
+      );
+      assert(false, empty.message);
+    }
+  }
+  return _templateCatalog(
+    id: id,
+    registry: registry,
+    library: library,
+    primitives: primitives,
+    functions: functions,
+    onError: onError,
+    media: media,
+    errorBuilder: errorBuilder,
+  );
+}
+
+CatalogImplementation _templateCatalog({
+  required String id,
+  required TemplateRegistry registry,
+  required LibraryName library,
+  required Map<LibraryName, PrimitiveWidgetLibrary> primitives,
+  required List<FunctionImplementation> functions,
+  required TemplateErrorCallback? onError,
+  required MediaSource media,
+  required Widget Function(BuildContext context, ErrorNode node)? errorBuilder,
 }) => CatalogImplementation(
   id: id,
   protocolVersion: A2uiProtocolVersion.v1_0,

@@ -110,6 +110,43 @@ class TemplateInterface {
   };
 }
 
+/// Why a template catalog has no components (see the
+/// `craft_a2ui_integration` blueprint, requirement 1).
+enum EmptyCatalogReason {
+  /// No template library is registered at all.
+  noTemplateLibraries,
+
+  /// The catalog's library is not a registered template library.
+  notATemplateLibrary,
+
+  /// The catalog's library exports no declaration.
+  noExportedComponents,
+
+  /// None of the catalog's library's components is available.
+  noAvailableComponents,
+}
+
+/// Why the template catalog for [library] has no components, or null when
+/// it has some.
+EmptyCatalogReason? emptyCatalogReason(
+  TemplateRegistry registry,
+  LibraryName library,
+) {
+  final RemoteWidgetLibrary? templates = registry.templateLibrary(library);
+  if (templates == null) {
+    return registry.templateLibraryNames.isEmpty
+        ? EmptyCatalogReason.noTemplateLibraries
+        : EmptyCatalogReason.notATemplateLibrary;
+  }
+  if (!templates.widgets.any((WidgetDeclaration d) => d.exported)) {
+    return EmptyCatalogReason.noExportedComponents;
+  }
+  if (registry.offeredComponents(library).isEmpty) {
+    return EmptyCatalogReason.noAvailableComponents;
+  }
+  return null;
+}
+
 /// The A2UI component schemas of the components that [registry] offers for
 /// [library] (see `TemplateRegistry.offeredComponents`), by name, in order.
 /// Empty when [library] is not a registered template library.
@@ -206,13 +243,18 @@ class _ArgUses {
   /// The kind that the metadata of [primitive] gives [arg] under `args`.
   ArgKind primitiveArg(ResolvedName primitive, String arg) =>
       switch (registry.primitiveMeta(primitive.fullName)?['args']) {
+        // The type test first: dart2wasm 3.14 traps when string constants
+        // are matched against a value of another type, such as `false`.
         final Map<String, Object> args => switch (args[arg]) {
-          'widget' => ArgKind.child,
-          'widgets' => ArgKind.children,
-          'handler' => ArgKind.action,
-          'string' => ArgKind.string,
-          'number' => ArgKind.number,
-          'boolean' => ArgKind.boolean,
+          final String kind => switch (kind) {
+            'widget' => ArgKind.child,
+            'widgets' => ArgKind.children,
+            'handler' => ArgKind.action,
+            'string' => ArgKind.string,
+            'number' => ArgKind.number,
+            'boolean' => ArgKind.boolean,
+            _ => ArgKind.value,
+          },
           _ => ArgKind.value,
         },
         _ => ArgKind.value,

@@ -21,21 +21,44 @@ import '../../values.dart';
 import 'control.dart';
 import 'field.dart';
 
+/// The options of a `Select`: value and the text shown, by value, in their
+/// first order.
+Map<String, String> selectOptions(Object? options) {
+  final Map<String, String> result = <String, String>{};
+  if (options is! List<Object?>) return result;
+  for (final Object? option in options) {
+    switch (option) {
+      case final String value:
+        result.putIfAbsent(value, () => value);
+      case {'value': final String value}:
+        result.putIfAbsent(
+          value,
+          () => switch (option['label']) {
+            final String label => label,
+            _ => value,
+          },
+        );
+    }
+  }
+  return result;
+}
+
 /// Builds `Select`.
 Widget buildSelect(BuildContext context, BlockArgs args) {
-  final List<String> options = switch (args['options']) {
-    final List<Object?> list => <String>[...list.whereType<String>()],
-    _ => const <String>[],
-  };
+  final Map<String, String> options = selectOptions(args['options']);
   final Object? value = args['value'];
   final ValueChanged<Object>? onChanged = args.valueHandler('onChanged');
-  final String? selected = options.contains(value) ? value! as String : null;
+  final String? selected = options.containsKey(value) ? value! as String : null;
+  final String? label = decodeString(args['label']);
   return onMaterial(
     context,
     fieldBox(
-      named(
-        decodeString(args['label']),
+      label: label,
+      enabled: onChanged != null,
+      field: (FocusNode focusNode, Key key) => named(
+        label,
         InputDecorator(
+          key: key,
           decoration: fieldDecoration(
             context,
             hint: decodeString(args['placeholder']),
@@ -44,14 +67,18 @@ Widget buildSelect(BuildContext context, BlockArgs args) {
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
               value: selected,
+              focusNode: focusNode,
               isDense: true,
               isExpanded: true,
               style: fieldStyle().copyWith(
                 color: Theme.of(context).colorScheme.onSurface,
               ),
               items: <DropdownMenuItem<String>>[
-                for (final String option in options.toSet())
-                  DropdownMenuItem<String>(value: option, child: Text(option)),
+                for (final MapEntry<String, String> option in options.entries)
+                  DropdownMenuItem<String>(
+                    value: option.key,
+                    child: Text(option.value),
+                  ),
               ],
               onChanged: onChanged == null
                   ? null

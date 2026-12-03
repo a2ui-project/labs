@@ -58,9 +58,9 @@ void main() {
   ) async {
     final ExampleHarness h = await ExampleHarness.show(tester, Surfaces.flight);
     const Map<String, (String, Color)> pills = <String, (String, Color)>{
-      'delayed': ('Delayed', Color(0xFFE37400)),
-      'onTime': ('On time', Color(0xFF1E8E3E)),
-      'boarding': ('Boarding', Color(0xFF1E8E3E)),
+      'delayed': ('Delayed', Color(0xFFB06000)),
+      'onTime': ('On time', Color(0xFF137333)),
+      'boarding': ('Boarding', Color(0xFF137333)),
       'cancelled': ('Cancelled', Color(0xFFD93025)),
       'DELAYED': ('Unknown', Color(0xFF5F6368)),
     };

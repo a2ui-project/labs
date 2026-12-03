@@ -94,8 +94,13 @@ if [[ ${#DART_FILES[@]} -gt 0 ]]; then
     # Without a language version, "dart format" reads it from the package
     # config, which exists only after "dart pub get". CI doesn't run it, so
     # pin the version to format the same way with and without it. A2UI pins
-    # the same version for its Flutter packages.
-    DART_FORMAT=(dart format --language-version=3.10)
+    # the same version for its Flutter packages. Likewise, without the page
+    # width and the trailing comma style, it reads them from
+    # analysis_options.yaml, whose `include: package:...` it can't resolve
+    # without the package config (it warns); no file here sets them, so these
+    # are the defaults.
+    DART_FORMAT=(dart format --language-version=3.10 --page-width=80
+      --trailing-commas=automate)
     if [[ "$CHECK_ONLY" == true ]]; then
       "${DART_FORMAT[@]}" --output=none --set-exit-if-changed "${DART_FILES[@]}"
     else
