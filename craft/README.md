@@ -26,8 +26,8 @@ preview has and its known limitations.
   status card, a settings page and a form with cross-field rules, driven by a
   scripted agent, with end-to-end tests.
 - [`studio/`](studio/): Craft Studio, an early prototype of tools for
-  writing templates with a coding agent: a checker and PNG renders of every
-  sample state.
+  writing templates with a coding agent: a checker, PNG renders of every
+  sample state and a live preview.
 
 ## Layout
 
