@@ -21,6 +21,8 @@ import {type A2uiErrorDetail, A2uiValidationError} from '@a2ui/web_core/errors';
 import {
   A2UI_MODULE_EXPORT_SET,
   type ReactAppSourceFacts,
+  maskStrings,
+  matchOutsideStrings,
   reactAppSourceFacts,
   stripComments,
 } from './source.js';
@@ -60,7 +62,7 @@ export type ReactAppDiagnosticCode =
 // `import x from "m"`, `import {a, b} from "m"`, `import "m"`, `export ... from "m"`.
 const STATIC_IMPORT_RE =
   /(?:^|[\s;}])(?:import|export)\b(?:[\s\w{},*$]*?\bfrom)?\s*(['"])([^'"\n]+)\1/g;
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(?:(['"`])([^'"`\n]*)\1\s*\))?/g;
+const DYNAMIC_IMPORT_RE = /(?<![\w$.])import\s*\(\s*(?:(['"`])([^'"`\n]*)\1\s*\))?/g;
 const REQUIRE_RE = /\brequire\s*\(/;
 const DEFAULT_EXPORT_RE = /\bexport\s+default\b|\bexport\s*\{[^}]*\bas\s+default\b/;
 const SEGMENT = String.raw`(?:[^~/]|~[01])*`;
@@ -209,20 +211,20 @@ function formatValue(value: unknown): string {
   }
 }
 
-function importedModules(code: string): {modules: string[]; other: string[]} {
+function importedModules(code: string, masked: string): {modules: string[]; other: string[]} {
   const modules: string[] = [];
-  for (const match of code.matchAll(STATIC_IMPORT_RE)) {
+  for (const match of matchOutsideStrings(STATIC_IMPORT_RE, code, masked)) {
     modules.push(match[2]);
   }
   const other: string[] = [];
-  for (const match of code.matchAll(DYNAMIC_IMPORT_RE)) {
+  for (const match of matchOutsideStrings(DYNAMIC_IMPORT_RE, code, masked)) {
     if (match[2] === undefined) {
       other.push('a dynamic `import()` of a computed module');
     } else {
       modules.push(match[2]);
     }
   }
-  if (REQUIRE_RE.test(code)) {
+  if (REQUIRE_RE.test(masked)) {
     other.push("`require()`, which the runtime doesn't define");
   }
   return {modules, other};
@@ -234,13 +236,14 @@ function checkSource(source: unknown): Array<readonly [ReactAppDiagnosticCode, s
   }
   const problems: Array<readonly [ReactAppDiagnosticCode, string]> = [];
   const code = stripComments(source);
-  if (!DEFAULT_EXPORT_RE.test(code)) {
+  const masked = maskStrings(code);
+  if (!DEFAULT_EXPORT_RE.test(masked)) {
     problems.push([
       'missing_default_export',
       'The app must default-export its component: `export default function App() { ... }`.',
     ]);
   }
-  const {modules, other} = importedModules(code);
+  const {modules, other} = importedModules(code, masked);
   const allowed = ALLOWED_MODULES.map(moduleName => `\`${moduleName}\``).join(', ');
   for (const moduleName of new Set(modules)) {
     if (!ALLOWED_MODULE_SET.has(moduleName)) {

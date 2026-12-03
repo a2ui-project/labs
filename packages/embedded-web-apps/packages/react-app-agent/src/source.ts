@@ -46,18 +46,17 @@ export const A2UI_MODULE_EXPORT_SET: ReadonlySet<string> = new Set(A2UI_MODULE_E
 // are matched so that code inside them is ignored.
 const STRING_OR_COMMENT_RE =
   /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
-const STRING_RE = /(")((?:\\.|[^"\\\n])*)"|(')((?:\\.|[^'\\\n])*)'|(`)((?:\\.|[^`\\])*)`/g;
 const TYPE_ARGS = String.raw`(?:<[^()]*?>)?`;
 const FIRST_ARG = String.raw`\s*${TYPE_ARGS}\s*\(\s*(?:(?<q>['"\x60])(?<text>(?:\\.|(?!\k<q>)[^\\\n])*)\k<q>\s*[,)])?`;
 const PATH_CALL_RE = new RegExp(
-  String.raw`(?<![\w$])(useData|getData|setData|subscribe)${FIRST_ARG}`,
+  String.raw`(?<![\w$.])(useData|getData|setData|subscribe)${FIRST_ARG}`,
   'g',
 );
 const FUNCTION_CALL_RE = new RegExp(
-  String.raw`(?<![\w$])(callFunction|useFunction)${FIRST_ARG}`,
+  String.raw`(?<![\w$.])(callFunction|useFunction)${FIRST_ARG}`,
   'g',
 );
-const ACTION_CALL_RE = new RegExp(String.raw`(?<![\w$])(dispatchAction)${FIRST_ARG}`, 'g');
+const ACTION_CALL_RE = new RegExp(String.raw`(?<![\w$.])(dispatchAction)${FIRST_ARG}`, 'g');
 const SETTER_RE = new RegExp(
   String.raw`\[\s*[\w$]*\s*,\s*([\w$]+)\s*\]\s*=\s*useData${FIRST_ARG}`,
   'g',
@@ -65,7 +64,7 @@ const SETTER_RE = new RegExp(
 const NAMED_IMPORT_RE =
   /(?<![\w$.])import\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from\s*(['"])([^'"\n]+)\2/g;
 const NAMESPACE_IMPORT_RE =
-  /(?<![\w$.])import\s+(?:[\w$]+\s*,\s*)?\*\s*as\s+([\w$]+)\s*from\s*(['"])a2ui:bindings\2/g;
+  /(?<![\w$.])import\s+(?:[\w$]+\s*,\s*)?\*\s*as\s+([\w$]+)\s*from\s*(['"])([^'"\n]+)\2/g;
 const HEX_COLOR_RE = /['"`]\s*#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g;
 const RGB_COLOR_RE = /['"`]\s*(?:rgb|rgba|hsl|hsla)\(/g;
 const HOOK_CALL_RE_SOURCE = String.raw`(?<![\w$.])(use[A-Z][\w$]*)\s*${TYPE_ARGS}\s*\(`;
@@ -85,7 +84,7 @@ const FORBIDDEN_APIS: ReadonlyArray<readonly [name: string, pattern: RegExp]> = 
   ['navigator.sendBeacon', /\bnavigator\s*\.\s*sendBeacon\b/],
   [
     'location navigation',
-    /(?<![\w$])location\s*(?:\.\s*href\s*)?=(?!=)|(?<![\w$])location\s*\.\s*(?:assign|replace|reload)\s*\(/,
+    /(?:(?<![\w$.])(?:window|self|globalThis|document)\s*\.\s*location\s*(?:\.\s*href\s*)?=(?!=)|(?<![\w$.])location\s*\.\s*href\s*=(?!=)|(?<![\w$.])(?:(?:window|self|globalThis|document)\s*\.\s*)?location\s*\.\s*(?:assign|replace|reload)\s*\()/,
   ],
   ['window.open', /\bwindow\s*\.\s*open\s*\(/],
 ];
@@ -147,22 +146,130 @@ export function stripComments(source: string): string {
   );
 }
 
-/** Blanks the contents of string literals, so brackets inside them don't count. */
-function maskStrings(code: string): string {
-  return code.replace(
-    STRING_RE,
-    (
-      match: string,
-      q1: string | undefined,
-      _t1: string | undefined,
-      q2: string | undefined,
-      _t2: string | undefined,
-      q3: string | undefined,
-    ) => {
-      const quote = q1 ?? q2 ?? q3 ?? '"';
-      return `${quote}${' '.repeat(match.length - 2)}${quote}`;
-    },
-  );
+function findQuotedStringEnd(code: string, start: number): number {
+  const quote = code[start];
+  for (let i = start + 1; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '\\') {
+      if (i + 1 >= code.length || code[i + 1] === '\n' || code[i + 1] === '\r') {
+        return -1;
+      }
+      i++;
+      continue;
+    }
+    if (ch === quote) {
+      return i + 1;
+    }
+    if (ch === '\n' || ch === '\r') {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Blanks the contents of string and template literals while preserving
+ * character offsets, line breaks, and `${...}` template expressions.
+ */
+export function maskStrings(code: string): string {
+  let out = '';
+  const templateBraceStack: number[] = [];
+  let i = 0;
+
+  const maskTemplateSegment = () => {
+    while (i < code.length) {
+      const ch = code[i];
+      if (ch === '\\') {
+        if (i + 1 < code.length) {
+          out += code[i + 1] === '\n' || code[i + 1] === '\r' ? ` ${code[i + 1]}` : '  ';
+          i += 2;
+        } else {
+          out += ' ';
+          i++;
+        }
+        continue;
+      }
+      if (ch === '`') {
+        out += '`';
+        i++;
+        return;
+      }
+      if (ch === '$' && code[i + 1] === '{') {
+        out += '${';
+        i += 2;
+        templateBraceStack.push(0);
+        return;
+      }
+      out += ch === '\n' || ch === '\r' ? ch : ' ';
+      i++;
+    }
+  };
+
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === "'" || ch === '"') {
+      const end = findQuotedStringEnd(code, i);
+      if (end !== -1) {
+        out += `${ch}${' '.repeat(end - i - 2)}${ch}`;
+        i = end;
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '`') {
+      out += '`';
+      i++;
+      maskTemplateSegment();
+      continue;
+    }
+    if (ch === '{' && templateBraceStack.length > 0) {
+      templateBraceStack[templateBraceStack.length - 1]++;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === '}' && templateBraceStack.length > 0) {
+      const depth = templateBraceStack[templateBraceStack.length - 1];
+      if (depth === 0) {
+        templateBraceStack.pop();
+        out += '}';
+        i++;
+        maskTemplateSegment();
+      } else {
+        templateBraceStack[templateBraceStack.length - 1] = depth - 1;
+        out += ch;
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Yields matches of `pattern` that start outside string literals.
+ *
+ * `masked` must be `maskStrings(code)` (which preserves character offsets).
+ * Matching positions are found in `masked` and re-executed sticky against
+ * `code` so captured string-literal arguments keep their original contents.
+ */
+export function* matchOutsideStrings(
+  pattern: RegExp,
+  code: string,
+  masked: string,
+): Generator<RegExpExecArray> {
+  const sticky = new RegExp(pattern.source, `${pattern.flags.replace(/[gy]/g, '')}y`);
+  for (const match of masked.matchAll(pattern)) {
+    sticky.lastIndex = match.index;
+    const raw = sticky.exec(code);
+    if (raw !== null) {
+      yield raw;
+    }
+  }
 }
 
 /** The first argument of a matched call, when it is a plain string literal. */
@@ -175,8 +282,12 @@ function extractLiteral(match: RegExpMatchArray): string | null {
   return text;
 }
 
-function* iterLiterals(pattern: RegExp, code: string): Generator<readonly [string, string | null]> {
-  for (const match of code.matchAll(pattern)) {
+function* iterLiterals(
+  pattern: RegExp,
+  code: string,
+  masked: string,
+): Generator<readonly [string, string | null]> {
+  for (const match of matchOutsideStrings(pattern, code, masked)) {
     yield [match[1], extractLiteral(match)];
   }
 }
@@ -267,10 +378,11 @@ export function reactAppSourceFacts(source: unknown): ReactAppSourceFacts {
     return emptyFacts();
   }
   const code = stripComments(source);
+  const masked = maskStrings(code);
   const read = new Set<string>();
   const written = new Set<string>();
   let dynamicPaths = false;
-  for (const [kind, path] of iterLiterals(PATH_CALL_RE, code)) {
+  for (const [kind, path] of iterLiterals(PATH_CALL_RE, code, masked)) {
     if (path === null) {
       dynamicPaths = true;
     } else if (kind === 'setData') {
@@ -280,28 +392,28 @@ export function reactAppSourceFacts(source: unknown): ReactAppSourceFacts {
     }
   }
   // `const [x, setX] = useData("/p", ...)` followed by a call of `setX(...)`.
-  for (const match of code.matchAll(SETTER_RE)) {
+  for (const match of matchOutsideStrings(SETTER_RE, code, masked)) {
     const path = extractLiteral(match);
     const setter = match[1];
-    const afterMatch = code.slice(match.index + match[0].length);
+    const afterMatch = masked.slice(match.index + match[0].length);
     if (
       path !== null &&
-      new RegExp(String.raw`(?<![\w$])${escapeRegExp(setter)}\s*\(`).test(afterMatch)
+      new RegExp(String.raw`(?<![\w$.])${escapeRegExp(setter)}\s*\(`).test(afterMatch)
     ) {
       written.add(path);
     }
   }
-  const fnNames = [...iterLiterals(FUNCTION_CALL_RE, code)].map(([, name]) => name);
-  const actionNames = [...iterLiterals(ACTION_CALL_RE, code)].map(([, name]) => name);
+  const fnNames = [...iterLiterals(FUNCTION_CALL_RE, code, masked)].map(([, name]) => name);
+  const actionNames = [...iterLiterals(ACTION_CALL_RE, code, masked)].map(([, name]) => name);
   const a2uiImports = new Set<string>();
   const bound = new Set<string>();
   const calledBound = new Set<string>();
-  for (const match of code.matchAll(NAMED_IMPORT_RE)) {
+  for (const match of matchOutsideStrings(NAMED_IMPORT_RE, code, masked)) {
     const mod = match[3];
     if (mod !== 'a2ui' && mod !== 'a2ui:bindings') {
       continue;
     }
-    const afterImport = code.slice(match.index + match[0].length);
+    const afterImport = masked.slice(match.index + match[0].length);
     for (const part of match[1].split(',')) {
       const raw = part.trim().replace(/^type\s+/, '');
       const [imported = '', alias = ''] = raw.split(/\s+as\s+/);
@@ -314,23 +426,25 @@ export function reactAppSourceFacts(source: unknown): ReactAppSourceFacts {
         a2uiImports.add(name);
       } else {
         bound.add(name);
-        if (new RegExp(String.raw`(?<![\w$])${escapeRegExp(local)}\s*\(`).test(afterImport)) {
+        if (new RegExp(String.raw`(?<![\w$.])${escapeRegExp(local)}\s*\(`).test(afterImport)) {
           calledBound.add(name);
         }
       }
     }
   }
-  for (const match of code.matchAll(NAMESPACE_IMPORT_RE)) {
+  for (const match of matchOutsideStrings(NAMESPACE_IMPORT_RE, code, masked)) {
+    if (match[3] !== 'a2ui:bindings') {
+      continue;
+    }
     const memberRe = new RegExp(
       String.raw`(?<![\w$.])${escapeRegExp(match[1])}\s*\??\.\s*([\w$]+)`,
       'g',
     );
-    for (const memberMatch of code.matchAll(memberRe)) {
+    for (const memberMatch of masked.matchAll(memberRe)) {
       bound.add(memberMatch[1]);
       calledBound.add(memberMatch[1]);
     }
   }
-  const masked = maskStrings(code);
   const functions = new Set<string>([
     ...fnNames.filter((name): name is string => name !== null),
     ...calledBound,
@@ -340,7 +454,7 @@ export function reactAppSourceFacts(source: unknown): ReactAppSourceFacts {
   const calledFunctions = new Set<string>([...functions, ...bound]);
   const primitives = new Set<string>([...a2uiImports].filter(name => PRIMITIVE_SET.has(name)));
   const usesCssVars = code.includes('var(--a2ui-');
-  const usesTheme = THEME_USE_RE.test(code);
+  const usesTheme = THEME_USE_RE.test(masked);
   const hardCodedColors =
     (code.match(HEX_COLOR_RE)?.length ?? 0) + (code.match(RGB_COLOR_RE)?.length ?? 0);
 

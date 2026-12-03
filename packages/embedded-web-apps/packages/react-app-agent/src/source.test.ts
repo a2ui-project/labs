@@ -137,21 +137,53 @@ describe('reactAppSourceFacts', () => {
     ["  navigator.sendBeacon('/b', '');", 'navigator.sendBeacon'],
     ["  location.href = 'https://evil.example';", 'location navigation'],
     ["  window.location = 'https://evil.example';", 'location navigation'],
+    ["  window.location.href = 'https://evil.example';", 'location navigation'],
+    ["  document.location = 'https://evil.example';", 'location navigation'],
+    ["  self.location = 'https://evil.example';", 'location navigation'],
+    ["  globalThis.location = 'https://evil.example';", 'location navigation'],
     ["  location.assign('https://evil.example');", 'location navigation'],
     ["  location.replace('https://evil.example');", 'location navigation'],
     ['  location.reload();', 'location navigation'],
+    ["  window.location.replace('https://evil.example');", 'location navigation'],
     ["  window.open('https://x');", 'window.open'],
   ])('reports forbidden browser API: %s -> %s', (body, api) => {
     expect(reactAppSourceFacts(makeSource(body)).forbiddenApis).toEqual([api]);
   });
 
-  it('allows lookalikes of forbidden APIs', () => {
+  it('allows lookalikes of forbidden APIs and ordinary location identifiers', () => {
     const body =
       '  const prefetch = () => 1; prefetch();\n' +
       '  const isLocation = location === undefined;\n' +
+      "  const location = 'Paris';\n" +
+      '  const item = { location: "NYC" };\n' +
+      '  item.location = location;\n' +
+      '  const renamed = item.location.replace("NYC", "LA");\n' +
+      '  const pin = <Pin location={item.location} />;\n' +
       "  const label = 'fetch(';";
 
     expect(reactAppSourceFacts(makeSource(body)).forbiddenApis).toEqual([]);
+  });
+
+  it('ignores member calls and string literals resembling a2ui calls', () => {
+    const body =
+      "  const [count] = useData('/count', 0);\n" +
+      "  const onDrop = (e: any) => e.dataTransfer.getData('text/plain');\n" +
+      "  const onDragStart = (e: any) => e.dataTransfer.setData('text/plain', 'id');\n" +
+      '  obs.subscribe(fn);\n' +
+      "  client.callFunction('other', {});\n" +
+      "  store.dispatchAction('other', {});\n" +
+      "  const help = 'useEffect(() => { useData('; \n" +
+      "  const snippet = \"callFunction('nope', {}) dispatchAction('nope', {})\";\n" +
+      "  const interpolated = `Count is ${getData('/fromTemplate')}`;";
+
+    const facts = reactAppSourceFacts(makeSource(body));
+
+    expect(facts.paths).toEqual(new Set(['/count', '/fromTemplate']));
+    expect(facts.dynamicPaths).toBe(false);
+    expect(facts.calledFunctions).toEqual(new Set());
+    expect(facts.dynamicFunctions).toBe(false);
+    expect(facts.actions).toEqual(new Set());
+    expect(facts.dynamicActions).toBe(false);
   });
 
   it('tracks theming signals and hard-coded color counts', () => {

@@ -266,9 +266,51 @@ describe('checkReactApp', () => {
     "/* import _ from 'lodash'; */\nexport default () => null;",
     'const s = \'import _ from "lodash"\';\nexport default () => null;',
     "const url = 'https://example.com';\nexport default () => null;",
+    'const help = "Use require(x) or import(\'lodash\')";\nexport default () => null;',
+    'const help = "Try import a from \'b\'";\nexport default () => null;',
+    "const help = `Try import a from 'b' and require('fs')`;\nexport default () => null;",
+    "loader.import('plugin');\nexport default () => null;",
     'function App() {}\nexport { App as default };',
   ])('allows valid import forms and comments: %s', source => {
     expect(codes(makeApp({source, dataPaths: []}))).toEqual([]);
+  });
+
+  it('does not let string literals satisfy default export or hide template-expression imports', () => {
+    expect(
+      codes(
+        makeApp({
+          source: 'const s = "export default function App() {}";',
+          dataPaths: [],
+        }),
+      ),
+    ).toEqual([['missing_default_export', 'source']]);
+    expect(
+      codes(
+        makeApp({
+          source: "const s = `${require('fs')}`;\nexport default () => null;",
+          dataPaths: [],
+        }),
+      ),
+    ).toEqual([['forbidden_import', 'source']]);
+  });
+
+  it('allows drag-and-drop dataTransfer calls and ordinary location variables/props', () => {
+    const source = makeSource(
+      "  const [items] = useData('/items', []);\n" +
+        "  const location = 'Paris';\n" +
+        '  const onDrop = (e: any) => e.dataTransfer.getData("text/plain");\n' +
+        '  const onDragStart = (e: any) => e.dataTransfer.setData("text/plain", location);\n' +
+        '  return <div data-location={location} onDrop={onDrop} onDragStart={onDragStart}>{items.length}</div>;',
+    );
+
+    expect(
+      codes({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        source,
+        dataPaths: ['/items'],
+      }),
+    ).toEqual([]);
   });
 
   it('allows importing from a2ui:bindings', () => {

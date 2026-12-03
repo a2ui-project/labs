@@ -72,6 +72,24 @@ describe('schema_ts helpers', () => {
     ).toBe('{ a: string; b?: boolean }');
   });
 
+  it('quotes non-identifier property keys in object schemas', () => {
+    expect(
+      tsObject({
+        properties: {
+          'content-type': {type: 'string'},
+          'first name': {type: 'string'},
+          '0': {type: 'number'},
+          '': {type: 'boolean'},
+          'a"b': {type: 'string'},
+          $valid_1: {type: 'number'},
+        },
+        required: ['content-type', '$valid_1'],
+      }),
+    ).toBe(
+      '{ "0"?: number; "content-type": string; "first name"?: string; ""?: boolean; "a\\"b"?: string; $valid_1: number }',
+    );
+  });
+
   it('extracts args schema from top-level properties or allOf branches', () => {
     const direct = {properties: {args: {type: 'object', properties: {x: {type: 'number'}}}}};
     expect(argsSchema(direct)).toEqual(direct.properties.args);

@@ -153,6 +153,60 @@ describe('ReactAppTransformer', () => {
     expect(transformer.declaredFunctions?.has('openUrl')).toBe(false);
   });
 
+  it('applies first-catalog precedence for declaredFunctions when an earlier catalog marks a function agentOnly', () => {
+    const earlier = Catalog.fromJson(
+      {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'https://example.com/earlier/catalog.json',
+        protocolVersion: '1.0',
+        components: {},
+        functions: {
+          secretFn: {
+            type: 'object',
+            allowedCallers: 'agentOnly',
+            returnType: 'string',
+          },
+          sharedFn: {type: 'object', returnType: 'string'},
+        },
+        $defs: {anyComponent: {not: {}}},
+      },
+      '1.0',
+    );
+    const later = Catalog.fromJson(
+      {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'https://example.com/later/catalog.json',
+        protocolVersion: '1.0',
+        components: {},
+        functions: {
+          secretFn: {type: 'object', returnType: 'string'},
+          laterOnly: {type: 'object', returnType: 'number'},
+        },
+        $defs: {anyComponent: {not: {}}},
+      },
+      '1.0',
+    );
+    const transformer = new ReactAppTransformer({onError: 'raise'});
+
+    transformer.transformCatalogs([earlier, later]);
+
+    expect(transformer.declaredFunctions?.has('secretFn')).toBe(false);
+    expect(transformer.declaredFunctions?.has('sharedFn')).toBe(true);
+    expect(transformer.declaredFunctions?.has('laterOnly')).toBe(true);
+    expect(
+      transformer
+        .check(
+          makeTurn({
+            id: 'app',
+            component: 'EmbeddedWebApp',
+            catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
+            source: makeSource("  callFunction('secretFn', {});"),
+          }),
+        )
+        .map(d => d.code),
+    ).toEqual(['unknown_function', 'unknown_function']);
+  });
+
   it('rejects catalogs targeting protocol versions before v1.0', () => {
     const v09Catalog = Catalog.fromJson(
       {
@@ -481,6 +535,17 @@ describe('ReactAppTransformer', () => {
     expect(filled['functions']).toEqual(['formatCurrency']);
     expect(filled['actions']).toEqual(['go']);
     expect(Object.hasOwn(partial, 'functions')).toBe(false);
+
+    const withDndAndSnippets = {
+      id: 'a',
+      component: 'EmbeddedWebApp',
+      source: makeSource(
+        "  const [n] = useData('/n', 0);\n" +
+          "  const label = 'useEffect(() => { useData(';\n" +
+          "  const onDrop = (e: any) => e.dataTransfer.getData('text/plain');",
+      ),
+    };
+    expect(ReactAppTransformer.fillAllowlists(withDndAndSnippets)['dataPaths']).toEqual(['/n']);
   });
 
   it('fills missing allowlists from literal uses without mutating input messages', () => {

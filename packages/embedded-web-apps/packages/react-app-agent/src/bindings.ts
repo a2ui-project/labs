@@ -48,7 +48,11 @@ function buildJsdoc(definition: Readonly<Record<string, unknown>>): string[] {
   if (lines.length === 0) {
     return [];
   }
-  return ['  /**', ...lines.map(line => `   * ${line}`.trimEnd()), '   */'];
+  return [
+    '  /**',
+    ...lines.map(line => `   * ${line.replaceAll('*/', '*\\/')}`.trimEnd()),
+    '   */',
+  ];
 }
 
 /**

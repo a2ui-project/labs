@@ -28,7 +28,7 @@ import {
   reactAppCatalog,
 } from './catalog.js';
 import {ReactAppDiagnostic, ReactAppValidationError, checkReactApp} from './checks.js';
-import {callableByDefault, functionDefinitions, isRecord} from './schema_ts.js';
+import {isRecord, selectFunctions} from './schema_ts.js';
 import {A2UI_MODULE_EXPORT_SET, type ReactAppSourceFacts, reactAppSourceFacts} from './source.js';
 
 const MAX_TRACKED_SURFACES = 256;
@@ -272,11 +272,7 @@ export class ReactAppTransformer {
     if (!out.some(catalog => catalog.id === EMBEDDED_WEB_APP_CATALOG_ID)) {
       out.push(reactAppCatalog());
     }
-    this.declaredFunctionsSet = new Set(
-      [...functionDefinitions(out)]
-        .filter(([, definition]) => callableByDefault(definition))
-        .map(([name]) => name),
-    );
+    this.declaredFunctionsSet = new Set(selectFunctions(out).names);
     return out;
   }
 
