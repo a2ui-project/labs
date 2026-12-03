@@ -201,4 +201,35 @@ describe('VegaChart component', () => {
       },
     ]);
   });
+
+  it('clears the error alert when a later dataset update succeeds', async () => {
+    const state = createMockView();
+    mockEmbed.mockResolvedValue({
+      finalize: state.finalize,
+      view: {
+        addEventListener: () => {},
+        addSignalListener: () => {},
+        change: (name: string, cs: {_inserted: unknown[]}) => {
+          state.changes.push({name, inserted: cs._inserted});
+        },
+        runAsync: state.runAsync,
+      },
+    });
+
+    const spec = {mark: 'bar'};
+    const {rerender} = render(createElement(VegaChart, {spec, data: {table: [{x: 1}]}}));
+    await act(flush);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    state.runAsync.mockRejectedValueOnce(new Error('Malformed row'));
+    rerender(createElement(VegaChart, {spec, data: {table: [{x: 'bad'}]}}));
+    await act(flush);
+    expect(screen.getByRole('alert').textContent).toBe('VegaChart failed: Malformed row');
+    expect(host.received.filter(m => m.method === 'ui/error')).toHaveLength(1);
+
+    rerender(createElement(VegaChart, {spec, data: {table: [{x: 2}]}}));
+    await act(flush);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(mockEmbed).toHaveBeenCalledOnce();
+  });
 });

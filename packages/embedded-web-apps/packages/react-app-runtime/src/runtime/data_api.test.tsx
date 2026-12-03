@@ -347,6 +347,59 @@ describe('a2ui data API', () => {
     expect(host.requests('function/call')).toEqual([]);
   });
 
+  it('useFunction rejects non-finite numbers and non-JSON args and recovers on valid args', async () => {
+    connect(host);
+    host.handlers.set('function/call', params => ({
+      result: {value: `ok:${JSON.stringify(params['args'])}`},
+    }));
+
+    function App({args}: {args: {[key: string]: unknown}}) {
+      const {data, loading, error} = useFunction<string>('compute', args as {[key: string]: never});
+      if (loading) {
+        return <p>loading</p>;
+      }
+      if (error) {
+        return <p>err:{error.message}</p>;
+      }
+      return <p>data:{String(data)}</p>;
+    }
+
+    const {rerender} = render(<App args={{value: Number.NaN}} />);
+    await act(flush);
+    expect(screen.getByText(/err:Arguments of compute must be JSON.*\/value is NaN/)).toBeTruthy();
+    expect(host.requests('function/call')).toEqual([]);
+
+    // Switching from NaN to null has the same JSON.stringify output, yet must re-run and succeed.
+    rerender(<App args={{value: null}} />);
+    await act(flush);
+    expect(screen.getByText('data:ok:{"value":null}')).toBeTruthy();
+    expect(host.requests('function/call').map(r => r.params?.['args'])).toEqual([{value: null}]);
+
+    // Switching back from null to Infinity must reject instead of keeping the prior result.
+    rerender(<App args={{value: Number.POSITIVE_INFINITY}} />);
+    await act(flush);
+    expect(
+      screen.getByText(/err:Arguments of compute must be JSON.*\/value is Infinity/),
+    ).toBeTruthy();
+
+    // Non-JSON objects (like Date) and circular references reject cleanly without crashing render.
+    rerender(<App args={{when: new Date('2026-01-01T00:00:00Z')}} />);
+    await act(flush);
+    expect(
+      screen.getByText(/err:Arguments of compute must be JSON.*\/when is a Date/),
+    ).toBeTruthy();
+
+    const circular: Record<string, unknown> = {};
+    circular['self'] = circular;
+    rerender(<App args={circular} />);
+    await act(flush);
+    expect(
+      screen.getByText(/err:Arguments of compute must be JSON.*\/self is a circular reference/),
+    ).toBeTruthy();
+    expect(host.requests('function/call')).toHaveLength(1);
+    expect(host.received.filter(m => m.method === 'ui/error')).toHaveLength(4);
+  });
+
   it('dispatchAction sends action/dispatch, validates JSON context, and reports ui/error on failure', async () => {
     connect(host);
     host.handlers.set('action/dispatch', params =>
