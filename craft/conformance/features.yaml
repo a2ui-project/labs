@@ -1,0 +1,223 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The Craft features that conformance cases tag, validated by
+# features.schema.json. F-CRAFT-<AREA>-<n> is requirement n of one feature
+# blueprint; the feature blueprint is Craft's specification, so specAnchor and
+# blueprintAnchor both point at that requirement.
+
+- id: F-CRAFT-TEXT-01
+  title: "Text Format: base format"
+  specAnchor: blueprints/features/craft_text_format.blueprint.md#1-base-format
+  blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#1-base-format
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-TEXT-02
+  title: "Text Format: theme references"
+  specAnchor: blueprints/features/craft_text_format.blueprint.md#2-theme-references
+  blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#2-theme-references
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-TEXT-03
+  title: "Text Format: media references"
+  specAnchor: blueprints/features/craft_text_format.blueprint.md#3-media-references
+  blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#3-media-references
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-TEXT-04
+  title: "Text Format: symbol references"
+  specAnchor: blueprints/features/craft_text_format.blueprint.md#4-symbol-references
+  blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#4-symbol-references
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-TEXT-05
+  title: "Text Format: canonical JSON form"
+  specAnchor: blueprints/features/craft_text_format.blueprint.md#5-canonical-json-form
+  blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#5-canonical-json-form
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-01
+  title: "Libraries and Names: qualified names"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#1-qualified-names
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#1-qualified-names
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-02
+  title: "Libraries and Names: export keyword"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#2-export-keyword
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#2-export-keyword
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-03
+  title: "Libraries and Names: own declarations"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#3-own-declarations
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#3-own-declarations
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-04
+  title: "Libraries and Names: core library"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#4-core-library
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#4-core-library
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-05
+  title: "Libraries and Names: qualified imports"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#5-qualified-imports
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#5-qualified-imports
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-06
+  title: "Libraries and Names: non-transitive imports"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#6-non-transitive-imports
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#6-non-transitive-imports
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-07
+  title: "Libraries and Names: private declarations"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#7-private-declarations
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#7-private-declarations
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-08
+  title: "Libraries and Names: imported-only resolution"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#8-imported-only-resolution
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#8-imported-only-resolution
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-09
+  title: "Libraries and Names: primitive libraries"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#9-primitive-libraries
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#9-primitive-libraries
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-10
+  title: "Libraries and Names: catalog components"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#10-catalog-components
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#10-catalog-components
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-11
+  title: "Libraries and Names: function keys"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#11-function-keys
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#11-function-keys
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-NAMES-12
+  title: "Libraries and Names: visible names"
+  specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#12-visible-names
+  blueprintAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#12-visible-names
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-01
+  title: "Binary Format: primitive encodings"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#1-primitive-encodings
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#1-primitive-encodings
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-02
+  title: "Binary Format: blob layout and versions"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#2-blob-layout-and-versions
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#2-blob-layout-and-versions
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-03
+  title: "Binary Format: libraries"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#3-libraries
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#3-libraries
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-04
+  title: "Binary Format: maps"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#4-maps
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#4-maps
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-05
+  title: "Binary Format: values"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#5-values
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#5-values
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-06
+  title: "Binary Format: data values and data blobs"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#6-data-values-and-data-blobs
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#6-data-values-and-data-blobs
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-07
+  title: "Binary Format: tag ranges and extensions"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#7-tag-ranges-and-extensions
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#7-tag-ranges-and-extensions
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-08
+  title: "Binary Format: rFW blobs"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#8-rfw-blobs
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#8-rfw-blobs
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-09
+  title: "Binary Format: encoders"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#9-encoders
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#9-encoders
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-10
+  title: "Binary Format: errors"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#10-errors
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#10-errors
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-BIN-11
+  title: "Binary Format: round trip"
+  specAnchor: blueprints/features/craft_binary_format.blueprint.md#11-round-trip
+  blueprintAnchor: blueprints/features/craft_binary_format.blueprint.md#11-round-trip
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-LANG-01
+  title: "Language Extensions: absent value"
+  specAnchor: blueprints/features/craft_language_extensions.blueprint.md#1-absent-value
+  blueprintAnchor: blueprints/features/craft_language_extensions.blueprint.md#1-absent-value
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-LANG-02
+  title: "Language Extensions: handler application"
+  specAnchor: blueprints/features/craft_language_extensions.blueprint.md#2-handler-application
+  blueprintAnchor: blueprints/features/craft_language_extensions.blueprint.md#2-handler-application
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-LANG-03
+  title: "Language Extensions: conditional list elements"
+  specAnchor: blueprints/features/craft_language_extensions.blueprint.md#3-conditional-list-elements
+  blueprintAnchor: blueprints/features/craft_language_extensions.blueprint.md#3-conditional-list-elements
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-LANG-04
+  title: "Language Extensions: local values"
+  specAnchor: blueprints/features/craft_language_extensions.blueprint.md#4-local-values
+  blueprintAnchor: blueprints/features/craft_language_extensions.blueprint.md#4-local-values
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-LANG-05
+  title: "Language Extensions: construct names"
+  specAnchor: blueprints/features/craft_language_extensions.blueprint.md#5-construct-names
+  blueprintAnchor: blueprints/features/craft_language_extensions.blueprint.md#5-construct-names
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-LANG-06
+  title: "Language Extensions: binary round trip"
+  specAnchor: blueprints/features/craft_language_extensions.blueprint.md#6-binary-round-trip
+  blueprintAnchor: blueprints/features/craft_language_extensions.blueprint.md#6-binary-round-trip
+  claimedBy:
+    - dart-craft
