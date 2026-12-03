@@ -138,6 +138,31 @@ describe('forwardConsole', () => {
     expect(localCalls).toHaveLength(1);
     expect(host.received).toEqual([]);
   });
+
+  it('skips missing methods on a partial custom console and restores only wrapped methods', () => {
+    const host = new FakeHost();
+    const client = host.createClient();
+    const localCalls: unknown[] = [];
+    const origWarn = (...args: unknown[]) => localCalls.push(args);
+    const partialConsole = {warn: origWarn} as unknown as Console;
+
+    const restore = forwardConsole(client, partialConsole);
+    partialConsole.warn('careful');
+    expect('debug' in partialConsole).toBe(false);
+    expect('log' in partialConsole).toBe(false);
+
+    restore();
+    expect(partialConsole.warn).toBe(origWarn);
+    expect('log' in partialConsole).toBe(false);
+    expect(localCalls).toEqual([['careful']]);
+    expect(host.received).toEqual([
+      {
+        jsonrpc: '2.0',
+        method: 'ui/log',
+        params: {level: 'warn', args: ['careful']},
+      },
+    ]);
+  });
 });
 
 describe('watchUncaughtErrors', () => {

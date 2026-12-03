@@ -155,6 +155,9 @@ export function forwardConsole(client: BridgeClient, target: Console = console):
     [];
   for (const level of LEVELS) {
     const orig = target[level];
+    if (typeof orig !== 'function') {
+      continue;
+    }
     saved.push({method: level, fn: orig});
     const bound = orig.bind(target);
     target[level] = (...args: unknown[]) => {
@@ -163,12 +166,14 @@ export function forwardConsole(client: BridgeClient, target: Console = console):
     };
   }
   const origLog = target.log;
-  saved.push({method: 'log', fn: origLog});
-  const boundLog = origLog.bind(target);
-  target.log = (...args: unknown[]) => {
-    boundLog(...args);
-    sendLog('info', args);
-  };
+  if (typeof origLog === 'function') {
+    saved.push({method: 'log', fn: origLog});
+    const boundLog = origLog.bind(target);
+    target.log = (...args: unknown[]) => {
+      boundLog(...args);
+      sendLog('info', args);
+    };
+  }
   return () => {
     for (const {method, fn} of saved) {
       target[method] = fn;
