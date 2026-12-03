@@ -399,6 +399,8 @@ each library like the example does in
 parse it, register it with the building blocks, check that every name
 resolves and every argument is one the block takes, and render each
 component in a widget test with the messages your agent sends.
+[Craft Studio](../studio/)'s `craft-studio check` runs such checks, and more,
+on a directory of libraries.
 
 ## Next steps
 
