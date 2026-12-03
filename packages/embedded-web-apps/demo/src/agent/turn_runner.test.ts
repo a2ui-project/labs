@@ -15,7 +15,7 @@
  */
 
 import type {AgentToRendererMessage} from '@a2ui/web_core/v1_0';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 
 import {LOAN_FOLLOW_UP, LOAN_USE_CASE, SALES_USE_CASE, TRIP_USE_CASE} from '../use_cases';
 import {
@@ -333,6 +333,88 @@ export default function App() { return null; }
     expect(conversation.committed).toEqual([]);
     const msgs = messagesOf(events);
     expect(msgs.filter(m => 'deleteSurface' in (m as unknown as object))).toHaveLength(1);
+  });
+
+  it('uses crypto.getRandomValues for turnId when crypto.randomUUID is unavailable', async () => {
+    const getRandomValues = vi.fn((bytes: Uint8Array) => {
+      bytes.set([0xde, 0xad, 0xbe, 0xef, 0x01, 0x23]);
+      return bytes;
+    });
+    vi.stubGlobal('crypto', {getRandomValues});
+    try {
+      const events = await runTurn(new ScriptedModel(GOOD_APP), new Conversation('c1'));
+      const turnEvent = events[0] as Extract<TurnEvent, {type: 'turn'}>;
+      expect(getRandomValues).toHaveBeenCalledTimes(1);
+      expect(turnEvent.turnId).toBe('deadbeef0123');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('rolls back earlier surfaces when a surface-rewrite reparse fails', async () => {
+    const conversation = new Conversation('c1');
+    await runTurn(new ScriptedModel(GOOD_APP), conversation);
+    const turnOne = [...conversation.committed];
+
+    const chunk1 = `<a2ui>
+surface("extra")
+root = Text(text="Temporary surface")
+</a2ui>
+`;
+    const chunk2 = `<a2ui>
+surface("trip")
+root = Text(text="Rewritten trip")
+</a2ui>
+<a2ui>
+surface("broken")
+root = UnknownWidget(text="boom")
+</a2ui>`;
+
+    const failingRewriteModel: ModelClient = {
+      name: 'failing-rewrite',
+      mode: 'replay',
+      stream() {
+        return {
+          chunks: (async function* () {
+            yield chunk1;
+            yield chunk2;
+          })(),
+          usage: {promptTokens: 10, outputTokens: 5, thoughtsTokens: 0},
+        };
+      },
+    };
+
+    const events = await runTurn(failingRewriteModel, conversation);
+    const attempt1Messages = events
+      .filter(
+        (event): event is Extract<TurnEvent, {type: 'a2ui'}> =>
+          event.type === 'a2ui' && event.attempt === 1,
+      )
+      .map(event => event.message);
+
+    const createdExtra = attempt1Messages.some(
+      message =>
+        ((message as unknown as Record<string, {surfaceId?: string}>)['createSurface']?.surfaceId ??
+          null) === 'extra',
+    );
+    const deletedExtra = attempt1Messages.some(
+      message =>
+        ((message as unknown as Record<string, {surfaceId?: string}>)['deleteSurface']?.surfaceId ??
+          null) === 'extra',
+    );
+    const restoredTrip = events.some(
+      event => event.type === 'restore_surface' && event.surfaceId === 'trip',
+    );
+    const debugEvent = events.find(
+      (event): event is Extract<TurnEvent, {type: 'debug'}> => event.type === 'debug',
+    )!;
+
+    expect(debugEvent.debug.attempts[0].replacedSurfaces).toEqual(['trip']);
+    expect(createdExtra).toBe(true);
+    expect(deletedExtra).toBe(true);
+    expect(restoredTrip).toBe(true);
+    expect(conversation.committed).toEqual(turnOne);
+    expect((events.at(-1) as Extract<TurnEvent, {type: 'done'}>).ok).toBe(false);
   });
 });
 

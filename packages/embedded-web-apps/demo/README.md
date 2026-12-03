@@ -11,7 +11,7 @@ A pure-browser single-page application demonstrating A2UI embedded web apps (`Em
 ## Modes
 
 - **Recorded demo (default, zero API key or sign-in):** Replays bundled `gemini-3.5-flash` responses for the three interactive starter use cases (Loan explorer, Itinerary planner, Sales explorer) through the real `ExpressFormat` streaming compiler, `ReactAppTransformer`, `MessageProcessor`, `RendererToAgentMessageProcessor`, double-iframe sandbox, and React embedded web app runtime.
-- **Live Gemini (BYOK, no sign-in):** Click the **API Key** pill in the header (which also declares the active model, default `gemini-4-hydrogen`) to paste a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). The modal dynamically queries `models.list` for the models available to your key and region, stores the key only in your browser's `localStorage` (`margin.geminiApiKey`), and streams directly to the Gemini API via `@google/genai`.
+- **Live Gemini (BYOK, no sign-in):** Click the **API Key** pill in the header (which also declares the active model, default `gemini-4-hydrogen`) to paste a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). The modal dynamically queries `models.list` for the models available to your key and region, stores the key only in your browser's `localStorage` (`margin.geminiApiKey`), and streams directly to the Gemini API via `@google/genai`. Optional use of the Gemini API is subject to the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms).
 
 ## Running
 

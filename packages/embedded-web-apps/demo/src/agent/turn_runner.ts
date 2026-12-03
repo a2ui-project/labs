@@ -161,8 +161,14 @@ function canonicalJson(value: unknown): string {
 }
 
 function newTurnId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = crypto.getRandomValues(new Uint8Array(6));
+      return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    }
   }
   return Math.random().toString(16).slice(2, 14).padEnd(12, '0');
 }
@@ -611,46 +617,53 @@ export class TurnRunner {
         already.set(key, (already.get(key) ?? 0) + 1);
       }
       const sentBefore = [...attempt.sent];
+      const embeddedAppsBefore = [...attempt.embeddedApps];
       attempt.sent = [];
       attempt.embeddedApps = [];
 
       const previouslyEmitted = attempt.emittedTextLength;
       let reparsedTextLength = 0;
 
-      const nextParse = this.openParse(conversation, attempt.replaced);
-      const reparsedParts = [
-        ...nextParse.stream.feed(attemptText(attempt)),
-        ...(chunk === null ? nextParse.stream.close() : []),
-      ];
-      for (const event of this.handleParts(reparsedParts, nextParse.transformer, attempt)) {
-        if (event.type === 'a2ui') {
-          const key = canonicalJson(event.message);
+      try {
+        const nextParse = this.openParse(conversation, attempt.replaced);
+        const reparsedParts = [
+          ...nextParse.stream.feed(attemptText(attempt)),
+          ...(chunk === null ? nextParse.stream.close() : []),
+        ];
+        for (const event of this.handleParts(reparsedParts, nextParse.transformer, attempt)) {
+          if (event.type === 'a2ui') {
+            const key = canonicalJson(event.message);
+            const count = already.get(key) ?? 0;
+            if (count > 0) {
+              already.set(key, count - 1);
+              continue;
+            }
+          } else if (event.type === 'text') {
+            const skip = Math.max(0, previouslyEmitted - reparsedTextLength);
+            reparsedTextLength += event.text.length;
+            const fresh = event.text.slice(skip);
+            if (fresh) {
+              events.push({type: 'text', text: fresh});
+            }
+            continue;
+          }
+          events.push(event);
+        }
+        attempt.emittedTextLength = Math.max(previouslyEmitted, reparsedTextLength);
+        for (const message of sentBefore) {
+          const key = canonicalJson(message);
           const count = already.get(key) ?? 0;
           if (count > 0) {
             already.set(key, count - 1);
-            continue;
+            attempt.sent.push(message);
           }
-        } else if (event.type === 'text') {
-          const skip = Math.max(0, previouslyEmitted - reparsedTextLength);
-          reparsedTextLength += event.text.length;
-          const fresh = event.text.slice(skip);
-          if (fresh) {
-            events.push({type: 'text', text: fresh});
-          }
-          continue;
         }
-        events.push(event);
+        return {events, parse: nextParse};
+      } catch (reparseError) {
+        attempt.sent = sentBefore;
+        attempt.embeddedApps = embeddedAppsBefore;
+        throw reparseError;
       }
-      attempt.emittedTextLength = Math.max(previouslyEmitted, reparsedTextLength);
-      for (const message of sentBefore) {
-        const key = canonicalJson(message);
-        const count = already.get(key) ?? 0;
-        if (count > 0) {
-          already.set(key, count - 1);
-          attempt.sent.push(message);
-        }
-      }
-      return {events, parse: nextParse};
     }
   }
 

@@ -108,6 +108,9 @@ export class DemoSession {
   private readonly bridgeLogs = new Map<string, BridgeLog>();
   private readonly listeners = new Set<() => void>();
   private activeTurnId: string | null = null;
+  private activeAbort: AbortController | null = null;
+  private activeTimer: ReturnType<typeof setTimeout> | null = null;
+  private disposed = false;
   private nextTurn = 1;
 
   /** The turn that owns each live surface, and its previous owner when deleted/replaced. */
@@ -138,8 +141,16 @@ export class DemoSession {
     );
   }
 
-  /** Unsubscribes model listeners and clears subscribers when tearing down a session. */
+  /** Aborts any active turn, unsubscribes model listeners, and clears subscribers when tearing down a session. */
   dispose(): void {
+    this.disposed = true;
+    this.pendingRepair = null;
+    if (this.activeTimer !== null) {
+      clearTimeout(this.activeTimer);
+      this.activeTimer = null;
+    }
+    this.activeAbort?.abort();
+    this.activeAbort = null;
     for (const subscription of this.subscriptions) {
       subscription.unsubscribe();
     }
@@ -213,6 +224,9 @@ export class DemoSession {
    * repair turn so a broken fix cannot loop.
    */
   recordAppError(turnId: string, report: AppErrorReport): void {
+    if (this.disposed) {
+      return;
+    }
     this.addProblem(turnId, `The app failed (${report.phase}): ${report.message}`);
     // Runtime asset load errors are host deployment issues rather than agent code bugs.
     if (report.phase === 'load') {
@@ -270,7 +284,7 @@ export class DemoSession {
     userText: string,
     key: string,
   ): Promise<void> {
-    if (this.activeTurnId) {
+    if (this.disposed || this.activeTurnId) {
       return;
     }
     const id = `turn-${this.nextTurn++}`;
@@ -299,7 +313,9 @@ export class DemoSession {
     this.notify();
 
     const abort = new AbortController();
+    this.activeAbort = abort;
     const timer = setTimeout(() => abort.abort(), TURN_TIMEOUT_MS);
+    this.activeTimer = timer;
     let finished = false;
     try {
       const runner = new TurnRunner(this.activeModel(), this.agentCatalogs, () =>
@@ -309,8 +325,14 @@ export class DemoSession {
         key,
         signal: abort.signal,
       })) {
+        if (this.disposed) {
+          break;
+        }
         finished ||= event.type === 'done';
         this.handleEvent(id, event);
+      }
+      if (this.disposed) {
+        return;
       }
       this.update(id, turn => {
         if (turn.status !== 'streaming') {
@@ -330,6 +352,9 @@ export class DemoSession {
         };
       });
     } catch (error) {
+      if (this.disposed) {
+        return;
+      }
       this.update(id, turn => ({
         ...turn,
         status: 'error',
@@ -342,19 +367,27 @@ export class DemoSession {
       }));
     } finally {
       clearTimeout(timer);
+      if (this.activeTimer === timer) {
+        this.activeTimer = null;
+      }
+      if (this.activeAbort === abort) {
+        this.activeAbort = null;
+      }
       this.activeTurnId = null;
-      this.notify();
-      if (this.pendingRepair) {
-        const queued = this.pendingRepair;
-        this.pendingRepair = null;
-        const queuedTurn = this.turns.find(candidate => candidate.id === queued.turnId);
-        if (queuedTurn?.status === 'done') {
-          void this.runTurn(
-            'repair',
-            'Fix the app error',
-            appErrorPrompt(queued.report),
-            `app_error:${queued.report.surfaceId ?? ''}`,
-          );
+      if (!this.disposed) {
+        this.notify();
+        if (this.pendingRepair) {
+          const queued = this.pendingRepair;
+          this.pendingRepair = null;
+          const queuedTurn = this.turns.find(candidate => candidate.id === queued.turnId);
+          if (queuedTurn?.status === 'done') {
+            void this.runTurn(
+              'repair',
+              'Fix the app error',
+              appErrorPrompt(queued.report),
+              `app_error:${queued.report.surfaceId ?? ''}`,
+            );
+          }
         }
       }
     }
@@ -449,9 +482,13 @@ export class DemoSession {
     if (!('callAgentFunction' in message)) {
       return;
     }
-    const call = (message as {callAgentFunction: {functionCallId?: string}}).callAgentFunction;
+    const call = (message as {callAgentFunction?: {functionCallId?: string} | null})
+      .callAgentFunction;
     this.rendererMessages.processMessage(message).then(
       result => {
+        if (this.disposed) {
+          return;
+        }
         if (result.replies.length > 0) {
           try {
             this.processor.processMessages(result.replies as never);
@@ -461,7 +498,10 @@ export class DemoSession {
         }
       },
       (error: unknown) => {
-        const functionCallId = call.functionCallId;
+        if (this.disposed) {
+          return;
+        }
+        const functionCallId = call?.functionCallId;
         if (typeof functionCallId !== 'string' || functionCallId.length === 0) {
           console.warn('[margin] Agent function call failed without functionCallId', error);
           return;
