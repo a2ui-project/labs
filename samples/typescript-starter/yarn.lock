@@ -13423,7 +13423,7 @@ __metadata:
     better-sqlite3: "npm:^13.0.3"
     copyfiles: "npm:^2.4.1"
     cross-env: "npm:^10.1.0"
-    electron: "npm:43.4.0"
+    electron: "npm:43.8.1"
     electron-builder: "npm:26.8.1"
     typescript-strict-plugin: "npm:^2.4.4"
   languageName: unknown
@@ -13873,9 +13873,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"electron@npm:43.4.0":
-  version: 43.4.0
-  resolution: "electron@npm:43.4.0"
+"electron@npm:43.8.1":
+  version: 43.8.1
+  resolution: "electron@npm:43.8.1"
   dependencies:
     "@electron-internal/extract-zip": "npm:^1.0.1"
     "@electron/get": "npm:^5.0.0"
@@ -13883,7 +13883,7 @@ __metadata:
   bin:
     electron: cli.js
     install-electron: install.js
-  checksum: 10/215b76f05bd23a04040091372fedfcf36d2365362b3f15ce955e0ec0c28fed0377283b7a763ade87c473dc8377a2082b070f92cd94877d40403cf7a3c71cb0a0
+  checksum: 10/8f3692572d4e6c208ce09372b553e7d502cf7a82d398503eb71fbfa58d6110739ad08f81e2e8b10759bbdcf1d3e11691853833171a887fd22dbd20d8b96d5a75
   languageName: node
   linkType: hard
 
