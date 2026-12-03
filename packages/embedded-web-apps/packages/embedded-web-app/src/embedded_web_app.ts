@@ -157,7 +157,7 @@ interface ComponentBinding {
 
 /**
  * Per-implementation runtime/error bindings keyed by the `WebComponentImplementation` returned by
- * `createEmbeddedWebAppComponent`. Reading bindings via `findCatalogApi()` allows multiple catalogs
+ * `createEmbeddedWebAppComponent`. Reading bindings via `resolveCatalogApi()` allows multiple catalogs
  * to reuse the same custom element class per tag name without colliding in `customElements`.
  */
 const componentBindings = new WeakMap<ComponentApi, ComponentBinding>();

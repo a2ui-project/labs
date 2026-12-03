@@ -30,19 +30,29 @@ export const BINDINGS_MODULE = 'a2ui:bindings';
 const RESERVED: ReadonlySet<string> = new Set(reservedWords.words);
 const NAME = String.raw`[A-Za-z_$][A-Za-z0-9_$]*`;
 const IDENTIFIER = new RegExp(String.raw`^${NAME}$`);
-const SPECIFIER = String.raw`(?:"a2ui:bindings"|'a2ui:bindings')`;
+const SPECIFIER = String.raw`(?<quote>["'])a2ui:bindings\k<quote>`;
 /**
  * A static `import ... from` or `export ... from` of the module, or a bare `import "a2ui:bindings"`.
  * Group 1 is the keyword, group 2 everything up to the specifier, whose clause cannot hold quotes
- * or semicolons. Other strings that spell the module name do not match.
+ * or semicolons, and group 3 (`quote`) the specifier's quote character. Anchored to statement
+ * boundaries so inline string literals mentioning `import ... from 'a2ui:bindings'` do not match.
  */
 const FROM_CLAUSE = new RegExp(
-  String.raw`(?<![\w$.])(import|export)(?![\w$])((?:[^;'"\x60]*?(?<![\w$])from)?\s*)${SPECIFIER}`,
-  'g',
+  String.raw`(?<=(?:^|[;{}])[ \t]*)(import|export)(?![\w$])((?:[^;'"\x60]*?(?<![\w$])from)?\s*)${SPECIFIER}`,
+  'gm',
 );
+const HAS_FROM_CLAUSE = new RegExp(FROM_CLAUSE.source, 'm');
 const NAMESPACE = new RegExp(String.raw`\*\s*as\s+(${NAME})`);
 const NAMED = /\{([^}]*)\}/;
 const DEFAULT_IMPORT = new RegExp(String.raw`^(${NAME})\s*(?:,|$)`);
+
+function quoteSpecifier(url: string, quote: string): string {
+  const json = JSON.stringify(url);
+  if (quote === "'") {
+    return `'${json.slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`;
+  }
+  return json;
+}
 
 /** Whether `name` can be exported by the bindings module: an ASCII identifier, not reserved. */
 export function isBindingName(name: string): boolean {
@@ -140,12 +150,13 @@ export function bindingsModuleSource(names: readonly string[]): string {
  * that does not import the module is returned unchanged.
  */
 export function linkBindings(code: string, toUrl: (source: string) => string): string {
-  if (!new RegExp(FROM_CLAUSE.source).test(code)) {
+  if (!HAS_FROM_CLAUSE.test(code)) {
     return code;
   }
-  const url = JSON.stringify(toUrl(bindingsModuleSource(bindingNames(code))));
+  const url = toUrl(bindingsModuleSource(bindingNames(code)));
   return code.replace(
     FROM_CLAUSE,
-    (_match, keyword: string, clause: string) => `${keyword}${clause}${url}`,
+    (_match, keyword: string, clause: string, quote: string) =>
+      `${keyword}${clause}${quoteSpecifier(url, quote)}`,
   );
 }
