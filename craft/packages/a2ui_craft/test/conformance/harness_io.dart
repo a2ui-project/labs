@@ -13,6 +13,7 @@
 // limitations under the License.
 
 // The file access of the conformance harness, on the VM (dart:io) and on
-// Node.js (its fs module), so the suites also run compiled to JavaScript.
+// Node.js (its fs module), so the suites also run compiled to JavaScript and
+// to WebAssembly.
 
 export 'harness_io_node.dart' if (dart.library.io) 'harness_io_vm.dart';

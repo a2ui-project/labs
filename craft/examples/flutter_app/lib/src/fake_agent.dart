@@ -201,7 +201,7 @@ const Map<String, Object?> _settings = <String, Object?>{
   'notifications': true,
   'digest': 'Weekly',
   'darkMode': false,
-  'language': 'English',
+  'language': 'en',
 };
 
 Map<String, Object?> _check(String function, String path, String message) =>
@@ -285,7 +285,11 @@ final List<Map<String, Object?>> _settingsComponents = <Map<String, Object?>>[
     'id': 'language',
     'component': 'SelectRow',
     'label': 'Language',
-    'options': <String>['English', 'Français', 'Deutsch'],
+    'options': <Map<String, String>>[
+      <String, String>{'label': 'English', 'value': 'en'},
+      <String, String>{'label': 'Français', 'value': 'fr'},
+      <String, String>{'label': 'Deutsch', 'value': 'de'},
+    ],
     'value': _bind('/settings/language'),
   },
   <String, Object?>{

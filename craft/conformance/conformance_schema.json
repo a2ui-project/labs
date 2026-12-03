@@ -329,10 +329,14 @@
         "line": {
           "type": "integer",
           "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "additionalProperties": false,
-      "description": "The source is rejected; line, when given, is the 1-based line the engine reports."
+      "description": "The source is rejected; line and column, when given, are the 1-based line and column the engine reports."
     },
     "CraftParseLibraryTest": {
       "type": "object",
@@ -1742,6 +1746,15 @@
               "items": {
                 "type": "string"
               }
+            },
+            "empty": {
+              "enum": [
+                null,
+                "no_template_libraries",
+                "not_a_template_library",
+                "no_exported_components",
+                "no_available_components"
+              ]
             }
           },
           "additionalProperties": false,

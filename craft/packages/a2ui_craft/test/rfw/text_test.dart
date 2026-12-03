@@ -2,6 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+// RFW 2.0.0's text tests, adapted to run outside Flutter (imports, and
+// testWidgets replaced by test) and to Craft's positions (see the
+// craft_text_format blueprint, requirement 6):
+//
+//  * A rejection at a line break, or at the end of a source that is empty or
+//    ends with a line break, is at column 1 of the next line, where RFW
+//    reports column 0.
+
 // ignore_for_file: use_raw_strings, avoid_escaping_inner_quotes
 
 import 'package:test/test.dart';
@@ -42,7 +50,7 @@ void main() {
       }
     }
 
-    test('', 'Expected symbol "{" but found <EOF> at line 1 column 0.');
+    test('', 'Expected symbol "{" but found <EOF> at line 1 column 1.');
     test('}', 'Expected symbol "{" but found } at line 1 column 1.');
     test('1', 'Expected symbol "{" but found 1 at line 1 column 1.');
     test('1.2', 'Expected symbol "{" but found 1.2 at line 1 column 3.');
@@ -213,11 +221,11 @@ void main() {
     );
     test(
       '{ a: "\n"',
-      'Unexpected end of line inside string at line 2 column 0.',
+      'Unexpected end of line inside string at line 2 column 1.',
     );
     test(
       '{ a: "hello\n"',
-      'Unexpected end of line inside string at line 2 column 0.',
+      'Unexpected end of line inside string at line 2 column 1.',
     );
     test(
       '{ a: "\\',
@@ -238,11 +246,11 @@ void main() {
     );
     test(
       '{ "a": \'\n\'',
-      'Unexpected end of line inside string at line 2 column 0.',
+      'Unexpected end of line inside string at line 2 column 1.',
     );
     test(
       '{ "a": \'hello\n\'',
-      'Unexpected end of line inside string at line 2 column 0.',
+      'Unexpected end of line inside string at line 2 column 1.',
     );
     test(
       '{ "a": \'\\',

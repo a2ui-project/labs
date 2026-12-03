@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The cases that cannot pass compiled to JavaScript (dart2js), where every
-// number is a double and a whole one is also an integer (see "Numbers on the
-// web" in the codebase blueprint): they tell integers from doubles or need
-// integers beyond 2^53.
+// The conformance cases skipped when the tests are compiled for the web.
+//
+// Compiled to JavaScript (dart2js), every number is a double and a whole one
+// is also an integer (see "Numbers on the web" in the codebase blueprint), so
+// the cases that tell integers from doubles or need integers beyond 2^53
+// can't pass. Compiled to WebAssembly (dart2wasm), numbers are as on the VM.
 
 /// The cases skipped on JavaScript, as `<suite>#<case name>`.
 const Set<String> jsSkippedCases = <String>{
@@ -41,10 +43,18 @@ const Set<String> jsSkippedCases = <String>{
   'craft/craft_functions.yaml#to_number_negative_zero',
 };
 
+/// The cases skipped on WebAssembly, as `<suite>#<case name>`, each with
+/// the reason. None so far: every case passes compiled with dart2wasm.
+const Map<String, String> wasmSkippedCases = <String, String>{};
+
 const bool _jsNumbers = identical(1, 1.0);
 
+const bool _wasm = bool.fromEnvironment('dart.tool.dart2wasm');
+
 /// Why [suiteCase] is skipped on this platform, or null.
-String? jsSkip(String suiteCase) =>
+String? webSkip(String suiteCase) =>
     _jsNumbers && jsSkippedCases.contains(suiteCase)
     ? 'JavaScript numbers do not tell integers from doubles'
+    : _wasm
+    ? wasmSkippedCases[suiteCase]
     : null;

@@ -59,7 +59,7 @@ void main() {
     for (final MapEntry<String, Map<String, String>> block in table.entries) {
       expect(buildingBlocks[block.key]!.args, block.value, reason: block.key);
     }
-  });
+  }, testOn: 'vm');
 
   test('the library has every block with the metadata {args: kinds}', () {
     final PrimitiveWidgetLibrary library = craftBuildingBlocks();
@@ -91,7 +91,7 @@ void main() {
     ];
     expect(names, hasLength(59));
     expect(iconGlyphs.keys, names);
-  });
+  }, testOn: 'vm');
 
   test('templates passing their arguments to blocks get typed schemas', () {
     final TemplateRegistry registry = TemplateRegistry()

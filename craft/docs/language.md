@@ -146,8 +146,9 @@ widget Inbox = LazyList(height: 320, items: args.mails, builder: (mail) => Colum
 The building blocks, their arguments, value formats, sizes and events are in
 the [building blocks blueprint](../blueprints/features/craft_building_blocks.blueprint.md).
 Two things to know: sizes are logical pixels, `"fill"` or `"hug"`; and a
-field's `label` (`TextInput`, `Select`, `DatePicker`) names it for assistive
-technology only, so show a visible label with a `Text`.
+field's `label` (`TextInput`, `Select`, `DatePicker`) is shown above it and
+names it for assistive technology. `Select` options are strings or
+`{label, value}` pairs: the user sees the label, the template gets the value.
 
 ## switch
 
@@ -161,7 +162,7 @@ import core;
 widget StatusPill = Box(
   padding: [2, 8],
   cornerRadius: 12,
-  color: switch args.status { "onTime": "#FF1E8E3E", "delayed": "#FFE37400", default: "#FF5F6368" },
+  color: switch args.status { "onTime": "#FF137333", "delayed": "#FFB06000", default: "#FF5F6368" },
   child: Text(text: switch args.status { "onTime": "On time", "delayed": "Delayed", default: "Unknown" }, color: "#FFFFFFFF"),
 );
 
@@ -289,7 +290,7 @@ widget Search { query: "" } = Column(children: [
   widget ModeField = Select(
     label: "Mode",
     value: args.mode,
-    options: ["STANDARD", "LOCKED"],
+    options: [{label: "Standard", value: "STANDARD"}, {label: "Locked", value: "LOCKED"}],
     onChanged: [
       args.setMode,
       call args.setTier { value: switch event.value { "LOCKED": "", default: absent } },
@@ -297,7 +298,7 @@ widget Search { query: "" } = Column(children: [
   );
   ```
 
-  Picking `LOCKED` writes the mode and clears the tier; picking another mode
+  Picking `Locked` writes `LOCKED` as the mode and clears the tier; picking another mode
   leaves the tier alone, since a setter fired with an absent `value` writes
   nothing.
 

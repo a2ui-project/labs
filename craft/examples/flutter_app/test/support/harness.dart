@@ -30,11 +30,12 @@ class ExampleHarness {
 
   /// Loads the libraries as the app does, starts the agent (answering
   /// without delay) and shows the screen of [surfaceId], [width] logical
-  /// pixels wide.
+  /// pixels wide, in the app's theme of [brightness].
   static Future<ExampleHarness> show(
     WidgetTester tester,
     String surfaceId, {
     double width = 400,
+    Brightness brightness = Brightness.light,
   }) async {
     final List<Object> errors = <Object>[];
     final CraftHost host = (await tester.runAsync(
@@ -58,6 +59,7 @@ class ExampleHarness {
     );
     await tester.pumpWidget(
       MaterialApp(
+        theme: exampleTheme(brightness),
         home: ExampleScreens(host: host, initialIndex: index),
       ),
     );

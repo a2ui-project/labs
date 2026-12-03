@@ -24,8 +24,9 @@
 #   expect is one of:
 #     library: the canonical JSON form of the parsed library (parse_library);
 #     data: the canonical JSON form of the parsed data (parse_data);
-#     error: the source is rejected; `line`, when given, is the 1-based line
-#       the engine reports.
+#     error: the source is rejected; `line` and `column`, when given, are
+#       the 1-based line and column the engine reports (a column is always
+#       at least 1).
 
 - name: minimal_library
   action: parse_library
@@ -825,7 +826,7 @@
   features: [F-CRAFT-TEXT-06]
   description:
     A CR LF, a CR or an LF inside a double- or single-quoted string literal is rejected, as RFW
-    rejects an LF there; the error is on the line after the break.
+    rejects an LF there; the error is at the start of the line after the break, column 1.
   sources:
     - "widget root = Text(text: \"a\r\nb\");"
     - "widget root = Text(text: \"a\rb\");"
@@ -835,6 +836,57 @@
   expect:
     error:
       line: 2
+      column: 1
+- name: a_rejection_at_the_end_after_a_line_break_is_at_column_1
+  action: parse_library
+  features: [F-CRAFT-TEXT-06]
+  description:
+    "A declaration missing its semicolon at the end of a source that ends with a line break of
+    any kind is rejected at column 1 of the line after it."
+  sources:
+    - "import core;\n\nwidget A = Text(text: \"a\")\n"
+    - "import core;\r\n\r\nwidget A = Text(text: \"a\")\r\n"
+    - "import core;\r\rwidget A = Text(text: \"a\")\r"
+  expect:
+    error:
+      line: 4
+      column: 1
+- name: a_rejection_at_the_end_without_a_line_break_is_at_the_last_character
+  action: parse_library
+  features: [F-CRAFT-TEXT-06]
+  description: "Without a final line break, the end of the source is at its last character, as in RFW."
+  source: "import core;\nwidget A = Text(text: \"a\")"
+  expect:
+    error:
+      line: 2
+      column: 26
+- name: an_unterminated_string_at_the_end_is_at_the_last_character
+  action: parse_library
+  features: [F-CRAFT-TEXT-06]
+  description: "A string literal still open at the end of the source is rejected at the source's last character."
+  source: "import core;\nwidget A = Text(text: \"ab"
+  expect:
+    error:
+      line: 2
+      column: 25
+- name: an_empty_data_file_is_rejected_at_line_1_column_1
+  action: parse_data
+  features: [F-CRAFT-TEXT-06]
+  description: "A data file needs a map: an empty one is rejected at line 1, column 1, and one holding only a line break at column 1 of line 2."
+  source: ""
+  expect:
+    error:
+      line: 1
+      column: 1
+- name: a_data_file_of_a_line_break_is_rejected_at_column_1_of_line_2
+  action: parse_data
+  features: [F-CRAFT-TEXT-06]
+  description: "Control for the empty data file: the end follows the line break."
+  sources: ["\n", "\r\n", "\r"]
+  expect:
+    error:
+      line: 2
+      column: 1
 - name: escaped_line_breaks_in_a_string
   action: parse_library
   features: [F-CRAFT-TEXT-06]

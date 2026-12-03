@@ -83,7 +83,11 @@ void main() {
     await _pick(tester, 'Weekly', 'Daily');
     expect(h.data('/settings/digest'), 'Daily');
     await _pick(tester, 'English', 'Deutsch');
-    expect(h.data('/settings/language'), 'Deutsch');
+    expect(
+      h.data('/settings/language'),
+      'de',
+      reason: 'the value, not the label',
+    );
 
     await tester.enterText(_field('Ada Lovelace'), 'Grace Hopper');
     await tester.pumpAndSettle();
@@ -199,7 +203,7 @@ void main() {
             'notifications': true,
             'digest': 'Never',
             'darkMode': true,
-            'language': 'English',
+            'language': 'en',
           },
         },
       ],

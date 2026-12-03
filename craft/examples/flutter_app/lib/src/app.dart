@@ -22,6 +22,10 @@ import 'craft_host.dart';
 import 'fake_agent.dart';
 import 'template_server.dart';
 
+/// The app's theme in [brightness]: the templates' text follows it.
+ThemeData exampleTheme(Brightness brightness) =>
+    ThemeData(colorSchemeSeed: const Color(0xFF1A73E8), brightness: brightness);
+
 /// The example app: three screens, each an A2UI surface that the
 /// [FakeAgent] fills with a Craft template component.
 class CraftExampleApp extends StatefulWidget {
@@ -82,7 +86,8 @@ class _CraftExampleAppState extends State<CraftExampleApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Craft example',
-    theme: ThemeData(colorSchemeSeed: const Color(0xFF1A73E8)),
+    theme: exampleTheme(Brightness.light),
+    darkTheme: exampleTheme(Brightness.dark),
     home: FutureBuilder<(CraftHost, FakeAgent)>(
       future: _session,
       builder:
