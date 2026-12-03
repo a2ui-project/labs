@@ -314,4 +314,37 @@ describe('handleWsStream', () => {
 
     subSpy.mockRestore();
   });
+
+  it('does not leak listeners or keepalive timers when socket is already CLOSED on entry', () => {
+    vi.useFakeTimers();
+    const ws = new MockWebSocket();
+    ws.readyState = WebSocket.CLOSED;
+
+    handleWsStream(ws as unknown as WebSocket, 'conv_already_closed', storeReader, notifier, {
+      keepaliveIntervalMs: 50,
+    });
+
+    expect((notifier as any).listeners.has('conv_already_closed')).toBe(false);
+    expect(ws.send).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(ws.ping).not.toHaveBeenCalled();
+    expect(ws.terminate).not.toHaveBeenCalled();
+  });
+
+  it('cleans up when socket closes synchronously during initial snapshot send', () => {
+    vi.useFakeTimers();
+    const ws = new MockWebSocket();
+    ws.send.mockImplementation(() => {
+      ws.readyState = WebSocket.CLOSED;
+    });
+
+    handleWsStream(ws as unknown as WebSocket, 'conv_sync_close', storeReader, notifier, {
+      keepaliveIntervalMs: 50,
+    });
+
+    expect((notifier as any).listeners.has('conv_sync_close')).toBe(false);
+    vi.advanceTimersByTime(200);
+    expect(ws.ping).not.toHaveBeenCalled();
+    expect(ws.terminate).not.toHaveBeenCalled();
+  });
 });

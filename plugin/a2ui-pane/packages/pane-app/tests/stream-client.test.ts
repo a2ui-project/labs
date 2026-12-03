@@ -911,5 +911,65 @@ describe('StreamClient', () => {
         });
       }
     });
+
+    it('falls back cleanly to SSE when wsBaseUrl is malformed', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const {client, transports} = setup({wsBaseUrl: 'ws://'});
+      expect(() => client.connect()).not.toThrow();
+      expect(transports).toEqual(['sse']);
+      expect(MockWebSocket.instances).toHaveLength(0);
+      expect(MockEventSource.instances).toHaveLength(1);
+      warnSpy.mockRestore();
+      client.disconnect();
+    });
+
+    it('refreshes wsBaseUrl before reconnecting a previously opened WebSocket', async () => {
+      vi.useFakeTimers();
+      const refreshWsBaseUrl = vi.fn().mockResolvedValue('ws://127.0.0.1:60001/api/ws');
+      const {client} = setup({
+        wsBaseUrl: 'ws://127.0.0.1:50001/api/ws',
+        refreshWsBaseUrl,
+      });
+      client.connect();
+      expect(lastWs().url).toBe('ws://127.0.0.1:50001/api/ws?conversationId=conv_ws&token=tok_ws');
+      lastWs().triggerOpen();
+
+      // Sidecar restarts on a new port; drop triggers reconnect with refreshed URL.
+      lastWs().triggerClose();
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(refreshWsBaseUrl).toHaveBeenCalledTimes(1);
+      expect(MockWebSocket.instances).toHaveLength(2);
+      expect(lastWs().url).toBe('ws://127.0.0.1:60001/api/ws?conversationId=conv_ws&token=tok_ws');
+      client.disconnect();
+    });
+
+    it('does not latch wsDisabled if fallback SSE also fails before opening and retries WebSocket', () => {
+      vi.useFakeTimers();
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const {client, transports} = setup();
+      client.connect();
+
+      // Sidecar is restarting: initial WS fails pre-open, and fallback SSE also fails before open.
+      lastWs().triggerError();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('falling back to SSE'),
+        expect.anything(),
+      );
+      expect(MockEventSource.instances).toHaveLength(1);
+      MockEventSource.instances[0].triggerError();
+      expect(MockEventSource.instances[0].closed).toBe(true);
+
+      // Next reconnect retries WebSocket because SSE never confirmed the server was up.
+      vi.advanceTimersByTime(500);
+      expect(MockWebSocket.instances).toHaveLength(2);
+      lastWs().triggerOpen();
+      expect(client.getTransport()).toBe('websocket');
+      expect(client.getStatus()).toBe('connected');
+      expect(transports).toEqual(['sse', 'websocket']);
+
+      warnSpy.mockRestore();
+      client.disconnect();
+    });
   });
 });

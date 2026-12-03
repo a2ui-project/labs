@@ -44,7 +44,7 @@ export interface SidecarDeps {
   keepaliveIntervalMs?: number;
   onVisibilityChange?: (conversationId: string, visible: boolean) => void;
   /** Returns the browser-reachable gateway base URL (e.g. from `GetSidecars`), if resolved. */
-  getBaseUrl?: () => string | undefined;
+  getBaseUrl?: () => string | undefined | Promise<string | undefined>;
 }
 
 function isAttachedConversationId(id: unknown): id is string {
@@ -123,6 +123,7 @@ interface RouteContext {
   injectedDeps?: Partial<SidecarDeps>;
   activeStreams: Map<string, number>;
   getListenPort: () => number;
+  closing: boolean;
 }
 
 /**
@@ -177,7 +178,9 @@ function registerActiveStream(convId: string, ctx: RouteContext): () => void {
     const remaining = (activeStreams.get(convId) ?? 1) - 1;
     if (remaining <= 0) {
       activeStreams.delete(convId);
-      ctx.injectedDeps?.onVisibilityChange?.(convId, false);
+      if (!ctx.closing) {
+        ctx.injectedDeps?.onVisibilityChange?.(convId, false);
+      }
     } else {
       activeStreams.set(convId, remaining);
     }
@@ -294,16 +297,28 @@ function handlePublicRoute(res: ServerResponse, url: URL, ctx: RouteContext): bo
       sendJson(res, 200, {status: 'ok', uptime: process.uptime()});
       return true;
     case '/api/config': {
-      const wsBaseUrl = resolveConfigWsBaseUrl(
-        ctx.injectedDeps?.getBaseUrl?.(),
-        ctx.getListenPort(),
-      );
-      sendJson(res, 200, {
-        conversationId: ctx.env.conversationId,
-        projectId: ctx.env.projectId,
-        buildId: currentBuildId(ctx.staticDir),
-        ...(wsBaseUrl ? {wsBaseUrl} : {}),
-      });
+      const sendConfig = (baseUrl: string | undefined) => {
+        if (res.writableEnded || res.destroyed) return;
+        const wsBaseUrl = resolveConfigWsBaseUrl(baseUrl, ctx.getListenPort());
+        sendJson(res, 200, {
+          conversationId: ctx.env.conversationId,
+          projectId: ctx.env.projectId,
+          buildId: currentBuildId(ctx.staticDir),
+          ...(wsBaseUrl ? {wsBaseUrl} : {}),
+        });
+      };
+      const baseUrlOrPromise = ctx.injectedDeps?.getBaseUrl?.();
+      if (
+        baseUrlOrPromise &&
+        typeof baseUrlOrPromise === 'object' &&
+        typeof (baseUrlOrPromise as Promise<string | undefined>).then === 'function'
+      ) {
+        void (baseUrlOrPromise as Promise<string | undefined>).then(sendConfig, () =>
+          sendConfig(undefined),
+        );
+      } else {
+        sendConfig(baseUrlOrPromise as string | undefined);
+      }
       return true;
     }
     case '/preload.js':
@@ -360,6 +375,7 @@ export function createSidecarServer(
     injectedDeps,
     activeStreams: new Map<string, number>(),
     getListenPort: () => env.port,
+    closing: false,
   };
   // The stream is server-to-client push only; cap client payload size to 4 KiB.
   const wss = new WebSocketServer({noServer: true, maxPayload: 4096});
@@ -374,6 +390,7 @@ export function createSidecarServer(
 
   const originalClose = server.close.bind(server);
   server.close = (cb?: (err?: Error) => void) => {
+    ctx.closing = true;
     for (const client of wss.clients) {
       client.terminate();
     }

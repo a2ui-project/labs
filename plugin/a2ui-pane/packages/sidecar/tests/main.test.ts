@@ -16,7 +16,7 @@
 
 import {describe, it, expect, vi} from 'vitest';
 import * as SidecarIndex from '../src/index.js';
-import {isMainModule, resolveSidecarBaseUrl, run} from '../src/main.js';
+import {createBaseUrlResolver, isMainModule, resolveSidecarBaseUrl, run} from '../src/main.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -80,6 +80,64 @@ describe('sidecar index and main', () => {
         mockFetchErr as any,
       ),
     ).toBeUndefined();
+  });
+
+  it('shares in-flight GetSidecars lookup, bounds wait, and retries lazily after failure', async () => {
+    let resolveRpc: (value: any) => void;
+    const mockFetch = vi
+      .fn()
+      // First call fails -> resolver should retry lazily on next getBaseUrl().
+      .mockResolvedValueOnce({ok: false})
+      // Second call stays pending until resolved.
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveRpc = resolve;
+          }),
+      );
+    const onResolved = vi.fn();
+    const resolver = createBaseUrlResolver(
+      {
+        port: 39027,
+        lsAddress: 'localhost:5387',
+        csrfToken: 'csrf-tok',
+        dataDir: '/tmp',
+      },
+      mockFetch as any,
+      onResolved,
+      30,
+    );
+
+    // Boot attempt fails -> returns undefined.
+    expect(await resolver.start()).toBeUndefined();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    // Next getBaseUrl() lazily retries and shares the single in-flight RPC.
+    const wait1 = resolver.getBaseUrl();
+    const wait2 = resolver.getBaseUrl();
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    // Timeout bounds wait1/wait2 without aborting the shared RPC.
+    expect(await wait1).toBeUndefined();
+    expect(await wait2).toBeUndefined();
+
+    // Once the in-flight RPC resolves, the URL is cached synchronously and onResolved fires.
+    resolveRpc!({
+      ok: true,
+      json: async () => ({
+        sidecars: [
+          {
+            sidecarId: 'a2ui-pane/a2ui-pane',
+            webPort: 39027,
+            baseUrl: 'https://gateway.example.com/sidecar',
+          },
+        ],
+      }),
+    });
+    await new Promise(r => setTimeout(r, 10));
+    expect(onResolved).toHaveBeenCalledWith('https://gateway.example.com/sidecar');
+    expect(resolver.getBaseUrl()).toBe('https://gateway.example.com/sidecar');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
   });
   it('exports public functions and classes from index.ts', () => {
     expect(SidecarIndex.createSidecarServer).toBeDefined();

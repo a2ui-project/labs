@@ -172,7 +172,7 @@ describe('ActionSender', () => {
     expect(sender.isPending('btnStuck')).toBe(false);
     expect(pendingChanges).toEqual([1, 0]);
     expect(toastSpy).toHaveBeenCalledWith(
-      'Action failed: Timed out waiting for agent response',
+      'Action failed: Timed out sending action to agent (delivery unconfirmed)',
       true,
     );
 

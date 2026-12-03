@@ -72,6 +72,11 @@ export interface StreamClientOptions {
    * mapped to `ws` and `https` to `wss`. Defaults to `./api/ws`.
    */
   wsBaseUrl?: string;
+  /**
+   * Optional hook invoked before reconnecting a previously opened WebSocket, allowing
+   * custom-scheme panes (such as `plugin://`) to pick up a new sidecar port after a restart.
+   */
+  refreshWsBaseUrl?: () => Promise<string | undefined>;
   /** Handshake timeout for each WebSocket. Defaults to `DEFAULT_WS_CONNECT_TIMEOUT_MS`. */
   wsConnectTimeoutMs?: number;
   /**
@@ -174,7 +179,9 @@ export function resolveWsUrl(
  * The client prefers a WebSocket (`/api/ws`) and falls back to Server-Sent
  * Events (`/api/stream`). A WebSocket that fails before it ever opens (or
  * stays in `CONNECTING` past the handshake timeout) switches the client to SSE
- * at once for the life of the client. Once a WebSocket has opened, subsequent
+ * at once. The switch lasts for the life of the client only once that SSE
+ * stream opens; if SSE fails too, the next reconnect tries a WebSocket again,
+ * so a pane mounted during a sidecar restart is not left on SSE. Once a WebSocket has opened, subsequent
  * drops keep retrying WebSocket so a prolonged sidecar restart cannot downgrade
  * active panes back onto the HTTP/1.1 connection pool.
  *
@@ -196,11 +203,16 @@ export class StreamClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private wsHandshakeTimer: ReturnType<typeof setTimeout> | null = null;
   private wsDisabled = false;
+  private pendingWsFallback = false;
   private everOpenedWs = false;
+  private currentWsBaseUrl: string | undefined;
+  private connectGeneration = 0;
   private knownBuildId: string | null = null;
   private memoryLastReload = 0;
 
-  constructor(private readonly options: StreamClientOptions) {}
+  constructor(private readonly options: StreamClientOptions) {
+    this.currentWsBaseUrl = options.wsBaseUrl;
+  }
 
   getStatus(): ConnectionStatus {
     return this.status;
@@ -233,6 +245,7 @@ export class StreamClient {
 
   connect(): void {
     this.closedExplicitly = false;
+    this.connectGeneration += 1;
     this.openStream();
   }
 
@@ -254,10 +267,27 @@ export class StreamClient {
     if (this.reconnectTimer) return;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (!this.closedExplicitly) {
-        this.openStream();
+      if (this.closedExplicitly) return;
+      if (this.shouldUseWebSocket() && this.everOpenedWs && this.options.refreshWsBaseUrl) {
+        void this.refreshAndOpenWebSocket();
+        return;
       }
+      this.openStream();
     }, this.options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS);
+  }
+
+  private async refreshAndOpenWebSocket(): Promise<void> {
+    const gen = this.connectGeneration;
+    try {
+      const nextUrl = await this.options.refreshWsBaseUrl?.();
+      if (this.closedExplicitly || gen !== this.connectGeneration) return;
+      if (nextUrl && isAbsoluteNetworkUrl(nextUrl)) {
+        this.currentWsBaseUrl = nextUrl;
+      }
+    } catch {
+      if (this.closedExplicitly || gen !== this.connectGeneration) return;
+    }
+    this.openWebSocket();
   }
 
   /** Reads the served `buildId`; undefined when the endpoint is unavailable or has none. */
@@ -308,8 +338,8 @@ export class StreamClient {
   }
 
   private shouldUseWebSocket(): boolean {
-    if (this.wsDisabled) return false;
-    if (!isAbsoluteNetworkUrl(this.options.wsBaseUrl) && isCustomOriginScheme()) return false;
+    if (this.wsDisabled || this.pendingWsFallback) return false;
+    if (!isAbsoluteNetworkUrl(this.currentWsBaseUrl) && isCustomOriginScheme()) return false;
     if (this.options.webSocketFactory) return true;
     return !this.options.eventSourceFactory && typeof WebSocket === 'function';
   }
@@ -354,14 +384,14 @@ export class StreamClient {
     this.closeEventSource();
     this.setStatus(this.openingStatus());
 
-    const url = resolveWsUrl(
-      this.options.wsBaseUrl ?? `.${STREAM_WS_PATH}`,
-      this.options.conversationId,
-      this.options.token,
-    );
     const createWs = this.options.webSocketFactory ?? ((wsUrl: string) => new WebSocket(wsUrl));
     let ws: WebSocket;
     try {
+      const url = resolveWsUrl(
+        this.currentWsBaseUrl ?? `.${STREAM_WS_PATH}`,
+        this.options.conversationId,
+        this.options.token,
+      );
       ws = createWs(url);
     } catch (err) {
       this.handleWsFailure(err instanceof Error ? err : new Error(String(err)));
@@ -424,7 +454,7 @@ export class StreamClient {
   private handleWsFailure(evt: Event | Error): void {
     if (this.closedExplicitly) return;
     if (!this.everOpenedWs) {
-      this.fallBackToSse();
+      this.fallBackToSse(evt);
       return;
     }
     this.setStatus('reconnecting');
@@ -432,9 +462,10 @@ export class StreamClient {
     this.scheduleReconnect();
   }
 
-  /** Switches to SSE for the rest of the client's life and opens it at once. */
-  private fallBackToSse(): void {
-    this.wsDisabled = true;
+  /** Switches to SSE and latches `wsDisabled` once SSE actually opens against the server. */
+  private fallBackToSse(evt: Event | Error): void {
+    console.warn('[StreamClient] WebSocket failed before opening; falling back to SSE:', evt);
+    this.pendingWsFallback = true;
     this.setTransport('sse');
     // The transport callback may have disconnected the client; openSseStream checks.
     this.openSseStream();
@@ -462,6 +493,10 @@ export class StreamClient {
     this.eventSource = es;
 
     es.onopen = () => {
+      if (this.pendingWsFallback) {
+        this.wsDisabled = true;
+        this.pendingWsFallback = false;
+      }
       this.setTransport('sse');
       if (this.closedExplicitly) return;
       void this.checkBuild();
@@ -470,6 +505,15 @@ export class StreamClient {
 
     es.onerror = evt => {
       if (this.closedExplicitly) return;
+      if (this.pendingWsFallback) {
+        // SSE also failed before opening (e.g. sidecar restarting); retry WebSocket next.
+        this.pendingWsFallback = false;
+        this.closeEventSource();
+        this.setStatus('reconnecting');
+        this.options.onError?.(evt);
+        this.scheduleReconnect();
+        return;
+      }
       this.setStatus('reconnecting');
       this.options.onError?.(evt);
       // EventSource.CLOSED === 2: browser halted automatic retries
@@ -515,6 +559,7 @@ export class StreamClient {
 
   disconnect(): void {
     this.closedExplicitly = true;
+    this.connectGeneration += 1;
     this.clearReconnectTimer();
     this.clearHandshakeTimer();
     this.closeWebSocket();

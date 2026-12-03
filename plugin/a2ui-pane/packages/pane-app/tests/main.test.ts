@@ -172,7 +172,10 @@ describe('initPaneApp', () => {
       eventSourceFactory: url => new FakeEventSource(url) as any,
     });
 
-    expect(mockFetch).toHaveBeenCalledWith('./api/config');
+    expect(mockFetch).toHaveBeenCalledWith(
+      './api/config',
+      expect.objectContaining({signal: expect.any(AbortSignal)}),
+    );
     expect(instance).toBeDefined();
     expect(FakeEventSource.instances).toHaveLength(1);
     expect(FakeEventSource.instances[0].url).toContain('conversationId=config-conv-456');
@@ -399,7 +402,10 @@ describe('initPaneApp', () => {
       search: '',
       eventSourceFactory: url => new FakeEventSource(url) as any,
     });
-    expect(globalThis.fetch).toHaveBeenCalledWith('./api/config');
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      './api/config',
+      expect.objectContaining({signal: expect.any(AbortSignal)}),
+    );
     expect(instance?.client).toBeDefined();
     globalThis.fetch = originalFetch;
   });
@@ -795,8 +801,7 @@ describe('initPaneApp', () => {
       expect(client.getStatus()).toBe('disconnected');
       expect(streams()).toHaveLength(0);
 
-      // Deferred resize settles visibility to hidden, then showing opens the SSE fallback.
-      hide();
+      // Pane becomes visible again without needing a prior resize/hide event to sync cached state.
       show();
       expect(streams()).toHaveLength(1);
       expect(sockets()).toHaveLength(1);
@@ -829,7 +834,10 @@ describe('initPaneApp', () => {
           webSocketFactory: url => new FakeWebSocket(url) as any,
           eventSourceFactory: url => new FakeEventSource(url) as any,
         });
-        expect(configFetch).toHaveBeenCalledWith('./api/config');
+        expect(configFetch).toHaveBeenCalledWith(
+          './api/config',
+          expect.objectContaining({signal: expect.any(AbortSignal)}),
+        );
         const wsList = connectionsFor(FakeWebSocket.instances, 'conv_plugin_ws');
         expect(wsList).toHaveLength(1);
         expect(wsList[0].url).toBe(
@@ -855,6 +863,90 @@ describe('initPaneApp', () => {
         expect(connectionsFor(FakeWebSocket.instances, 'conv_plugin_sse')).toHaveLength(0);
         expect(connectionsFor(FakeEventSource.instances, 'conv_plugin_sse')).toHaveLength(1);
         sseFallback?.client?.disconnect();
+      } finally {
+        Object.defineProperty(window, 'location', {
+          value: originalLocation,
+          configurable: true,
+        });
+      }
+    });
+
+    it('keeps same-origin relative WebSocket on https:// without conversationId even when /api/config returns wsBaseUrl', async () => {
+      const originalLocation = window.location;
+      Object.defineProperty(window, 'location', {
+        value: {
+          href: 'https://proxy.example.com/pane/?full=1',
+          search: '?full=1',
+        },
+        configurable: true,
+      });
+      try {
+        const configFetch = vi.fn().mockImplementation(async (url: string) => {
+          if (url === './api/config') {
+            return {
+              ok: true,
+              json: async () => ({
+                conversationId: 'conv_cfg',
+                wsBaseUrl: 'ws://127.0.0.1:54286/api/ws',
+              }),
+            };
+          }
+          return {ok: true, json: async () => ({ok: true})};
+        });
+
+        const instance = await initPaneApp({
+          container,
+          search: '?full=1',
+          fetchFn: configFetch as any,
+          webSocketFactory: url => new FakeWebSocket(url) as any,
+          eventSourceFactory: url => new FakeEventSource(url) as any,
+        });
+        const wsList = connectionsFor(FakeWebSocket.instances, 'conv_cfg');
+        expect(wsList).toHaveLength(1);
+        expect(wsList[0].url).toBe('wss://proxy.example.com/pane/api/ws?conversationId=conv_cfg');
+        instance?.client?.disconnect();
+      } finally {
+        Object.defineProperty(window, 'location', {
+          value: originalLocation,
+          configurable: true,
+        });
+      }
+    });
+
+    it('renders and falls back to SSE when ./api/config stalls under plugin://', async () => {
+      vi.useFakeTimers();
+      const originalLocation = window.location;
+      Object.defineProperty(window, 'location', {
+        value: {
+          href: 'plugin://a2ui-pane/?conversationId=conv_config_timeout&token=tok_t',
+          search: '?conversationId=conv_config_timeout&token=tok_t',
+        },
+        configurable: true,
+      });
+      try {
+        const hangingFetch = vi.fn((url: string) => {
+          if (url === './api/config') {
+            return new Promise(() => {});
+          }
+          return Promise.resolve({ok: true, json: async () => ({ok: true})});
+        });
+
+        const initPromise = initPaneApp({
+          container,
+          search: '?conversationId=conv_config_timeout&token=tok_t',
+          fetchFn: hangingFetch as any,
+          configTimeoutMs: 100,
+          webSocketFactory: url => new FakeWebSocket(url) as any,
+          eventSourceFactory: url => new FakeEventSource(url) as any,
+        });
+
+        await vi.advanceTimersByTimeAsync(100);
+        const instance = await initPromise;
+
+        expect(container.querySelector('#pane-view')).not.toBeNull();
+        expect(connectionsFor(FakeWebSocket.instances, 'conv_config_timeout')).toHaveLength(0);
+        expect(connectionsFor(FakeEventSource.instances, 'conv_config_timeout')).toHaveLength(1);
+        instance?.client?.disconnect();
       } finally {
         Object.defineProperty(window, 'location', {
           value: originalLocation,

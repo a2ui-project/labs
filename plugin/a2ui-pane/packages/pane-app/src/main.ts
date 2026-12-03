@@ -39,6 +39,8 @@ export interface InitOptions {
   webSocketFactory?: (url: string) => WebSocket;
   /** Explicit WebSocket base URL, overriding `/api/config` discovery. */
   wsBaseUrl?: string;
+  /** Maximum milliseconds to wait for `./api/config` before falling back. Defaults to 2000. */
+  configTimeoutMs?: number;
   sendMessageFn?: (text: string) => Promise<any>;
   /** Maximum milliseconds to wait for an action send before timing out. */
   actionTimeoutMs?: number;
@@ -58,6 +60,9 @@ export interface PaneAppInstance {
 
 /** How long the "new build" toast shows before the page reloads itself. */
 const BUILD_RELOAD_TOAST_MS = 1200;
+
+/** Maximum time to wait for `./api/config` before rendering with fallback defaults. */
+const CONFIG_FETCH_TIMEOUT_MS = 2_000;
 
 /**
  * How long a stream resuming after a visibility pause may take to connect
@@ -172,8 +177,10 @@ async function reportPaneVisibility(
 interface VisibilityTracker {
   /** Re-sends the current visibility to the sidecar. */
   reannounce: () => void;
-  /** The visibility last reported to the sidecar. */
+  /** Live probe of whether the pane is currently visible. */
   isVisible: () => boolean;
+  /** Re-checks visibility, updates cached state, and returns whether the pane is visible. */
+  refresh: () => boolean;
 }
 
 function isDocumentHidden(): boolean {
@@ -320,13 +327,14 @@ function setupVisibilityTracking(
     () => lastVisible,
   );
 
-  const syncVisibility = (force = false) => {
+  const syncVisibility = (force = false): boolean => {
     const nextVisible = isCurrentlyVisible();
     const changed = nextVisible !== lastVisible;
-    if (!force && !changed) return;
+    if (!force && !changed) return lastVisible;
     lastVisible = nextVisible;
-    if (changed) onVisibilityChange?.(nextVisible);
+    if (changed || force) onVisibilityChange?.(nextVisible);
     sendVisibility(nextVisible);
+    return lastVisible;
   };
 
   sendVisibility(lastVisible);
@@ -337,6 +345,7 @@ function setupVisibilityTracking(
       syncVisibility(true);
     },
     isVisible: () => isCurrentlyVisible(),
+    refresh: () => syncVisibility(false),
   };
 }
 
@@ -353,10 +362,41 @@ function parseWsBaseUrl(raw: unknown): string | undefined {
   return typeof raw === 'string' && /^wss?:\/\//i.test(raw) ? raw : undefined;
 }
 
+async function fetchPaneConfig(
+  fetchImpl: typeof fetch,
+  timeoutMs: number = CONFIG_FETCH_TIMEOUT_MS,
+): Promise<Record<string, unknown> | undefined> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const requestPromise = (
+      controller
+        ? fetchImpl('./api/config', {signal: controller.signal})
+        : fetchImpl('./api/config')
+    ).then(async resp => (resp.ok ? ((await resp.json()) as Record<string, unknown>) : undefined));
+
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      return await requestPromise;
+    }
+    const timeoutPromise = new Promise<undefined>(resolve => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        resolve(undefined);
+      }, timeoutMs);
+    });
+    return await Promise.race([requestPromise, timeoutPromise]);
+  } catch {
+    return undefined;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function resolvePaneConfig(
   initialId: string | null,
   needWsBaseUrl: boolean,
   fetchImpl?: typeof fetch,
+  timeoutMs: number = CONFIG_FETCH_TIMEOUT_MS,
 ): Promise<{conversationId: string | null; wsBaseUrl?: string}> {
   const fromQuery = initialId !== null ? normalizeConversationId(initialId) : null;
   if (initialId !== null && (!fromQuery || !needWsBaseUrl)) {
@@ -365,17 +405,12 @@ async function resolvePaneConfig(
   if (!fetchImpl) {
     return {conversationId: fromQuery};
   }
-  try {
-    const resp = await fetchImpl('./api/config');
-    if (resp.ok) {
-      const config = (await resp.json()) as Record<string, unknown>;
-      return {
-        conversationId: fromQuery ?? normalizeConversationId(config?.conversationId as string),
-        wsBaseUrl: parseWsBaseUrl(config?.wsBaseUrl),
-      };
-    }
-  } catch {
-    // Configuration fallback
+  const config = await fetchPaneConfig(fetchImpl, timeoutMs);
+  if (config) {
+    return {
+      conversationId: fromQuery ?? normalizeConversationId(config.conversationId as string),
+      wsBaseUrl: needWsBaseUrl ? parseWsBaseUrl(config.wsBaseUrl) : undefined,
+    };
   }
   return {conversationId: fromQuery};
 }
@@ -539,6 +574,7 @@ interface StreamWiring {
   conversationId: string;
   token: string | undefined;
   wsBaseUrl?: string;
+  refreshWsBaseUrl?: () => Promise<string | undefined>;
   fetchImpl: typeof fetch;
   applier: LineApplier;
   updateStatus: (status: ConnectionStatus) => void;
@@ -649,7 +685,16 @@ function wirePageLifecycle(client: StreamClient, visibilityTracker: VisibilityTr
 }
 
 function connectStream(options: InitOptions, wiring: StreamWiring): StreamClient {
-  const {conversationId, token, wsBaseUrl, fetchImpl, applier, updateStatus, updateErrors} = wiring;
+  const {
+    conversationId,
+    token,
+    wsBaseUrl,
+    refreshWsBaseUrl,
+    fetchImpl,
+    applier,
+    updateStatus,
+    updateErrors,
+  } = wiring;
   const badge = createResumeBadgeGate(updateStatus);
 
   // The client callbacks below read `visibilityTracker`; they first run after `connect()`.
@@ -657,6 +702,7 @@ function connectStream(options: InitOptions, wiring: StreamWiring): StreamClient
     conversationId,
     token,
     wsBaseUrl,
+    refreshWsBaseUrl,
     applier,
     eventSourceFactory: options.eventSourceFactory,
     webSocketFactory: options.webSocketFactory,
@@ -669,7 +715,7 @@ function connectStream(options: InitOptions, wiring: StreamWiring): StreamClient
     },
     onTransportChange: transport => {
       // Falling back to SSE while hidden would hold a connection slot for nothing.
-      if (transport === 'sse' && !visibilityTracker.isVisible()) {
+      if (transport === 'sse' && !visibilityTracker.refresh()) {
         badge.unpause();
         client.disconnect();
       }
@@ -710,10 +756,12 @@ export async function initPaneApp(options: InitOptions = {}): Promise<PaneAppIns
   const token = urlParams.get('token') || undefined;
   const fetchImpl = options.fetchFn ?? fetch;
   const needWsBaseUrl = !options.wsBaseUrl && isCustomOriginScheme();
+  const configTimeoutMs = options.configTimeoutMs ?? CONFIG_FETCH_TIMEOUT_MS;
   const {conversationId, wsBaseUrl: configWsBaseUrl} = await resolvePaneConfig(
     urlParams.get('conversationId'),
     needWsBaseUrl,
     fetchImpl,
+    configTimeoutMs,
   );
   const wsBaseUrl = options.wsBaseUrl ?? configWsBaseUrl;
 
@@ -782,10 +830,18 @@ export async function initPaneApp(options: InitOptions = {}): Promise<PaneAppIns
     return {applier, actionSender, updateStatus, updateErrors};
   }
 
+  const refreshWsBaseUrl = needWsBaseUrl
+    ? async () => {
+        const config = await fetchPaneConfig(fetchImpl, configTimeoutMs);
+        return parseWsBaseUrl(config?.wsBaseUrl);
+      }
+    : undefined;
+
   const client = connectStream(options, {
     conversationId,
     token,
     wsBaseUrl,
+    refreshWsBaseUrl,
     fetchImpl,
     applier,
     updateStatus,

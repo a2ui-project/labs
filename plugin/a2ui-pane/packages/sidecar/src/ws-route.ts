@@ -30,6 +30,11 @@ function sendIfOpen(ws: WebSocket, payload: string): void {
   }
 }
 
+/** Reads `readyState` through a call so an earlier check does not narrow a later one. */
+function isClosed(ws: WebSocket): boolean {
+  return ws.readyState === WebSocket.CLOSED;
+}
+
 function startKeepalive(ws: WebSocket, intervalMs: number): NodeJS.Timeout {
   let alive = true;
   ws.on('pong', () => {
@@ -70,13 +75,32 @@ export function handleWsStream(
   notifier: ChangeNotifier,
   options: WsStreamOptions = {},
 ): void {
+  if (isClosed(ws)) return;
+
   const keepaliveMs = options.keepaliveIntervalMs ?? KEEPALIVE_INTERVAL_MS;
   let known: KnownSurfaces = new Map();
+  let cleaned = false;
+  let keepaliveTimer: NodeJS.Timeout | undefined;
+  let unsubscribe = () => {};
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (keepaliveTimer !== undefined) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = undefined;
+    }
+    unsubscribe();
+  };
+
+  // Register teardown listeners first so a synchronous close or error during setup cleans up.
+  ws.on('close', cleanup);
+  ws.on('error', cleanup);
 
   // 1. Subscribe before taking the snapshot, so a write that lands in between
   // produces a tick whose diff sends it. A write the snapshot already holds
   // diffs to nothing.
-  const unsubscribe = notifier.subscribe(conversationId, () => {
+  unsubscribe = notifier.subscribe(conversationId, () => {
     try {
       const update = storeReader.diff(conversationId, known);
       for (const line of update.lines) {
@@ -98,18 +122,11 @@ export function handleWsStream(
     console.error(`[ws-route] Error reading snapshot for ${conversationId}:`, err);
   }
 
+  if (cleaned || isClosed(ws)) {
+    cleanup();
+    return;
+  }
+
   // 3. Ping/pong keepalive timer to detect half-open connections.
-  const keepaliveTimer = startKeepalive(ws, keepaliveMs);
-
-  // 4. Idempotent teardown on close or error.
-  let cleaned = false;
-  const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    clearInterval(keepaliveTimer);
-    unsubscribe();
-  };
-
-  ws.on('close', cleanup);
-  ws.on('error', cleanup);
+  keepaliveTimer = startKeepalive(ws, keepaliveMs);
 }

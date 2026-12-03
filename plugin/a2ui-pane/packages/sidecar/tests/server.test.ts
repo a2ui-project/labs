@@ -1270,5 +1270,85 @@ describe('SidecarServer', () => {
       expect(closeResult).toBe('closed');
       await clientClosed;
     });
+
+    it('does not invoke onVisibilityChange(false) when terminating WebSocket clients during server.close()', async () => {
+      const onVisibilityChange = vi.fn();
+      const custom = createSidecarServer(env, {
+        storeReader,
+        notifier,
+        staticDir,
+        onVisibilityChange,
+      });
+      const customPort = await new Promise<number>(resolve => {
+        custom.listen(0, '127.0.0.1', () => resolve((custom.address() as any).port));
+      });
+
+      const {ws} = await connectWs(
+        customPort,
+        '/api/ws?token=test-secret-token&conversationId=conv-shutdown-vis',
+      );
+      const clientClosed = new Promise<void>(resolve => {
+        ws.once('close', () => resolve());
+      });
+
+      await new Promise<void>(resolve => custom.close(() => resolve()));
+      await clientClosed;
+      await new Promise(r => setTimeout(r, 40));
+
+      expect(onVisibilityChange).not.toHaveBeenCalledWith('conv-shutdown-vis', false);
+    });
+
+    it('awaits async getBaseUrl in /api/config and falls back to loopback if it rejects', async () => {
+      const asyncServer = createSidecarServer(env, {
+        storeReader,
+        notifier,
+        staticDir,
+        getBaseUrl: async () => {
+          await new Promise(r => setTimeout(r, 10));
+          return 'https://gateway.example.com/proxy?token=secret';
+        },
+      });
+      const asyncPort = await new Promise<number>(resolve => {
+        asyncServer.listen(0, '127.0.0.1', () => resolve((asyncServer.address() as any).port));
+      });
+      try {
+        const res = await new Promise<{status?: number; body: string}>(resolve => {
+          http.get(`http://127.0.0.1:${asyncPort}/api/config`, r => {
+            let body = '';
+            r.on('data', c => (body += c));
+            r.on('end', () => resolve({status: r.statusCode, body}));
+          });
+        });
+        expect(res.status).toBe(200);
+        expect(JSON.parse(res.body).wsBaseUrl).toBe('wss://gateway.example.com/proxy/api/ws');
+      } finally {
+        await new Promise<void>(resolve => asyncServer.close(() => resolve()));
+      }
+
+      const failingServer = createSidecarServer(env, {
+        storeReader,
+        notifier,
+        staticDir,
+        getBaseUrl: async () => {
+          throw new Error('rpc failed');
+        },
+      });
+      const failingPort = await new Promise<number>(resolve => {
+        failingServer.listen(0, '127.0.0.1', () => resolve((failingServer.address() as any).port));
+      });
+      try {
+        const res = await new Promise<{status?: number; body: string}>(resolve => {
+          http.get(`http://127.0.0.1:${failingPort}/api/config`, r => {
+            let body = '';
+            r.on('data', c => (body += c));
+            r.on('end', () => resolve({status: r.statusCode, body}));
+          });
+        });
+        expect(res.status).toBe(200);
+        expect(JSON.parse(res.body).wsBaseUrl).toBe(`ws://127.0.0.1:${failingPort}/api/ws`);
+      } finally {
+        await new Promise<void>(resolve => failingServer.close(() => resolve()));
+      }
+    });
   });
 });

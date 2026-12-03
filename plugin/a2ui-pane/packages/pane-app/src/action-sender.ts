@@ -35,7 +35,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      reject(new Error('Timed out waiting for agent response'));
+      reject(new Error('Timed out sending action to agent (delivery unconfirmed)'));
     }, timeoutMs);
   });
   return Promise.race([promise, timeoutPromise]).finally(() => {

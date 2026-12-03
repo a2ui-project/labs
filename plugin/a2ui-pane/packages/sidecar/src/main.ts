@@ -92,6 +92,65 @@ export async function resolveSidecarBaseUrl(
   }
 }
 
+/** Default maximum time `/api/config` waits for an in-flight `GetSidecars` RPC. */
+const CONFIG_BASE_URL_WAIT_MS = 1000;
+
+/**
+ * Coordinates `GetSidecars` base URL resolution across startup and `/api/config` requests.
+ *
+ * Shares a single in-flight RPC, caches the first resolved URL, retries lazily if an earlier
+ * attempt returned `undefined`, and bounds how long `/api/config` waits so the pane never stalls.
+ */
+export function createBaseUrlResolver(
+  env: SidecarEnv,
+  fetchFn: typeof fetch = fetch,
+  onResolved?: (baseUrl: string) => void,
+  waitTimeoutMs: number = CONFIG_BASE_URL_WAIT_MS,
+): {
+  start: () => Promise<string | undefined>;
+  getBaseUrl: () => string | undefined | Promise<string | undefined>;
+} {
+  let resolvedBaseUrl: string | undefined;
+  let inFlight: Promise<string | undefined> | null = null;
+
+  const start = (): Promise<string | undefined> => {
+    if (resolvedBaseUrl) return Promise.resolve(resolvedBaseUrl);
+    if (!env.lsAddress || !env.csrfToken) return Promise.resolve(undefined);
+    if (!inFlight) {
+      inFlight = resolveSidecarBaseUrl(env, fetchFn)
+        .then(baseUrl => {
+          if (baseUrl) {
+            resolvedBaseUrl = baseUrl;
+            onResolved?.(baseUrl);
+          }
+          return resolvedBaseUrl;
+        })
+        .catch(() => resolvedBaseUrl)
+        .finally(() => {
+          inFlight = null;
+        });
+    }
+    return inFlight;
+  };
+
+  const getBaseUrl = (): string | undefined | Promise<string | undefined> => {
+    if (resolvedBaseUrl) return resolvedBaseUrl;
+    if (!env.lsAddress || !env.csrfToken) return undefined;
+    const pending = start();
+    if (!Number.isFinite(waitTimeoutMs) || waitTimeoutMs <= 0) return pending;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<undefined>(resolve => {
+      timer = setTimeout(() => resolve(undefined), waitTimeoutMs);
+      timer.unref?.();
+    });
+    return Promise.race([pending, timeout]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+    });
+  };
+
+  return {start, getBaseUrl};
+}
+
 function removeSidecarEndpointFile(dataDir: string): void {
   const endpointFile = path.join(dataDir, 'sidecar-endpoint.json');
   try {
@@ -129,22 +188,22 @@ export function run(): void {
       );
     };
 
+    const baseUrlResolver = createBaseUrlResolver(env, fetch, baseUrl => {
+      resolvedBaseUrl = baseUrl;
+      persistEndpoint();
+    });
+
     const server = createSidecarServer(env, {
       onVisibilityChange: (convId, visible) => {
         visibleConversations[convId] = visible;
         persistEndpoint();
       },
-      getBaseUrl: () => resolvedBaseUrl,
+      getBaseUrl: () => baseUrlResolver.getBaseUrl(),
     });
 
     server.listen(env.port, '127.0.0.1', () => {
       persistEndpoint();
-      void resolveSidecarBaseUrl(env).then(baseUrl => {
-        if (baseUrl) {
-          resolvedBaseUrl = baseUrl;
-          persistEndpoint();
-        }
-      });
+      void baseUrlResolver.start();
       console.log(
         `[a2ui-pane-sidecar] Listening on http://127.0.0.1:${env.port} (data: ${env.dataDir})`,
       );
