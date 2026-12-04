@@ -1,0 +1,39 @@
+{
+  "name": "@a2ui-labs/react-app-agent",
+  "version": "0.1.0",
+  "description": "Agent-side React TSX catalog, static checks, typed bindings, prompt fragment, and message transformer for A2UI EmbeddedWebApp components.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.test.json --noEmit && vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --ignore-path ../../.prettierignore --write .",
+    "format:check": "prettier --ignore-path ../../.prettierignore --check ."
+  },
+  "dependencies": {
+    "@a2ui-labs/app-bridge": "workspace:*",
+    "@a2ui/agent": "^0.3.0",
+    "@a2ui/web_core": "^0.17.0"
+  },
+  "devDependencies": {
+    "eslint": "^9.20.0",
+    "prettier": "3.8.4",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.5"
+  }
+}
