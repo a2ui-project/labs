@@ -22,10 +22,10 @@ import 'package:flutter/widgets.dart';
 /// The space is the maximum size of the layout constraints, an unbounded
 /// axis taking that of [window]. A [LayoutBuilder] builds only in layout, so
 /// it has no child to ask when a parent such as [IntrinsicWidth] queries its
-/// size first. This widget also builds in the build phase, for the space of
-/// its last layout (null before the first one), and builds again during
-/// layout only when the space differs; intrinsic queries go to the child as
-/// last built.
+/// size first. This widget also builds in the build phase, for the space its
+/// last layout constraints give under the current [window] (null before the
+/// first layout), and builds again during layout only when the space differs;
+/// intrinsic queries go to the child as last built.
 class SpaceBuilder extends RenderObjectWidget {
   /// Creates a builder of [builder] under a [window].
   const SpaceBuilder({super.key, required this.window, required this.builder});
@@ -59,8 +59,8 @@ class _SpaceBuilderElement extends RenderObjectElement {
   Size? _builtFor;
   bool _built = false;
 
-  /// The space of the last layout.
-  Size? _laidOutIn;
+  /// The constraints of the last layout.
+  BoxConstraints? _lastConstraints;
 
   // As in LayoutBuilder, descendants rebuild in this element's scope, during
   // its render object's layout.
@@ -107,18 +107,22 @@ class _SpaceBuilderElement extends RenderObjectElement {
     _build(null);
   }
 
+  // Layout runs the callback by itself when the constraints change, and
+  // _scheduleRebuild schedules it when a descendant is dirty, so a rebuild
+  // schedules it only for a new window. performRebuild runs only within that
+  // callback, since this element is in its own build scope.
   @override
   void update(SpaceBuilder newWidget) {
+    final Size oldWindow = _widget.window;
     super.update(newWidget);
-    _build(_laidOutIn);
-    renderObject.scheduleLayoutCallback();
+    _build(_nextSpace());
+    if (newWidget.window != oldWindow) renderObject.scheduleLayoutCallback();
   }
 
   @override
   void performRebuild() {
     super.performRebuild();
-    _build(_laidOutIn);
-    renderObject.scheduleLayoutCallback();
+    _build(_nextSpace());
   }
 
   @override
@@ -134,15 +138,27 @@ class _SpaceBuilderElement extends RenderObjectElement {
     _child = updateChild(_child, _widget.builder(this, space), null);
   }
 
-  /// Builds the child again when the space of this layout differs from the
-  /// one it was built for, and rebuilds dirty descendants.
-  void _layout(BoxConstraints constraints) {
+  /// The space [constraints] give under the current window.
+  Size _spaceFor(BoxConstraints constraints) {
     final Size window = _widget.window;
-    final Size space = Size(
+    return Size(
       constraints.hasBoundedWidth ? constraints.maxWidth : window.width,
       constraints.hasBoundedHeight ? constraints.maxHeight : window.height,
     );
-    _laidOutIn = space;
+  }
+
+  /// The space of the last layout's constraints under the current window,
+  /// null before the first layout.
+  Size? _nextSpace() => switch (_lastConstraints) {
+    final BoxConstraints constraints => _spaceFor(constraints),
+    null => null,
+  };
+
+  /// Builds the child again when the space of this layout differs from the
+  /// one it was built for, and rebuilds dirty descendants.
+  void _layout(BoxConstraints constraints) {
+    _lastConstraints = constraints;
+    final Size space = _spaceFor(constraints);
     owner!.buildScope(
       this,
       _built && space == _builtFor ? null : () => _build(space),

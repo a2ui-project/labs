@@ -40,7 +40,9 @@ typedef TemplateErrorCallback = void Function(String componentId, Object error);
 /// The catalog's components and schemas are made from the registrations as
 /// they are now. Components on screen follow later registrations: when
 /// [registry] notifies a change, they render again, and a template whose
-/// library was registered again starts from its initial state.
+/// library was registered again starts from its initial state. This holds
+/// while a component's property interface is unchanged: a property that a
+/// later registration adds reaches the template once the catalog is made again.
 CatalogImplementation templateCatalog({
   required String id,
   required TemplateRegistry registry,

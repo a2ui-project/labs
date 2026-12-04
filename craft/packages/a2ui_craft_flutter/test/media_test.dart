@@ -241,6 +241,40 @@ void main() {
     );
   });
 
+  testWidgets('layout: a new window on an unbounded axis expands once', (
+    WidgetTester tester,
+  ) async {
+    _largeSurface(tester);
+    final _Harness h = _Harness();
+    Widget tree(Size window) => MediaQuery(
+      data: MediaQueryData(size: window),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 300,
+          child: Column(children: <Widget>[h.view()]),
+        ),
+      ),
+    );
+    await tester.pumpWidget(tree(const Size(700, 950)));
+    h.expansions = 0;
+
+    await tester.pumpWidget(
+      tree(const Size(700, 950)),
+      phase: EnginePhase.build,
+    );
+    expect(h.expansions, 0, reason: 'the same window');
+    final RenderObject render = tester.renderObject(find.byType(CraftView));
+    expect(render.debugNeedsLayout, isFalse, reason: 'the same window');
+    await tester.pump();
+
+    await tester.pumpWidget(tree(const Size(700, 500)));
+    expect(find.text('compact medium portrait android false'), findsOneWidget);
+    expect(h.expansions, 1);
+    await tester.pump();
+    expect(h.expansions, 1, reason: 'nothing left for the next frame');
+  });
+
   testWidgets('window: the MediaQuery size, whatever the layout', (
     WidgetTester tester,
   ) async {
