@@ -72,7 +72,10 @@ class DeliveryApplicationTest {
         }
         waitUntil(timeoutMillis = 10_000) { errors.isNotEmpty() }
 
-        assertThat(lookupsFile.readText()).isEqualTo("{}")
+        // The app rewrites the file off the main thread.
+        waitUntil("the photo is forgotten in the file", timeoutMillis = 10_000) {
+            lookupsFile.readText() == "{}"
+        }
     }
 
     private companion object {

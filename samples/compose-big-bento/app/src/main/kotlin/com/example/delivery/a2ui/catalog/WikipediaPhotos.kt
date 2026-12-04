@@ -75,7 +75,10 @@ internal object WikipediaPhotos {
      * Forgets the photo of the article at [url], so that the next [find] looks it up again. Call
      * it when the photo fails to load: the article may have another photo by now.
      */
-    fun forget(url: String) = lookups.remove(url)
+    suspend fun forget(url: String) {
+        // Off the main thread: forgetting a photo rewrites the file.
+        withContext(Dispatchers.IO) { lookups.remove(url) }
+    }
 
     /**
      * Returns the URL of the Wikipedia API request that looks up the lead photo of the article at

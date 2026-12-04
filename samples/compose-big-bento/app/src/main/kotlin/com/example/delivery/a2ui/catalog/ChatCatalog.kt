@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -73,6 +74,7 @@ import com.example.delivery.R
 import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 fun createCatalog(context: Context): A2uiCatalog {
     val basicCatalog = materialA2uiBasicCatalogV1(
@@ -117,6 +119,7 @@ internal object CoilA2uiImageRenderer : A2uiImageRenderer {
                         }
                 }
                 .value
+        val scope = rememberCoroutineScope()
         if (photoUrl == null) {
             // Keeps the image's space while the photo is looked up.
             Box(modifier)
@@ -128,7 +131,7 @@ internal object CoilA2uiImageRenderer : A2uiImageRenderer {
                 contentScale = contentScale,
                 onError = {
                     // The article may have another photo by now: the next time, look it up again.
-                    WikipediaPhotos.forget(url)
+                    scope.launch { WikipediaPhotos.forget(url) }
                     onError(it.result.throwable)
                 },
             )
