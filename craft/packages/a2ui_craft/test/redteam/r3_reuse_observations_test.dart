@@ -42,7 +42,7 @@ widget Root {big: $big} = Column(children: [
 
   test('host data set again does not make the next expansion slow', () {
     Map<String, Object?> data() => <String, Object?>{
-      'items': <Object>[for (int i = 0; i < 30000; i += 1) i],
+      'items': <Object>[for (int i = 0; i < 90000; i += 1) i],
     };
     final CraftRuntime runtime = runtimeOf('''
 import core;

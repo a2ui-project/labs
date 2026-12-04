@@ -19,6 +19,8 @@ import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:a2ui_craft/model.dart';
 import 'package:test/test.dart';
 
+import 'support/time_bound.dart';
+
 Matcher _rejected(String message) => throwsA(
   isA<ParserException>().having(
     (ParserException e) => e.message,
@@ -27,14 +29,8 @@ Matcher _rejected(String message) => throwsA(
   ),
 );
 
-/// The time bound of one parse: compiled for the web, tests run several
-/// times slower.
-final Duration _bound = Duration(
-  seconds:
-      identical(1, 1.0) || const bool.fromEnvironment('dart.tool.dart2wasm')
-      ? 10
-      : 2,
-);
+/// The time bound of one parse.
+final Duration _bound = timeBound(2000);
 
 void main() {
   test('an integer literal of a million digits is rejected quickly', () {

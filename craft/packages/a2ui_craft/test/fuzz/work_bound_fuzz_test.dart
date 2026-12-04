@@ -431,7 +431,7 @@ T _bounded<T>(
   }
   expect(
     watch.elapsed,
-    lessThan(operationBound(bound)),
+    lessThan(timeBound(bound)),
     reason: '$what took ${watch.elapsed}\n$reason',
   );
   return result;

@@ -28,6 +28,8 @@ import 'package:a2ui_craft/a2ui_craft.dart';
 
 import '../conformance/harness_io.dart';
 
+export '../support/time_bound.dart' show onTheWeb, timeBound;
+
 /// The iterations of a fuzz test: [presubmit], or CRAFT_FUZZ_ITERATIONS.
 int fuzzIterations(int presubmit) =>
     int.tryParse(environment('CRAFT_FUZZ_ITERATIONS') ?? '') ?? presubmit;
@@ -37,9 +39,6 @@ final int fuzzSeed = int.tryParse(environment('CRAFT_FUZZ_SEED') ?? '') ?? 0;
 
 /// Compiled to JavaScript, every number is a double.
 const bool jsNumbers = identical(1, 1.0);
-
-/// Compiled to JavaScript or WebAssembly, tests run several times slower.
-const bool onTheWeb = jsNumbers || bool.fromEnvironment('dart.tool.dart2wasm');
 
 /// Whether the canonical form [canonical] has the same numbers once encoded
 /// and decoded: on JavaScript, integers beyond 2^53 are not exact (see
@@ -51,13 +50,6 @@ bool exactNumbers(Object? canonical) => switch (canonical) {
   Map<String, Object?>() => canonical.values.every(exactNumbers),
   _ => true,
 };
-
-/// The wall time one operation of a fuzz test may take, generously above
-/// what the work allowed by its limits takes, so that only unbounded work
-/// (a hang, or work that grows with a length or a count in the input)
-/// fails it.
-Duration operationBound(int milliseconds) =>
-    Duration(milliseconds: onTheWeb ? milliseconds * 5 : milliseconds);
 
 const LibraryName mainLibrary = LibraryName(<String>['main']);
 const LibraryName coreLibrary = LibraryName(<String>['core']);

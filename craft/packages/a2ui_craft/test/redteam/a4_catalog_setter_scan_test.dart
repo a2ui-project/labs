@@ -20,8 +20,8 @@ import 'package:test/test.dart';
 import 'redteam_support.dart';
 
 void main() {
-  test('8,000 action and 8,000 value arguments (250 KB)', () {
-    const int n = 8000;
+  test('12,000 action and 12,000 value arguments (390 KB)', () {
+    const int n = 12000;
     final String actions = <String>[
       for (int i = 0; i < n; i += 1) 'call args.h$i {}',
     ].join(', ');
@@ -32,7 +32,7 @@ void main() {
       'import core;\nexport widget W = Column(a: [$actions], b: [$values]);\n',
     );
     final Map<String, Map<String, Object?>> schemas = within(
-      1000,
+      1500,
       () => templateCatalogSchemas(registry, mainLibrary),
     );
     expect(schemas, hasLength(1));

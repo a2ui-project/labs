@@ -23,6 +23,7 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'harness.dart';
+import 'time_bound.dart';
 
 int _step(int h, int c) {
   h = (h + c) & 0xffffffff;
@@ -70,11 +71,11 @@ void main() {
       tester,
       'widget root = LazyList(items: $items, builder: (x) => Text(text: "a"));',
     );
-    expect(watch.elapsedMilliseconds, lessThan(2000), reason: 'first render');
+    expect(watch.elapsed, lessThan(timeBound(2000)), reason: 'first render');
     watch.reset();
     r.runtime.refresh();
     await tester.pump();
-    expect(watch.elapsedMilliseconds, lessThan(1000), reason: 'rebuild');
+    expect(watch.elapsed, lessThan(timeBound(290)), reason: 'rebuild');
   });
 
   testWidgets('a Box argument map of 12,000 keys that share one hash', (
@@ -86,6 +87,6 @@ void main() {
       tester,
       'widget root = let m = $map in Box(padding: m, margin: m, border: m);',
     );
-    expect(watch.elapsedMilliseconds, lessThan(2000));
+    expect(watch.elapsed, lessThan(timeBound(2000)));
   });
 }

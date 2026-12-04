@@ -26,7 +26,7 @@ void main() {
 import core;
 widget Root = Column(c: [...for i in ${itemsOf(30000)}: regexFind(value: "", pattern: "$pattern")]);
 ''');
-    final Expansion e = within(1000, runtime.expand);
+    final Expansion e = within(640, runtime.expand);
     expect(e.errors.single.kind, ExpansionErrorKind.stepsExceeded);
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

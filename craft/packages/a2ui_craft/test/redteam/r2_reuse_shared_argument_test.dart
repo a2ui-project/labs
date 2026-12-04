@@ -43,7 +43,7 @@ void main() {
     expect(first.errors, isEmpty);
     expect(first.steps, lessThan(400));
     runtime.fire(handlersIn(first.root).single, const <String, Object?>{});
-    final Expansion second = within(1000, runtime.expand);
+    final Expansion second = within(600, runtime.expand);
     expect(second.errors, isEmpty);
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

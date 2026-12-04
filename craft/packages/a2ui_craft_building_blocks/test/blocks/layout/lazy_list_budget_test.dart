@@ -22,12 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../harness.dart';
-
-/// Timing bounds are five times looser on the web.
-final int _scale =
-    identical(1, 1.0) || const bool.fromEnvironment('dart.tool.dart2wasm')
-    ? 5
-    : 1;
+import '../../time_bound.dart';
 
 int _built() => find.byType(Text, skipOffstage: false).evaluate().length;
 
@@ -60,7 +55,7 @@ widget root = LazyList(
   builder: (item) => Box(height: 0, child: Text(text: length(value: split(value: data.big, separator: "")))),
 );
 ''', data: _items(1000, big: 60000));
-    expect(watch.elapsedMilliseconds, lessThan(1000 * _scale));
+    expect(watch.elapsed, lessThan(timeBound(1000)));
     // Two frames (pumpWidget and pump), each over the budget after its
     // second output.
     int built = _built();
@@ -68,7 +63,7 @@ widget root = LazyList(
     for (int frame = 0; frame < 3; frame++) {
       watch.reset();
       await tester.pump();
-      expect(watch.elapsedMilliseconds, lessThan(500 * _scale));
+      expect(watch.elapsed, lessThan(timeBound(500)));
       expect(_built(), greaterThan(built), reason: 'later frames go on');
       built = _built();
     }
@@ -87,7 +82,7 @@ widget root = LazyList(
       'builder: (item) => Box(height: 0, child: Text(text: item.t)));',
       data: _items(20000),
     );
-    expect(watch.elapsedMilliseconds, lessThan(5000 * _scale));
+    expect(watch.elapsed, lessThan(timeBound(5000)));
     // The 600 pixels of the view and the cache extent's 250 beyond.
     expect(_built(), inInclusiveRange(600, 900));
     expect(find.text('i19999', skipOffstage: false), findsNothing);
@@ -188,15 +183,11 @@ widget root = LazyList(
   builder: (item) => Box($size: $extent, child: Text(text: concat(a: item.t, b: length(value: split(value: data.big, separator: ""))))),
 );
 ''', data: _items(n, big: big));
-      expect(watch.elapsedMilliseconds, lessThan(2000 * _scale), reason: what);
+      expect(watch.elapsed, lessThan(timeBound(2000)), reason: what);
       for (int frame = 0; frame < 2; frame++) {
         watch.reset();
         await tester.pump();
-        expect(
-          watch.elapsedMilliseconds,
-          lessThan(1000 * _scale),
-          reason: what,
-        );
+        expect(watch.elapsed, lessThan(timeBound(1000)), reason: what);
       }
       // The view's length and the cache extent's 250 pixels beyond.
       expect(_built(), lessThanOrEqualTo(min(n, 900)), reason: what);

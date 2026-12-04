@@ -33,7 +33,7 @@ widget Root = Column(m: {${entries(16000)}});
 ''');
     final Expansion first = within(1000, runtime.expand);
     expect(first.errors, isEmpty);
-    within(1000, runtime.expand);
+    within(900, runtime.expand);
   }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('frames under map keys of equal length, after a tap', () {
@@ -48,6 +48,6 @@ widget Root {f: true} = Column(
     final Expansion first = runtime.expand();
     expect(first.errors, isEmpty);
     runtime.fire(handlersIn(first.root).single);
-    expect(within(1000, runtime.expand).errors, isEmpty);
+    expect(within(780, runtime.expand).errors, isEmpty);
   }, timeout: const Timeout(Duration(minutes: 5)));
 }
