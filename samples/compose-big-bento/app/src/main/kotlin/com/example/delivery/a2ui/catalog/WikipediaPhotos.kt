@@ -24,6 +24,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -170,7 +173,7 @@ internal class PhotoLookups(private val file: File?) {
             // the middle of this, the file still has the lookups that it had.
             val newFile = File(file.path + NewFileSuffix)
             newFile.writeText(LookupJson.encodeToString(Lookups, photoUrls.toSortedMap()))
-            if (!newFile.renameTo(file)) newFile.delete()
+            Files.move(newFile.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
         } catch (e: IOException) {
             // The photos are still in memory.
         }
