@@ -91,6 +91,11 @@ enum MediaSource {
 /// whenever the view is updated, since [hostWidgetBuilder] and
 /// [errorBuilder] may show something else.
 ///
+/// The builder outputs expanded in one frame share one budget (see the
+/// `craft_limits` blueprint, requirement 8): once they have reported the
+/// runtime's `maxSteps` steps or `maxNodes` nodes, an output shows what it
+/// showed before (nothing at first) and is expanded in a later frame.
+///
 /// Firing a handler goes to the runtime; the events it gives go to
 /// [onEvent]. Every error of an expansion, of a builder's output or of a
 /// firing (an [ExpansionError], a [FireError], a [MissingPrimitiveWidget] or
@@ -326,12 +331,41 @@ class _CraftViewState extends State<CraftView> {
     _report(result.errors, of: null);
   }
 
-  Widget _buildOutput(BuilderNode builder, Object key, Object? argument) {
+  /// The steps and nodes of the builder outputs expanded in this frame,
+  /// which share one budget (`craft_limits`, requirement 8).
+  int _frameSteps = 0;
+  int _frameNodes = 0;
+  bool _frameBudgetResetScheduled = false;
+
+  Widget _buildOutput(BuilderNode builder, Object key, Object? argument) =>
+      _BuilderOutput(
+        runtime: widget.runtime,
+        built: _expandOutput(builder, key, argument),
+        retry: () => _expandOutput(builder, key, argument),
+      );
+
+  /// The rendered output of [builder], or null when the builder outputs of
+  /// this frame have spent their budget.
+  Widget? _expandOutput(BuilderNode builder, Object key, Object? argument) {
+    final CraftLimits limits = widget.runtime.limits;
+    if (_frameSteps >= limits.maxSteps || _frameNodes >= limits.maxNodes) {
+      return null;
+    }
     final Expansion output = widget.runtime.expandBuilder(
       builder,
       key,
       argument,
     );
+    _frameSteps += output.steps;
+    _frameNodes += output.nodes;
+    if (!_frameBudgetResetScheduled) {
+      _frameBudgetResetScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+        _frameBudgetResetScheduled = false;
+        _frameSteps = 0;
+        _frameNodes = 0;
+      });
+    }
     for (final ExpansionError error in output.errors) {
       _reportOnce('${error.kind.name} ${error.path}', error);
     }
@@ -451,6 +485,53 @@ class _NodeWidget extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// A builder output: [built], or, when the frame's budget for builder
+/// outputs was spent, what this widget showed before (nothing at first)
+/// until [retry] gives the output in a later frame.
+class _BuilderOutput extends StatefulWidget {
+  const _BuilderOutput({
+    required this.runtime,
+    required this.built,
+    required this.retry,
+  });
+
+  /// The runtime of the output; what it showed is not kept for another.
+  final CraftRuntime runtime;
+  final Widget? built;
+  final Widget? Function() retry;
+
+  @override
+  State<_BuilderOutput> createState() => _BuilderOutputState();
+}
+
+class _BuilderOutputState extends State<_BuilderOutput> {
+  Widget _shown = const SizedBox.shrink();
+  bool _retryScheduled = false;
+
+  @override
+  void didUpdateWidget(_BuilderOutput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.runtime, widget.runtime)) {
+      _shown = const SizedBox.shrink();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if ((widget.built ?? widget.retry()) case final Widget output) {
+      return _shown = output;
+    }
+    if (!_retryScheduled) {
+      _retryScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+        _retryScheduled = false;
+        if (mounted) setState(() {});
+      });
+    }
+    return _shown;
   }
 }
 

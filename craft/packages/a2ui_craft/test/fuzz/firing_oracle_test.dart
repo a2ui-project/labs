@@ -439,6 +439,18 @@ final class _Firing {
     return value;
   }
 
+  /// The size of event arguments (`craft_limits`, requirement 9): a node per
+  /// value and element, and a step per 16 code units of each string.
+  static int sizeOf(Map<String, Object> event) =>
+      event.values.fold(0, (int n, Object v) => n + _sizeOfValue(v));
+
+  static int _sizeOfValue(Object value) => switch (value) {
+    String() => 1 + value.length ~/ 16,
+    List<Object>() => value.fold(1, (int n, Object e) => n + _sizeOfValue(e)),
+    Map<String, Object>() => sizeOf(value) + 1,
+    _ => 1,
+  };
+
   void run(_H h, _Closure c, Map<String, Object> event) {
     switch (h) {
       case _Given():
@@ -446,7 +458,7 @@ final class _Firing {
         final _Closure given = c.given!;
         return run(given.handler, given, event);
       case _Host():
-        steps += 1 + event.length;
+        steps += 1 + sizeOf(event);
         events.add('host hh ${canonical(event)}');
       case _HList(:final List<_H> handlers):
         steps += 1;
@@ -461,7 +473,7 @@ final class _Firing {
           event,
           isNode: false,
         );
-        steps += own.length + event.length;
+        steps += sizeOf(own) + sizeOf(event);
         events.add(
           'event $name ${canonical(<String, Object>{...own, ...event})}',
         );
@@ -473,7 +485,7 @@ final class _Firing {
           event,
           isNode: true,
         );
-        steps += event.length + own.length;
+        steps += sizeOf(event) + sizeOf(own);
         run(handler, c, <String, Object>{...event, ...own});
       case _Set(:final List<Object> parts, :final _V value):
         steps += 1;
@@ -595,6 +607,12 @@ Map<String, Object> _eventArguments(
       arguments['v0'] = deep;
     case 1:
       arguments['v1'] = 'x' * (limits.maxStringBytes + 1);
+    case 2 || 3 || 4 || 5:
+      // A string up to maxStringBytes long, whose size every event, call and
+      // host handler counts.
+      // Its length comes from a generator of its own, so that the rest of
+      // the seed's choices stay as they were.
+      arguments['s'] = 'y' * Random(gap).nextInt(limits.maxStringBytes + 1);
   }
   return arguments;
 }
@@ -768,7 +786,7 @@ void main() {
       'setters applied': 0,
     };
     int firings = 0;
-    final int seeds = fuzzIterations(onTheWeb ? 800 : 1500);
+    final int seeds = fuzzIterations(onTheWeb ? 1200 : 1500);
     for (int seed = fuzzSeed; seed < fuzzSeed + seeds; seed += 1) {
       firings += _runSeed(seed, tally);
     }

@@ -97,9 +97,10 @@ enum RegexCaptures {
   groups,
 }
 
-/// A parsed and compiled pattern.
+/// A parsed pattern, compiled when it is first searched, so that a caller
+/// can count the compile's work (in proportion to [size]) before it is done.
 final class CraftRegex {
-  CraftRegex._(this.size, this.groupCount, this._program);
+  CraftRegex._(this.size, this.groupCount, this._root);
 
   /// Parses [pattern].
   ///
@@ -118,7 +119,7 @@ final class CraftRegex {
         0,
       );
     }
-    return CraftRegex._(size, parser.groups, _Compiler.compile(root));
+    return CraftRegex._(size, parser.groups, root);
   }
 
   static Never _tooLong() => throw const RegexSyntaxException(
@@ -133,7 +134,9 @@ final class CraftRegex {
   /// The number of capturing groups.
   final int groupCount;
 
-  final _Program _program;
+  final _Node _root;
+
+  late final _Program _program = _Compiler.compile(_root);
 
   /// The leftmost match in [input] that starts at code point [start] or
   /// later, or null.
@@ -689,7 +692,17 @@ final class _Compiler {
 
   int get _next => _ops.length;
 
+  /// At most 3 instructions per unit of size, plus the 3 around the root:
+  /// the size rules charge each construct for what it emits.
+  static const int _maxLength = 3 * maxRegexSize + 3;
+
   int _emit(int op, [int a = 0, int b = 0]) {
+    if (_ops.length >= _maxLength) {
+      throw StateError(
+        'A pattern of size at most $maxRegexSize compiled to '
+        'more than $_maxLength instructions.',
+      );
+    }
     _ops.add(op);
     _a.add(a);
     _b.add(b);

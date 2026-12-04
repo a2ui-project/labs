@@ -17,6 +17,7 @@ import 'dart:math';
 import 'functions.dart';
 
 import 'rfw/model.dart';
+import 'rfw/text.dart' show isCallName;
 
 /// One of the limits of [CraftLimits] (see the `craft_limits` blueprint).
 enum CraftLimit {
@@ -231,9 +232,12 @@ Object _limitedValue(
 }
 
 /// Throws a [CraftLimitException] when [library] exceeds the limits that
-/// [limits] sets on libraries: `maxDeclarations`, and for each declaration
-/// `maxDepth`, `maxNodes` and `maxStringBytes` (see the `craft_limits`
-/// blueprint).
+/// [limits] sets on libraries: `maxDeclarations`, `maxStringBytes` on the
+/// names of its imports, and for each declaration `maxDepth`, `maxNodes`,
+/// `maxStringBytes` on its strings and names, and `maxDepth` on the parts of
+/// its references (see the `craft_limits` blueprint). Throws an
+/// [ArgumentError] when a call or symbol names something no source can
+/// write (see [isCallName]).
 void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
   if (library.widgets.length > limits.maxDeclarations) {
     throw CraftLimitException(
@@ -241,6 +245,17 @@ void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
       'The library has ${library.widgets.length} declarations; the limit is '
       '${limits.maxDeclarations}.',
     );
+  }
+  for (final Import import in library.imports) {
+    for (final String part in import.name.parts) {
+      if (utf8Length(part) > limits.maxStringBytes) {
+        throw CraftLimitException(
+          CraftLimit.maxStringBytes,
+          'The library imports a name longer than ${limits.maxStringBytes} '
+          'bytes: "${truncated(part)}".',
+        );
+      }
+    }
   }
   final Map<Object, ({int nodes, int height})> measured =
       Map<Object, ({int nodes, int height})>.identity();
@@ -250,6 +265,7 @@ void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
       declaration.name,
       measured,
     );
+    check.name(declaration.name);
     if (declaration.initialState case final DynamicMap state) {
       check.visit(state, 1);
     }
@@ -270,8 +286,71 @@ class _DeclarationCheck {
   final Map<Object, ({int nodes, int height})> measured;
   int nodes = 0;
 
-  Never _fail(CraftLimit limit, String what) =>
-      throw CraftLimitException(limit, 'The declaration $declaration $what.');
+  Never _fail(CraftLimit limit, String what) => throw CraftLimitException(
+    limit,
+    'The declaration ${truncated(declaration)} $what.',
+  );
+
+  /// Checks a name: a map key, an argument, event or builder argument name,
+  /// a string part of a reference, a call or symbol name.
+  void name(String name) {
+    if (utf8Length(name) > limits.maxStringBytes) {
+      _fail(
+        CraftLimit.maxStringBytes,
+        'has a name longer than ${limits.maxStringBytes} bytes: '
+        '"${truncated(name)}"',
+      );
+    }
+  }
+
+  void _callName(String called) {
+    name(called);
+    if (!isCallName(called)) {
+      throw ArgumentError.value(
+        truncated(called),
+        'library',
+        'The declaration ${truncated(declaration)} calls a name that no '
+            'source can write',
+      );
+    }
+  }
+
+  void _parts(Reference reference) {
+    if (reference.parts.length > limits.maxDepth) {
+      _fail(
+        CraftLimit.maxDepth,
+        'has a reference of more than ${limits.maxDepth} parts',
+      );
+    }
+    for (final Object part in reference.parts) {
+      if (part is String) name(part);
+    }
+  }
+
+  void _names(Object? node) {
+    switch (node) {
+      case Map<String, Object?>():
+        node.keys.forEach(name);
+      case ConstructorCall():
+        _callName(node.name);
+        node.arguments.keys.forEach(name);
+      case EventHandler():
+        name(node.eventName);
+        node.eventArguments.keys.forEach(name);
+      case SetStateHandler():
+        _parts(node.stateReference);
+      case WidgetBuilderDeclaration():
+        name(node.argumentName);
+      case SymbolReference():
+        _callName(node.symbol);
+        _parts(node);
+      case WidgetBuilderArgReference():
+        name(node.argumentName);
+        _parts(node);
+      case Reference():
+        _parts(node);
+    }
+  }
 
   void _count(int more, int deepest) {
     if (deepest > limits.maxDepth) {
@@ -300,6 +379,7 @@ class _DeclarationCheck {
         'has a string longer than ${limits.maxStringBytes} bytes',
       );
     }
+    _names(node);
     int height = 1;
     for (final Object? child in libraryNodeChildren(node)) {
       height = max(height, 1 + visit(child, depth + 1));
@@ -334,3 +414,13 @@ Iterable<Object?> libraryNodeChildren(Object? node) => switch (node) {
   WidgetBuilderDeclaration() => <Object?>[node.widget],
   _ => const <Object?>[],
 };
+
+/// [text] for a message: at most [max] UTF-16 code units (without
+/// splitting a surrogate pair), then "…" and its length when it is longer,
+/// so that a message never copies a long name, pattern or literal.
+String truncated(String text, [int max = 40]) {
+  if (text.length <= max) return text;
+  final bool splitsPair = (text.codeUnitAt(max - 1) & 0xFC00) == 0xD800;
+  return '${text.substring(0, splitsPair ? max - 1 : max)}… '
+      '(${text.length} code units)';
+}

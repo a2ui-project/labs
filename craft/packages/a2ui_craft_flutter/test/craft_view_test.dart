@@ -78,7 +78,12 @@ class _Field extends StatelessWidget {
 }
 
 class _Harness {
-  _Harness(String source, {Object? data, Map<String, Object?>? args}) {
+  _Harness(
+    String source, {
+    Object? data,
+    Map<String, Object?>? args,
+    CraftLimits? limits,
+  }) : registry = TemplateRegistry(limits: limits) {
     registry
       ..setPrimitiveLibrary(coreLibrary, _testWidgets)
       ..setTemplateLibrary(_main, parseLibraryFile(source));
@@ -91,7 +96,7 @@ class _Harness {
     );
   }
 
-  final TemplateRegistry registry = TemplateRegistry();
+  final TemplateRegistry registry;
   late final CraftRuntime runtime;
   final List<HostEvent> events = <HostEvent>[];
   final List<Object> errors = <Object>[];
@@ -403,6 +408,64 @@ void main() {
     await tester.pump();
     expect(find.text('1:1'), findsOneWidget);
     expect(find.text('0:0'), findsOneWidget);
+  });
+
+  testWidgets('the builder outputs of a frame share one budget', (
+    WidgetTester tester,
+  ) async {
+    const String source = '''
+      import core;
+      widget root = List(count: 10, builder: (item) => Text(text: concat(a: item.index, b: data.v)));
+    ''';
+    final CraftRuntime probe = _Harness(
+      source,
+      data: <String, Object?>{'v': 'a'},
+    ).runtime;
+    final WidgetNode list = probe.expand().root as WidgetNode;
+    final int output = probe.expandBuilder(
+      list.arguments['builder']! as BuilderNode,
+      0,
+      <String, Object?>{'index': 0},
+    ).steps;
+    // Each output takes the same steps; a budget of three outputs and a half.
+    final int steps = output * 7 ~/ 2;
+    final _Harness h = _Harness(
+      source,
+      data: <String, Object?>{'v': 'a'},
+      limits: CraftLimits(maxSteps: steps),
+    );
+    expect(h.runtime.limits.maxSteps, steps);
+    int shown(String v) => <int>[
+      for (int i = 0; i < 10; i++) i,
+    ].where((int i) => find.text('$i$v').evaluate().isNotEmpty).length;
+    await tester.pumpWidget(h.view());
+    final int first = shown('a');
+    expect(first, inInclusiveRange(1, 9));
+    expect(find.text('0a'), findsOneWidget, reason: 'outputs in build order');
+    await tester.pumpAndSettle();
+    expect(shown('a'), 10);
+    expect(h.errors, isEmpty);
+
+    // The outputs not expanded again yet show what they showed.
+    h.runtime.data = <String, Object?>{'v': 'b'};
+    await tester.pump();
+    expect(shown('b'), first);
+    expect(shown('a'), 10 - first);
+    await tester.pumpAndSettle();
+    expect(shown('b'), 10);
+    expect(h.errors, isEmpty);
+  });
+
+  testWidgets('outputs within the budget build in the first frame', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness('''
+      import core;
+      widget root = List(count: 30, builder: (item) => Text(text: item.index));
+    ''');
+    await tester.pumpWidget(h.view());
+    expect(find.byType(Text), findsNWidgets(30));
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
   testWidgets('a disposed view stops listening to the runtime', (

@@ -63,3 +63,58 @@ final class MeteredFunction extends LocalFunction {
 
   static void _free(int steps) {}
 }
+
+/// The work units that one step pays for (see the `craft_functions`
+/// blueprint, requirement 6).
+const int unitsPerStep = 16;
+
+/// Counts the work units of one function call and charges
+/// ⌊units ÷ [unitsPerStep]⌋ steps in all, each as soon as the units reach it,
+/// so fewer than [unitsPerStep] units are ever uncharged. Count units before
+/// the work they stand for.
+final class WorkMeter {
+  /// A meter that charges to [context].
+  WorkMeter(this.context);
+
+  /// The evaluation the call is part of.
+  final MeteredFunctionContext context;
+
+  int _units = 0;
+
+  /// Counts [units] more.
+  void count(int units) {
+    final int before = _units ~/ unitsPerStep;
+    _units += units;
+    final int steps = _units ~/ unitsPerStep - before;
+    if (steps > 0) context.charge(steps);
+  }
+}
+
+/// The work units of comparing [a] and [b] with [valueEquals], whatever it
+/// stops at (see the `craft_functions` blueprint, requirement 9): two strings,
+/// the shorter's length; two lists, the units of the elements at each index
+/// they both have; two maps, for each key they both have, its length and the
+/// units of its two values; anything else, none.
+int equalityUnits(Object? a, Object? b) {
+  if (a is String && b is String) {
+    return a.length < b.length ? a.length : b.length;
+  }
+  if (a is List<Object?> && b is List<Object?>) {
+    int units = 0;
+    for (int i = 0; i < a.length && i < b.length; i += 1) {
+      units += equalityUnits(a[i], b[i]);
+    }
+    return units;
+  }
+  if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
+    int units = 0;
+    for (final MapEntry<Object?, Object?> entry in a.entries) {
+      final Object? key = entry.key;
+      if (key is String && b.containsKey(key)) {
+        units += key.length + equalityUnits(entry.value, b[key]);
+      }
+    }
+    return units;
+  }
+  return 0;
+}

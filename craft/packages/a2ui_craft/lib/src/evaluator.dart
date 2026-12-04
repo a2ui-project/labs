@@ -264,6 +264,7 @@ class _Evaluation {
   Object _read(Object? root, List<Object> parts) {
     Object? current = root;
     for (final Object part in parts) {
+      if (current == null) break;
       _checkPlain(current);
       current = switch ((current, part)) {
         (final Map<Object?, Object?> map, final String key) => map[key],
@@ -308,13 +309,14 @@ class _Evaluation {
       case HandlerApplication() || WidgetCall():
         throw EvaluationException(
           EvaluationErrorKind.notEvaluated,
-          '$name is a widget or a handler application, evaluated by the '
+          '${truncated(name)} is a widget or a handler application, evaluated by the '
           'runtime.',
         );
       case UnknownCall():
         throw EvaluationException(
           EvaluationErrorKind.unknownFunction,
-          '$name is neither a widget nor a function callable from $library.',
+          '${truncated(name)} is neither a widget nor a function callable from '
+          '$library.',
         );
       case FunctionCall(key: final String functionKey):
         key = functionKey;
@@ -342,7 +344,7 @@ void checkCallArguments(ConstructorCall call, Set<String> parameters) {
     if (!parameters.contains(argument)) {
       throw EvaluationException(
         EvaluationErrorKind.invalidArgument,
-        '${call.name} has no argument named $argument. '
+        '${truncated(call.name)} has no argument named ${truncated(argument)}. '
         '${parameters.isEmpty ? 'It takes none.' : 'It takes ${parameters.join(', ')}.'}',
       );
     }
