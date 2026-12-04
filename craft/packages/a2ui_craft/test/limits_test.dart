@@ -567,6 +567,90 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
     }, timeout: timeout);
   });
 
+  group('let bindings that stand for many nodes', () {
+    // Found by the work-bound fuzz test. 1,000 declarations, each binding a
+    // chain that doubles 15 times to a list of 65,535 nodes and using it
+    // once: within the limits, and a 300 KB source that parses quickly, but
+    // 65 million nodes. Registering copied and checked every node (10 s),
+    // deriving the catalog walked them (1 s), and the expansion walked each
+    // payload's (6 s, 3,000 steps).
+    String library({required bool calls}) {
+      final StringBuffer source = StringBuffer('import core;\n');
+      // With the root, the most declarations a library may have.
+      final int n = calls ? 999 : 1000;
+      if (calls) {
+        source.writeln(
+          'widget root = List(children: '
+          '[${<String>[for (int i = 0; i < n; i += 1) 'W$i()'].join(', ')}]);',
+        );
+      }
+      for (int i = 0; i < n; i += 1) {
+        source.write('export widget W$i { x: 0 } = let a0 = [1, 1]');
+        for (int k = 1; k < 15; k += 1) {
+          source.write(', a$k = [a${k - 1}, a${k - 1}]');
+        }
+        source.writeln(' in Button(onPressed: set state.x = [event.v, a14]);');
+      }
+      return source.toString();
+    }
+
+    final bool web =
+        identical(1, 1.0) || const bool.fromEnvironment('dart.tool.dart2wasm');
+    final Duration quick = Duration(milliseconds: web ? 2500 : 500);
+
+    test('register and give their catalog in proportion to the source', () {
+      final RemoteWidgetLibrary parsed = parseLibraryFile(
+        library(calls: false),
+      );
+      final Stopwatch watch = Stopwatch()..start();
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(_core, _Core())
+        ..setTemplateLibrary(_main, parsed);
+      final RemoteWidgetLibrary copy = registry.templateLibrary(_main)!;
+      expect(watch.elapsed, lessThan(quick), reason: 'registering');
+      expect(copy.widgets, hasLength(1000));
+      watch.reset();
+      expect(templateCatalogSchemas(registry, _main), hasLength(1000));
+      expect(watch.elapsed, lessThan(quick), reason: 'the catalog');
+    });
+
+    test('are checked as the nodes they stand for', () {
+      // One use more is beyond maxNodes, though the check walks the
+      // binding once.
+      final RemoteWidgetLibrary parsed = parseLibraryFile(
+        'widget W { x: 0 } = let a0 = [1, 1], a1 = [a0, a0], a2 = [a1, a1] '
+        'in Button(onPressed: set state.x = [a2, a2]);',
+      );
+      void register(int maxNodes) => TemplateRegistry(
+        limits: CraftLimits(maxNodes: maxNodes),
+      ).setTemplateLibrary(_main, parsed);
+      // The state (2), the button, its setter, the list and 2 × 15.
+      register(35);
+      expect(() => register(34), throwsA(_limit(CraftLimit.maxNodes)));
+      final RemoteWidgetLibrary deep = parseLibraryFile(
+        'widget W = let a0 = [1], a1 = [a0], a2 = [a1] in A(x: a2, y: [a2]);',
+      );
+      void registerDeep(int maxDepth) => TemplateRegistry(
+        limits: CraftLimits(maxDepth: maxDepth),
+      ).setTemplateLibrary(_main, deep);
+      // A (1), y's list (2), a2 (3), a1 (4), a0 (5), 1 (6).
+      registerDeep(6);
+      expect(() => registerDeep(5), throwsA(_limit(CraftLimit.maxDepth)));
+    });
+
+    test('expand in proportion to the steps', () {
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(library(calls: true)),
+        library: _main,
+        widget: 'root',
+      );
+      final Stopwatch watch = Stopwatch()..start();
+      final Expansion expansion = runtime.expand();
+      expect(watch.elapsed, lessThan(quick));
+      expect(expansion.errors, isEmpty);
+    });
+  });
+
   group('CraftLimits', () {
     test('limits must be positive and maxDepth at most the ceiling', () {
       expect(() => CraftLimits(maxSteps: 0), throwsArgumentError);

@@ -13,10 +13,10 @@
 // limitations under the License.
 
 // Unit tests of the standard functions on text, numbers in text and dates
-// (craft_functions, requirements 14 to 18) beyond the conformance cases:
-// generated inputs checked against reference implementations, inputs that a
-// naive implementation takes quadratic time on, and calls outside an
-// evaluation.
+// (craft_functions, requirements 11 and 14 to 18) beyond the conformance
+// cases: generated inputs checked against reference implementations, inputs
+// that a naive implementation takes quadratic time on, loops on long strings,
+// and calls outside an evaluation.
 
 import 'dart:math';
 
@@ -33,6 +33,10 @@ Object? _call(String name, Map<String, Object?> arguments) {
 }
 
 const LibraryName _main = LibraryName(<String>['main']);
+
+/// Compiled for the web, tests run several times slower.
+const bool _web =
+    identical(1, 1.0) || bool.fromEnvironment('dart.tool.dart2wasm');
 
 class _Core extends PrimitiveLibrary {
   @override
@@ -184,6 +188,45 @@ void main() {
       <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
       <String>['stepsExceeded'],
     );
+  });
+
+  test('concat and trim of long strings in a loop count their units', () {
+    // Found by the work-bound fuzz test: when concat and trim counted one
+    // step whatever their strings, these loops took 1.5 s and 2.5 s.
+    final String s = 'a' * 30000;
+    final String w = '${' ' * 30000}a${' ' * 30000}';
+    for (final String call in <String>[
+      'concat(a: s, b: 1)',
+      'trim(value: w)',
+    ]) {
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(coreLibrary, _Core())
+        ..setTemplateLibrary(
+          _main,
+          parseLibraryFile(
+            'import core;\n'
+            'widget root = let s = "$s", w = "$w" in Column(children: [\n'
+            '  ...for c in split(value: s, separator: ""): Text(t: $call),\n'
+            ']);',
+          ),
+        );
+      final Stopwatch stopwatch = Stopwatch()..start();
+      final Expansion expansion = CraftRuntime(
+        registry,
+        library: _main,
+        widget: 'root',
+      ).expand();
+      expect(
+        stopwatch.elapsed,
+        lessThan(Duration(milliseconds: _web ? 3750 : 750)),
+        reason: call,
+      );
+      expect(
+        <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
+        <String>['stepsExceeded'],
+        reason: call,
+      );
+    }
   });
 
   test("the blueprint's example expands", () {

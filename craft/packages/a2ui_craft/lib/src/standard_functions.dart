@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'functions.dart';
+import 'metered_function.dart';
 import 'rfw/model.dart';
 import 'text_functions.dart';
 
@@ -61,12 +62,27 @@ final Map<String, LocalFunction> standardFunctions =
           _ => null,
         },
       ),
-      'concat': LocalFunction(
+      'concat': MeteredFunction(
         arguments: _twoAny,
-        implementation: (DynamicMap arguments) =>
-            '${displayString(arguments['a'])}${displayString(arguments['b'])}',
+        metered: (DynamicMap arguments, MeteredFunctionContext context) {
+          final String a = displayString(arguments['a']);
+          final String b = displayString(arguments['b']);
+          _countCopy(context, a.length + b.length);
+          return '$a$b';
+        },
       ),
-      'trim': _unaryString((String s) => s.trim()),
+      'trim': MeteredFunction(
+        arguments: const <String, FunctionArgType>{
+          'value': FunctionArgType.string,
+        },
+        metered: (DynamicMap arguments, MeteredFunctionContext context) {
+          if (arguments['value'] case final String value) {
+            _countCopy(context, value.length);
+            return value.trim();
+          }
+          return null;
+        },
+      ),
       'length': LocalFunction(
         arguments: const <String, FunctionArgType>{
           'value': FunctionArgType.any,
@@ -228,16 +244,14 @@ LocalFunction _binaryBoolean(bool Function(bool a, bool b) combine) =>
           },
     );
 
-LocalFunction _unaryString(Object Function(String value) compute) =>
-    LocalFunction(
-      arguments: const <String, FunctionArgType>{
-        'value': FunctionArgType.string,
-      },
-      implementation: (DynamicMap arguments) => switch (arguments['value']) {
-        final String value => compute(value),
-        _ => null,
-      },
-    );
+/// Counts the steps of a function that scans or copies [units] UTF-16 code
+/// units: one per 16 whole units, so that a short string costs nothing more
+/// (see the `craft_functions` blueprint, requirement 11).
+void _countCopy(MeteredFunctionContext context, int units) {
+  if (units >= _unitsPerCopyStep) context.charge(units ~/ _unitsPerCopyStep);
+}
+
+const int _unitsPerCopyStep = 16;
 
 bool _has(List<Object?> list, Object value) =>
     list.any((Object? e) => valueEquals(e ?? missing, value));

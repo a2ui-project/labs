@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:math';
+
 import 'functions.dart';
+
 import 'rfw/model.dart';
 
 /// One of the limits of [CraftLimits] (see the `craft_limits` blueprint).
@@ -239,8 +242,14 @@ void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
       '${limits.maxDeclarations}.',
     );
   }
+  final Map<Object, ({int nodes, int height})> measured =
+      Map<Object, ({int nodes, int height})>.identity();
   for (final WidgetDeclaration declaration in library.widgets) {
-    final _DeclarationCheck check = _DeclarationCheck(limits, declaration.name);
+    final _DeclarationCheck check = _DeclarationCheck(
+      limits,
+      declaration.name,
+      measured,
+    );
     if (declaration.initialState case final DynamicMap state) {
       check.visit(state, 1);
     }
@@ -248,33 +257,57 @@ void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
   }
 }
 
+/// Checks one declaration. A subtree that the library holds at several
+/// places (a `let` binding's value at each use) counts at each, as the
+/// limits say, but is walked once: its nodes and height are kept in
+/// [measured], so the check takes time in proportion to the library's
+/// distinct objects, not to the nodes they stand for.
 class _DeclarationCheck {
-  _DeclarationCheck(this.limits, this.declaration);
+  _DeclarationCheck(this.limits, this.declaration, this.measured);
 
   final CraftLimits limits;
   final String declaration;
+  final Map<Object, ({int nodes, int height})> measured;
   int nodes = 0;
 
   Never _fail(CraftLimit limit, String what) =>
       throw CraftLimitException(limit, 'The declaration $declaration $what.');
 
-  void visit(Object? node, int depth) {
-    if (depth > limits.maxDepth) {
+  void _count(int more, int deepest) {
+    if (deepest > limits.maxDepth) {
       _fail(CraftLimit.maxDepth, 'is nested deeper than ${limits.maxDepth}');
     }
-    nodes += 1;
+    nodes += more;
     if (nodes > limits.maxNodes) {
       _fail(CraftLimit.maxNodes, 'has more than ${limits.maxNodes} nodes');
     }
+  }
+
+  /// Visits [node] at [depth]; returns its height (1 for a leaf).
+  int visit(Object? node, int depth) {
+    if (node == null ? null : measured[node] case (
+      :final int nodes,
+      :final int height,
+    )) {
+      _count(nodes, depth + height - 1);
+      return height;
+    }
+    final int before = nodes;
+    _count(1, depth);
     if (node is String && utf8Length(node) > limits.maxStringBytes) {
       _fail(
         CraftLimit.maxStringBytes,
         'has a string longer than ${limits.maxStringBytes} bytes',
       );
     }
+    int height = 1;
     for (final Object? child in libraryNodeChildren(node)) {
-      visit(child, depth + 1);
+      height = max(height, 1 + visit(child, depth + 1));
     }
+    if (node != null && node is! num && node is! bool) {
+      measured[node] = (nodes: nodes - before, height: height);
+    }
+    return height;
   }
 }
 

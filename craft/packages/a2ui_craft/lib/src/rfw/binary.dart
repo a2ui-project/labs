@@ -917,8 +917,13 @@ class _BlobEncoder {
       bytes.addByte(_msFalse);
     } else if (value == true) {
       bytes.addByte(_msTrue);
-    } else if (value is double && value is! int) {
-      // When compiled to JS, a Number can be both.
+    } else if (value is double &&
+        (value is! int ||
+            value.isNegative && value == 0 ||
+            !(value.abs() < 9223372036854775808.0))) {
+      // When compiled to JS, a Number can be both; one that no int64 holds
+      // (negative zero, an infinity, or a whole number of 2^63 or more) is a
+      // double.
       bytes.addByte(_msBinary64);
       _scratchIn.setFloat64(0, value, _blobEndian);
       bytes.add(_scratchOut);
