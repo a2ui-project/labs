@@ -14,6 +14,7 @@
 
 // `LazyList` (see the `craft_building_blocks` blueprint, requirement 6).
 
+import 'package:a2ui_craft/names.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../block_args.dart';
@@ -37,9 +38,11 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
   );
   final (List<Object> keys, String? problem) = lazyListKeys(items);
   if (problem != null) args.reportError(problem);
-  final Map<Object, int> indexes = <Object, int>{
-    for (int i = 0; i < keys.length; i++) keys[i]: i,
-  };
+  // Ids that a template chooses: hashed as names (see NameMap).
+  final NameMap<Object, int> indexes = NameMap<Object, int>();
+  for (int i = 0; i < keys.length; i++) {
+    indexes[keys[i]] = i;
+  }
   final double gap = decodeLength(args['gap']) ?? 0;
   final Axis direction = decodeName(args['direction'], axes) ?? Axis.vertical;
   // A lazy list doesn't build all its items, so it can't hug them: it fills.
@@ -60,11 +63,11 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
               scrollDirection: direction,
               itemCount: items.length,
               findChildIndexCallback: (Key key) => switch (key) {
-                ValueKey<Object>(:final Object value) => indexes[value],
+                _ItemKey(:final Object id) => indexes[id],
                 _ => null,
               },
               itemBuilder: (BuildContext context, int index) => Padding(
-                key: ValueKey<Object>(keys[index]),
+                key: _ItemKey(keys[index], indexes.hashAt(index)),
                 padding: index == 0
                     ? EdgeInsets.zero
                     : switch (direction) {
@@ -114,9 +117,11 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
           'keyed by index',
     );
   }
-  final Set<Object?> seen = <Object?>{};
+  final NameMap<Object?, bool> seen = NameMap<Object?, bool>();
   for (final Object? id in ids) {
-    if (!seen.add(id)) {
+    final int before = seen.length;
+    seen[id] = true;
+    if (seen.length == before) {
       return (
         indexes,
         'LazyList items repeat the id ${displayText(id)}, so items are keyed '
@@ -125,4 +130,20 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
     }
   }
   return (ids.cast<Object>(), null);
+}
+
+/// The key of a LazyList item: its id, with the hash it has as a name (see
+/// NameMap), so that ids a template chooses cannot make keys collide.
+final class _ItemKey extends LocalKey {
+  const _ItemKey(this.id, this.hash);
+
+  final Object id;
+  final int hash;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ItemKey && other.hash == hash && other.id == id;
+
+  @override
+  int get hashCode => hash;
 }

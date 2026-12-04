@@ -311,3 +311,47 @@ void eachWithHash<K, V>(
 /// [map]'s value for [key], whose [keyHash] is [hash].
 V? lookupWithHash<V>(Map<Object?, V> map, Object? key, int hash) =>
     map is NameMap<Object?, V> ? map.getWithHash(key, hash) : map[key];
+
+/// A path of an expansion (names and indexes) that keeps the [keyHash] of
+/// each part, so that keys of positions, instances, builders and reported
+/// errors hash no name again. It is unmodifiable.
+final class NamePath extends ListBase<Object> {
+  NamePath(this._parts, this.hashes);
+
+  /// [path] with its hashes: itself, or with them computed once.
+  factory NamePath.of(List<Object> path) => path is NamePath
+      ? path
+      : NamePath(List<Object>.of(path), <int>[
+          for (final Object part in path) keyHash(part),
+        ]);
+
+  final List<Object> _parts;
+  final List<int> hashes;
+
+  NamePath child(Object part, int hash) =>
+      NamePath(<Object>[..._parts, part], <int>[...hashes, hash]);
+
+  @override
+  int get length => _parts.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('A path is unmodifiable');
+
+  @override
+  Object operator [](int index) => _parts[index];
+
+  @override
+  void operator []=(int index, Object value) =>
+      throw UnsupportedError('A path is unmodifiable');
+}
+
+/// The [keyHash] of each of [parts], the parts of a reference of a library,
+/// computed once.
+List<int> partHashes(List<Object> parts) =>
+    _partHashesOf[parts] ??= <int>[for (final Object p in parts) keyHash(p)];
+
+final Expando<List<int>> _partHashesOf = Expando<List<int>>();
+
+/// The [keyHash] of each part of [path]: those it keeps when it is a
+/// [NamePath].
+List<int> pathHashes(List<Object> path) => NamePath.of(path).hashes;

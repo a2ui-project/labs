@@ -2196,6 +2196,35 @@
     - 'toNumber(value: "1e-27")'
     - 'toNumber(value: "1e+27")'
   expect: {error: stepsExceeded}
+- name: checking_long_result_strings_counts_steps
+  action: check_limits
+  features: [F-CRAFT-FUNC-06, F-CRAFT-LIMIT-10]
+  description:
+    "Checking a function's result reads the UTF-8 length only of its strings of more than a third of
+    maxStringBytes and at most maxStringBytes code units, counting a step per 16 code units first.
+    With maxStringBytes 60, orElse giving a string of 31 code units counts 1 step, within maxSteps
+    1; of 32 code units, 2 steps."
+  limits: {maxStringBytes: 60, maxSteps: 1}
+  input: evaluate
+  within:
+    - 'orElse(value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", otherwise: 1)'
+  beyond:
+    - 'orElse(value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", otherwise: 1)'
+  expect: {error: stepsExceeded}
+- name: short_result_strings_are_not_read
+  action: check_limits
+  features: [F-CRAFT-FUNC-06, F-CRAFT-LIMIT-10]
+  description:
+    "Control case for checking_long_result_strings_counts_steps: a string of at most a third of
+    maxStringBytes code units fits whatever its characters, so checking it counts nothing. With
+    maxStringBytes 96, 32 code units count no step, within maxSteps 1; 33 are read, 2 steps."
+  limits: {maxStringBytes: 96, maxSteps: 1}
+  input: evaluate
+  within:
+    - 'orElse(value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", otherwise: 1)'
+  beyond:
+    - 'orElse(value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", otherwise: 1)'
+  expect: {error: stepsExceeded}
 - name: compiling_a_pattern_counts_steps
   action: check_limits
   features: [F-CRAFT-FUNC-16]

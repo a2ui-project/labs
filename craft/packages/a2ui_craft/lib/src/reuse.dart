@@ -16,6 +16,7 @@ import 'evaluator.dart';
 import 'expansion.dart';
 import 'functions.dart';
 import 'media_context.dart';
+import 'name_map.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
 import 'runtime.dart'
@@ -26,7 +27,6 @@ import 'runtime.dart'
         Env,
         Failure,
         Pass,
-        Path,
         PrimitiveThunk,
         Stop,
         TemplateThunk,
@@ -233,7 +233,7 @@ Object _position(ExpansionPath path, int depth, Frame frame) {
 }
 
 /// A path, with a number in front, as a key whose hash combines the hashes
-/// of its parts (see [Path]): no name is hashed again or copied into a new
+/// of its parts (see [NamePath]): no name is hashed again or copied into a new
 /// string, and names that template content chooses to collide in a
 /// runtime's own string hash do not collide here (see the `craft_limits`
 /// blueprint, requirement 10).

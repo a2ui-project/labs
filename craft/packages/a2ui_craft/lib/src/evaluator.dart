@@ -387,16 +387,26 @@ Object invokeFunction(
       MeteredFunctionContext(limits, charge ?? (int steps) {}),
     );
     try {
-      return limitedValue(result, limits);
+      return limitedValue(result, limits, charge: charge);
     } on CraftLimitException catch (failure) {
       throw limitEvaluationError(failure);
     }
   }
+  final Object? result;
   try {
-    return limitedValue(function.implementation(arguments), limits);
+    result = function.implementation(arguments);
+  } catch (error) {
+    throw EvaluationException(
+      EvaluationErrorKind.functionFailed,
+      'Function $key failed: $error',
+    );
+  }
+  try {
+    return limitedValue(result, limits, charge: charge);
   } on CraftLimitException catch (failure) {
     throw limitEvaluationError(failure);
-  } catch (error) {
+  } on FormatException catch (error) {
+    // A result that is not a value.
     throw EvaluationException(
       EvaluationErrorKind.functionFailed,
       'Function $key failed: $error',

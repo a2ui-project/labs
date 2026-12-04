@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'package:a2ui_craft/a2ui_craft.dart';
+import 'package:a2ui_craft/names.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -580,8 +581,14 @@ final class _ErrorKey {
   final List<Object> path;
   final String? message;
 
+  // The hashes that the expansion keeps for the path's names (see
+  // NameMap), which a template cannot make collide.
   @override
-  late final int hashCode = Object.hash(kind, Object.hashAll(path), message);
+  late final int hashCode = Object.hash(
+    kind,
+    Object.hashAll(pathHashes(path)),
+    message,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -593,7 +600,7 @@ final class _ErrorKey {
   static bool _samePath(List<Object> a, List<Object> b) {
     if (a.length != b.length) return false;
     for (int i = 0; i < a.length; i += 1) {
-      if (a[i] != b[i]) return false;
+      if (!identical(a[i], b[i]) && a[i] != b[i]) return false;
     }
     return true;
   }

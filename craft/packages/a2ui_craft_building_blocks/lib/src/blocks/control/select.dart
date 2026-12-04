@@ -14,6 +14,7 @@
 
 // `Select` (see the `craft_building_blocks` blueprint, requirements 8 and 9).
 
+import 'package:a2ui_craft/names.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../block_args.dart';
@@ -24,7 +25,8 @@ import 'field.dart';
 /// The options of a `Select`: value and the text shown, by value, in their
 /// first order.
 Map<String, String> selectOptions(Object? options) {
-  final Map<String, String> result = <String, String>{};
+  // Values that a template chooses: hashed as names (see NameMap).
+  final Map<String, String> result = NameMap<String, String>();
   if (options is! List<Object?>) return result;
   for (final Object? option in options) {
     switch (option) {

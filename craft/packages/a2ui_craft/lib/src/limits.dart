@@ -198,14 +198,28 @@ Object limitedValue(
   Object? value,
   CraftLimits limits, {
   bool Function(Object value)? keep,
-}) => _limitedValue(value, limits, keep, 1);
+  void Function(int steps)? charge,
+}) => _limitedValue(value, limits, keep, 1, charge);
+
+/// Whether [text] is longer than [limits]' `maxStringBytes` in UTF-8. Only a
+/// string of more than a third of the limit and at most the limit in code
+/// units is read (shorter ones fit, longer ones do not); it counts a step per
+/// 16 code units with [charge] first (see the `craft_functions` blueprint,
+/// requirement 6).
+bool _tooLong(String text, CraftLimits limits, void Function(int)? charge) {
+  if (text.length * 3 <= limits.maxStringBytes) return false;
+  if (text.length > limits.maxStringBytes) return true;
+  charge?.call(text.length >> 4);
+  return utf8Length(text) > limits.maxStringBytes;
+}
 
 Object _limitedValue(
   Object? value,
   CraftLimits limits,
   bool Function(Object value)? keep,
-  int depth,
-) {
+  int depth, [
+  void Function(int steps)? charge,
+]) {
   if (depth > limits.maxDepth) {
     throw CraftLimitException(
       CraftLimit.maxDepth,
@@ -215,17 +229,18 @@ Object _limitedValue(
   return switch (value) {
     BeyondLimits(:final CraftLimitException failure) => throw failure,
     final Object kept when keep != null && keep(kept) => kept,
-    final String text when utf8Length(text) > limits.maxStringBytes =>
+    final String text when _tooLong(text, limits, charge) =>
       throw CraftLimitException(
         CraftLimit.maxStringBytes,
         'A string is longer than ${limits.maxStringBytes} bytes.',
       ),
     List<Object?>() => <Object>[
-      for (final Object? e in value) _limitedValue(e, limits, keep, depth + 1),
+      for (final Object? e in value)
+        _limitedValue(e, limits, keep, depth + 1, charge),
     ],
     Map<Object?, Object?>() when isStringKeyed(value) => stringKeyedValue(
       value,
-      (Object? e) => _limitedValue(e, limits, keep, depth + 1),
+      (Object? e) => _limitedValue(e, limits, keep, depth + 1, charge),
     ),
     _ => toValue(value),
   };
@@ -259,11 +274,13 @@ void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
   }
   final Map<Object, ({int nodes, int height})> measured =
       Map<Object, ({int nodes, int height})>.identity();
+  final List<String> longStrings = <String>[];
   for (final WidgetDeclaration declaration in library.widgets) {
     final _DeclarationCheck check = _DeclarationCheck(
       limits,
       declaration.name,
       measured,
+      longStrings,
     );
     check.name(declaration.name);
     if (declaration.initialState case final DynamicMap state) {
@@ -279,11 +296,43 @@ void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
 /// [measured], so the check takes time in proportion to the library's
 /// distinct objects, not to the nodes they stand for.
 class _DeclarationCheck {
-  _DeclarationCheck(this.limits, this.declaration, this.measured);
+  _DeclarationCheck(
+    this.limits,
+    this.declaration,
+    this.measured,
+    this.longStrings,
+  );
 
   final CraftLimits limits;
   final String declaration;
+
+  /// Lists, maps and nodes; never strings, which an identity map would hash
+  /// by their characters (see [_stringTooLong]).
   final Map<Object, ({int nodes, int height})> measured;
+
+  /// The strings already read whose length alone does not settle the
+  /// check, by identity, so that a string used at many places (a `let`
+  /// binding's) is read once. Each is more than a third of maxStringBytes,
+  /// so a source of maxSourceBytes holds at most [_known] of them; when that
+  /// is more than reading a string costs, strings are read each time.
+  final List<String> longStrings;
+
+  int get _known => 3 * limits.maxSourceBytes ~/ limits.maxStringBytes + 1;
+
+  bool _stringTooLong(String text) {
+    if (text.length * 3 <= limits.maxStringBytes) return false;
+    if (text.length > limits.maxStringBytes) return true;
+    final bool remember = _known < limits.maxStringBytes;
+    if (remember) {
+      for (final String known in longStrings) {
+        if (identical(known, text)) return false;
+      }
+    }
+    if (utf8Length(text) > limits.maxStringBytes) return true;
+    if (remember && longStrings.length < _known) longStrings.add(text);
+    return false;
+  }
+
   int nodes = 0;
 
   Never _fail(CraftLimit limit, String what) => throw CraftLimitException(
@@ -364,6 +413,16 @@ class _DeclarationCheck {
 
   /// Visits [node] at [depth]; returns its height (1 for a leaf).
   int visit(Object? node, int depth) {
+    if (node is String) {
+      _count(1, depth);
+      if (_stringTooLong(node)) {
+        _fail(
+          CraftLimit.maxStringBytes,
+          'has a string longer than ${limits.maxStringBytes} bytes',
+        );
+      }
+      return 1;
+    }
     if (node == null ? null : measured[node] case (
       :final int nodes,
       :final int height,
@@ -373,12 +432,6 @@ class _DeclarationCheck {
     }
     final int before = nodes;
     _count(1, depth);
-    if (node is String && utf8Length(node) > limits.maxStringBytes) {
-      _fail(
-        CraftLimit.maxStringBytes,
-        'has a string longer than ${limits.maxStringBytes} bytes',
-      );
-    }
     _names(node);
     int height = 1;
     for (final Object? child in libraryNodeChildren(node)) {

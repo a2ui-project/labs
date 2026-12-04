@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import 'dart:collection';
-
 import 'evaluator.dart';
 import 'expansion.dart';
 import 'functions.dart';
@@ -380,7 +378,7 @@ class CraftRuntime {
     final Pass pass = Pass(this);
     final _PlacedBuilder placed = builder.closure as _PlacedBuilder;
     final _Builder closure = placed.builder;
-    final Path path = placed.path.child(key, keyHash(key));
+    final NamePath path = placed.path.child(key, keyHash(key));
     final Object root;
     try {
       final Object value;
@@ -481,7 +479,7 @@ class CraftRuntime {
       return existing;
     }
     final StateInstance instance = StateInstance(
-      List<Object>.unmodifiable(path),
+      NamePath.of(path),
       resolved.fullName,
       declaration,
       generation,
@@ -514,7 +512,7 @@ class CraftRuntime {
   }
 
   /// The key of the instance of [declaration], named [widget], at [path],
-  /// which hashes no name again (see [Path]).
+  /// which hashes no name again (see [NamePath]).
   static PathKey _instanceKey(
     ExpansionPath path,
     FullyQualifiedWidgetName widget,
@@ -556,8 +554,8 @@ class CraftRuntime {
 /// The paths of builders, so that whether a path is inside one takes time
 /// in proportion to the path, however many builders there are.
 final class _PathTrie {
-  _PathTrie.of(Iterable<Path> paths) {
-    for (final Path path in paths) {
+  _PathTrie.of(Iterable<NamePath> paths) {
+    for (final NamePath path in paths) {
       _PathTrie node = this;
       for (int i = 0; i < path.length; i += 1) {
         final int hash = path.hashes[i];
@@ -765,7 +763,7 @@ class Firing {
     int replaced = 0;
     int added = 0;
     int depth = 0;
-    final List<int> hashes = _partHashes(parts);
+    final List<int> hashes = partHashes(parts);
     Object? replace(Object current, int i) {
       if (i == parts.length) {
         (replaced, _) = _measure(current);
@@ -890,48 +888,11 @@ class _PlacedBuilder {
 
   final _Builder builder;
   final int depth;
-  final Path path;
+  final NamePath path;
 }
-
-/// A path that keeps the hash of each part (see `name_map.dart`), so that
-/// keys of positions, instances and builders hash no name again.
-final class Path extends ListBase<Object> {
-  Path(this._parts, this.hashes);
-
-  /// [path] with its hashes: itself, or with them computed once.
-  factory Path.of(ExpansionPath path) => path is Path
-      ? path
-      : Path(path, <int>[for (final Object part in path) keyHash(part)]);
-
-  final List<Object> _parts;
-  final List<int> hashes;
-
-  Path child(Object part, int hash) =>
-      Path(<Object>[..._parts, part], <int>[...hashes, hash]);
-
-  @override
-  int get length => _parts.length;
-
-  @override
-  set length(int value) => throw UnsupportedError('A path is unmodifiable');
-
-  @override
-  Object operator [](int index) => _parts[index];
-
-  @override
-  void operator []=(int index, Object value) =>
-      throw UnsupportedError('A path is unmodifiable');
-}
-
-/// The [keyHash] of each of [parts], the parts of a reference of a library,
-/// computed once.
-List<int> _partHashes(List<Object> parts) =>
-    _partHashesOf[parts] ??= <int>[for (final Object p in parts) keyHash(p)];
-
-final Expando<List<int>> _partHashesOf = Expando<List<int>>();
 
 /// The hashes of the parts of [path].
-List<int> hashesOf(ExpansionPath path) => Path.of(path).hashes;
+List<int> hashesOf(ExpansionPath path) => pathHashes(path);
 
 /// An expansion failure, turned into an [ErrorNode] at the innermost widget.
 class Failure implements Exception {
@@ -1127,7 +1088,7 @@ class Pass {
   final List<ExpansionError> errors = <ExpansionError>[];
   final List<ExpandedState> states = <ExpandedState>[];
   final Set<Object> seen = <Object>{};
-  final List<Path> builders = <Path>[];
+  final List<NamePath> builders = <NamePath>[];
 
   /// The depth of the node being evaluated or of the position being placed
   /// (see the `craft_limits` blueprint).
@@ -1210,7 +1171,7 @@ class Pass {
     final ErrorNode node = ErrorNode(
       stop.kind,
       stop.message,
-      List<Object>.unmodifiable(path),
+      NamePath.of(path),
     );
     return Expansion(
       node,
@@ -1235,7 +1196,7 @@ class Pass {
     final ErrorNode node = ErrorNode(
       kind,
       message,
-      List<Object>.unmodifiable(path),
+      NamePath.of(path),
       template: template,
       source: source,
     );
@@ -1306,7 +1267,7 @@ class Pass {
         final WidgetNode node = WidgetNode(
           thunk.name,
           deeper(() => _placeEntries(arguments, path)),
-          List<Object>.unmodifiable(path),
+          NamePath.of(path),
         );
         _node();
         return node;
@@ -1367,19 +1328,16 @@ class Pass {
     _node();
     switch (value) {
       case HostWidget():
-        return HostWidgetNode(value.id, List<Object>.unmodifiable(path));
+        return HostWidgetNode(value.id, NamePath.of(path));
       case _Builder():
         for (final Frame frame in frames) {
           frame.tainted = true;
         }
-        final Path at = Path.of(path);
+        final NamePath at = NamePath.of(path);
         builders.add(at);
-        return BuilderNode(
-          List<Object>.unmodifiable(path),
-          _PlacedBuilder(value, depth, at),
-        );
+        return BuilderNode(NamePath.of(path), _PlacedBuilder(value, depth, at));
       case List<Object>():
-        final Path at = Path.of(path);
+        final NamePath at = NamePath.of(path);
         return deeper(
           () => <Object>[
             for (int i = 0; i < value.length; i += 1)
@@ -1401,7 +1359,7 @@ class Pass {
     Map<String, Object> map,
     ExpansionPath path,
   ) {
-    final Path at = Path.of(path);
+    final NamePath at = NamePath.of(path);
     final NameMap<String, Object> result = NameMap<String, Object>();
     eachWithHash(map, (String key, Object value, int hash) {
       result.putWithHash(key, hash, place(value, at.child(key, hash)));
@@ -1685,7 +1643,7 @@ class Pass {
       final Object part = parts[i];
       current = switch ((current, part)) {
         (final Map<String, Object> map, final String key) =>
-          lookupWithHash(map, key, (hashes ??= _partHashes(parts))[i]) ??
+          lookupWithHash(map, key, (hashes ??= partHashes(parts))[i]) ??
               missing,
         (final List<Object> list, final int index)
             when index >= 0 && index < list.length =>

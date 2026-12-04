@@ -17,6 +17,7 @@ import 'dart:convert';
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_craft/a2ui_craft.dart';
+import 'package:a2ui_craft/names.dart';
 import 'package:a2ui_craft_flutter/a2ui_craft_flutter.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter/widgets.dart';
@@ -216,15 +217,21 @@ class _Template {
   final Widget Function(BuildContext context, ErrorNode node)? errorBuilder;
 
   /// The arguments that [props] give (requirement 5).
-  TemplateArgs args(ComponentProps props) =>
-      TemplateArgs.from(interface, limits: registry.limits, {
-        for (final String name in interface.properties.keys)
-          if (_prop(props[name]) case final A2uiProp prop) name: prop,
-        if (interface.checkable) ...<String, Object?>{
-          'isValid': props['isValid'],
-          'validationErrors': props['validationErrors'],
-        },
-      });
+  TemplateArgs args(ComponentProps props) {
+    // Keyed by the template's argument names, with their hashes (see
+    // NameMap): names a template chooses cannot make it collide.
+    final NameMap<String, Object?> given = NameMap<String, Object?>();
+    eachWithHash(interface.properties, (String name, ArgKind _, int hash) {
+      if (_prop(props[name]) case final A2uiProp prop) {
+        given.putWithHash(name, hash, prop);
+      }
+    });
+    if (interface.checkable) {
+      given['isValid'] = props['isValid'];
+      given['validationErrors'] = props['validationErrors'];
+    }
+    return TemplateArgs.from(interface, given, limits: registry.limits);
+  }
 
   static A2uiProp? _prop(Object? value) => switch (value) {
     final WritableBinding<Object?> b => BoundValue(
