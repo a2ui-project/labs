@@ -1,0 +1,6 @@
+{
+  "name": "sideshow",
+  "description": "Interactive Agent-to-User Interface (A2UI) viewer for Antigravity, supporting live AuxPane rendering and inline embeds.",
+  "logo": "assets/logo.svg",
+  "version": "0.2.0"
+}
