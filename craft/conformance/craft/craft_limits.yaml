@@ -1501,7 +1501,7 @@
             }
 - name: steps_of_a_firing
   action: expand_template
-  features: [F-CRAFT-LIMIT-09]
+  features: [F-CRAFT-LIMIT-09, F-CRAFT-LIMIT-10]
   description:
     "A firing's steps: the list (1); the setter of l.8, which names no state (1); the setter of x
     (1), the entries of the state map it copies (2), the value it replaces (1) and the value it sets
@@ -1755,6 +1755,25 @@
     - 'join(list: ["aaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa"], separator: "-")'
     - 'toInt(value: "000000000000000000000000000000001")'
     - 'toNumber(value: "000000000000000000000000000000001")'
+  expect: {error: stepsExceeded}
+- name: concat_and_trim_count_steps
+  action: check_limits
+  features: [F-CRAFT-FUNC-11, F-CRAFT-LIMIT-10]
+  description:
+    "concat counts the code units of its result, and trim those of its value, a step per 16 whole
+    units, so a string shorter than 16 units costs nothing more. Within maxSteps 1: concat of 31 a's
+    and an empty string, concat of 30 a's and the integer 1, and trim of 31 spaces (1 step each). One
+    code unit more makes 2 steps."
+  limits: {maxSteps: 1}
+  input: evaluate
+  within:
+    - 'concat(a: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", b: "")'
+    - 'concat(a: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", b: 1)'
+    - 'trim(value: "                               ")'
+  beyond:
+    - 'concat(a: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", b: "a")'
+    - 'concat(a: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", b: 10)'
+    - 'trim(value: "                                ")'
   expect: {error: stepsExceeded}
 - name: regex_searches_count_steps_in_the_evaluator
   action: check_limits

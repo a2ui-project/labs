@@ -23,6 +23,7 @@ The format is the RFW 2.0.0 text format plus four kinds of reference: theme refe
 - A rejection MUST report the source position (line and column) where it was detected. Lines and columns are counted as requirement 6 specifies.
 - Data files keep RFW's data syntax: a theme, media, symbol or event argument reference in a data file MUST be rejected, like the other references.
 - As in RFW, a reference used as a switch case key never duplicates another key, even one written the same way: a switch with two cases keyed `theme.a`, two keyed `media.w` or two keyed `A.b` MUST parse, keeping both cases in source order.
+- An integer literal, decimal or hexadecimal, MUST be a 64-bit two's-complement integer (−2^63 to 2^63 − 1); a source with an integer literal outside that range MUST be rejected at the literal's line, not rounded or wrapped.
 - A source beyond the engine's limits (its size, nesting depth, node count, string length or number of declarations) MUST be rejected as the `craft_limits` feature specifies, also when it is otherwise valid.
 
 ### **2. Theme references**
@@ -123,7 +124,7 @@ Line breaks may also be CR LF or CR (requirement 6), which RFW rejects. A librar
 
 The shared cases are in `conformance/craft/craft_text_format.yaml`. Each case is tagged with `F-CRAFT-TEXT-<n>`, `n` being the requirement it tests (`conformance/features.yaml`). Each case gives a source and either the expected canonical JSON form or the expected error position. An engine MUST pass every case:
 
-- **Base format**: a minimal library; a library that uses every RFW node kind; a data file; an unterminated string is rejected; a missing semicolon is rejected on the line of the next token; a switch keyed twice by the same theme, media and symbol references keeps all six cases.
+- **Base format**: a minimal library; a library that uses every RFW node kind; a data file; an unterminated string is rejected; a missing semicolon is rejected on the line of the next token; a switch keyed twice by the same theme, media and symbol references keeps all six cases; integer literals beyond the 64-bit range are rejected, decimal and hexadecimal, with the range's limits as the control.
 - **Theme references**: a theme reference with integer parts; string parts; a loop variable and a builder argument named `theme` are rejected, and a control case with a similar name parses; `theme(...)` in a value position is rejected; `theme` without a part is rejected; a theme reference in a data file is rejected.
 - **Media references**: a media reference inside a switch; a builder argument and a loop variable named `media` are rejected, and a control case with a similar name parses; `media(...)` in a value position is rejected; `media` without a part is rejected.
 - **Symbol references**: a symbol reference with several parts; a symbol reference in a data file is rejected; a widget call is still a call; a loop variable or builder argument followed by `.` keeps its meaning; `default.x`, `for.x`, `import.x`, `in.x`, `null.x` and `widget.x` are rejected; `null.x` as an argument is rejected too, also with `.x` on the next line.

@@ -17,8 +17,8 @@
 # and the building blocks for the web (dart2js and dart2wasm), runs the
 # engine tests compiled to JavaScript and to WebAssembly and the building
 # blocks tests compiled to WebAssembly, checks that the Dart conformance
-# harness runs every case, with A2UI's conformance scripts, and times
-# expansions (craft-performance).
+# harness runs every case, with A2UI's conformance scripts, fuzzes the
+# engine, and times expansions (craft-performance).
 # The tests themselves run on the VM in presubmit-test.yml.
 name: Presubmit Craft
 
@@ -55,6 +55,22 @@ jobs:
             (cd "$package" && flutter pub get && dart analyze --fatal-infos)
             echo "::endgroup::"
           done
+      # The fuzz tests (craft/packages/a2ui_craft/test/fuzz/) run in every
+      # `dart test` of the engine, also on Node.js below; here they run alone
+      # on the VM, from their fixed seeds, and the step fails unless each of
+      # them ran and passed, so that none is skipped unnoticed.
+      - name: Fuzz the engine
+        working-directory: craft/packages/a2ui_craft
+        run: |
+          dart test test/fuzz --file-reporter "json:$RUNNER_TEMP/fuzz.json"
+          python3 - "$RUNNER_TEMP/fuzz.json" <<'EOF'
+          import json, sys
+          events = [json.loads(line) for line in open(sys.argv[1])]
+          done = [e for e in events if e.get("type") == "testDone" and not e["hidden"]]
+          ran = [e for e in done if e["result"] == "success" and not e["skipped"]]
+          print(f"{len(ran)} of {len(done)} fuzz tests ran and passed")
+          sys.exit(0 if len(ran) == len(done) >= 7 else 1)
+          EOF
       - name: Compile the engine for the web
         run: |
           app="$RUNNER_TEMP/web-compile"

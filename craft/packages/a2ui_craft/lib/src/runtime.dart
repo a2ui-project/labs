@@ -1396,7 +1396,7 @@ class Pass {
   ) {
     final List<Reference> references = switch (payload) {
       null || bool() || num() || String() => const <Reference>[],
-      _ => _referencesIn[payload] ??= _references(payload).toList(),
+      _ => _referencesIn[payload] ??= _references(payload),
     };
     if (!references.any((Reference r) => r is EventArgReference)) {
       return evaluate(this);
@@ -1429,12 +1429,24 @@ class Pass {
   static final Expando<List<Reference>> _referencesIn =
       Expando<List<Reference>>();
 
-  /// The references in [node] and in its children, at any depth.
-  static Iterable<Reference> _references(Object? node) sync* {
-    if (node is Reference) yield node;
-    for (final Object? child in libraryNodeChildren(node)) {
-      yield* _references(child);
+  /// The references in [node] and in its children, at any depth, each
+  /// once. A `let` binding's value can be at many places in a payload, so
+  /// each list, map and node is visited once, and the walk takes time in
+  /// proportion to the payload's source, not to the nodes it stands for.
+  static List<Reference> _references(Object? node) {
+    final List<Reference> found = <Reference>[];
+    final Set<Object> visited = Set<Object>.identity();
+    void visit(Object? node) {
+      if (node == null || node is String || node is num || node is bool) {
+        return;
+      }
+      if (!visited.add(node)) return;
+      if (node is Reference) found.add(node);
+      libraryNodeChildren(node).forEach(visit);
     }
+
+    visit(node);
+    return found;
   }
 
   List<Object> _list(List<Object?> list, Env env) {

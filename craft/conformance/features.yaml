@@ -624,6 +624,12 @@
   blueprintAnchor: blueprints/features/craft_limits.blueprint.md#9-firing
   claimedBy:
     - dart-craft
+- id: F-CRAFT-LIMIT-10
+  title: "Limits: budgets of entry points"
+  specAnchor: blueprints/features/craft_limits.blueprint.md#10-budgets-of-entry-points
+  blueprintAnchor: blueprints/features/craft_limits.blueprint.md#10-budgets-of-entry-points
+  claimedBy:
+    - dart-craft
 - id: F-CRAFT-BLOCKS-01
   title: "Building Blocks: blocks and metadata"
   specAnchor: blueprints/features/craft_building_blocks.blueprint.md#1-blocks-and-metadata

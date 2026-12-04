@@ -5,6 +5,8 @@
 // This file must not import `dart:ui`, directly or indirectly, as it is
 // intended to function even in pure Dart server or CLI environments.
 
+import 'dart:math';
+
 import '../limits.dart';
 import 'model.dart';
 
@@ -941,6 +943,38 @@ String _describeRune(int current) {
   return 'U+${current.toRadixString(16).toUpperCase().padLeft(4, "0")}';
 }
 
+/// The integer that [digits] write in [radix], which must be a 64-bit
+/// two's-complement integer: one beyond is rejected rather than wrapped,
+/// rounded or left to `int.parse` to throw (see the `craft_text_format`
+/// blueprint, requirement 1). Digits beyond what 64 bits can hold are
+/// rejected before they are converted, so that the time is linear in them.
+int _parseInteger(List<int> digits, int radix, int line, int column) {
+  int first = digits.isNotEmpty && digits.first == 0x2D ? 1 : 0;
+  final int sign = first;
+  while (first < digits.length - 1 && digits[first] == 0x30) {
+    first += 1;
+  }
+  // 2^63 has 19 decimal digits and 16 hexadecimal ones.
+  final int significant = digits.length - first;
+  final String text =
+      String.fromCharCodes(digits, 0, sign) +
+      String.fromCharCodes(digits, first, min(digits.length, first + 20));
+  Never outOfRange() => throw ParserException(
+    'The integer ${radix == 16 ? '0x' : ''}$text'
+    '${significant > 20 ? '... ($significant digits)' : ''} is outside the '
+    'range of 64-bit integers',
+    line,
+    column,
+  );
+  if (significant > (radix == 16 ? 16 : 19)) outOfRange();
+  final BigInt value = BigInt.parse(text, radix: radix);
+  if (value < _minInt64 || value > _maxInt64) outOfRange();
+  return value.toInt();
+}
+
+final BigInt _minInt64 = -(BigInt.one << 63);
+final BigInt _maxInt64 = (BigInt.one << 63) - BigInt.one;
+
 Iterable<_Token> _tokenize(String file) sync* {
   final List<int> characters = file.runes.toList();
   var start = 0;
@@ -1184,7 +1218,7 @@ Iterable<_Token> _tokenize(String file) sync* {
         switch (current) {
           case -1:
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1196,7 +1230,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1216,7 +1250,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1257,7 +1291,7 @@ Iterable<_Token> _tokenize(String file) sync* {
         switch (current) {
           case -1:
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1270,7 +1304,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1290,7 +1324,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1330,7 +1364,7 @@ Iterable<_Token> _tokenize(String file) sync* {
         switch (current) {
           case -1:
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1343,7 +1377,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1363,7 +1397,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1375,7 +1409,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1673,7 +1707,7 @@ Iterable<_Token> _tokenize(String file) sync* {
         switch (current) {
           case -1:
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
+              _parseInteger(buffer, 16, line, column),
               line,
               column,
               start,
@@ -1685,7 +1719,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
+              _parseInteger(buffer, 16, line, column),
               line,
               column,
               start,
@@ -1705,7 +1739,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
+              _parseInteger(buffer, 16, line, column),
               line,
               column,
               start,

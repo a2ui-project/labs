@@ -288,7 +288,16 @@ class _Walk {
   void _record(String arg, ArgKind kind) =>
       (found[arg] ??= <ArgKind>[]).add(kind);
 
+  /// The lists, maps and nodes visited at each kind of position. Visiting
+  /// one again there records nothing new, and a `let` binding's value can
+  /// be at many places, so each is visited once.
+  final Map<ArgKind, Set<Object>> _visited = <ArgKind, Set<Object>>{};
+
   void visit(Object? node, ArgKind position) {
+    if ((node is List || node is Map || node is BlobNode) &&
+        !(_visited[position] ??= Set<Object>.identity()).add(node!)) {
+      return;
+    }
     switch (node) {
       case ArgsReference(parts: [final String arg, ...final List<Object> rest]):
         _record(arg, rest.isEmpty ? position : ArgKind.value);
