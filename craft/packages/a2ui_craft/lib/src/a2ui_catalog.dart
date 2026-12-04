@@ -184,12 +184,14 @@ Map<String, TemplateInterface> templateInterfaces(
 }
 
 TemplateInterface _interface(Map<String, ArgKind> kinds) {
+  // Built once, so that the interface takes time in proportion to the
+  // arguments (see the `craft_limits` blueprint, requirement 10).
+  final Set<String> setters = <String>{
+    for (final MapEntry<String, ArgKind> p in kinds.entries)
+      if (p.value.isValue && !_excluded(p.key)) setterName(p.key),
+  };
   bool isSetter(String arg) =>
-      kinds[arg] == ArgKind.action &&
-      kinds.entries.any(
-        (MapEntry<String, ArgKind> p) =>
-            p.value.isValue && setterName(p.key) == arg && !_excluded(p.key),
-      );
+      kinds[arg] == ArgKind.action && setters.contains(arg);
   return TemplateInterface(<String, ArgKind>{
     for (final MapEntry<String, ArgKind> a in kinds.entries)
       if (!_excluded(a.key) && !isSetter(a.key)) a.key: a.value,

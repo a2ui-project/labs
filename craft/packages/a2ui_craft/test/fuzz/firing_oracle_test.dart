@@ -202,7 +202,11 @@ final class _Templates {
       case 1 when scope != _Scope.root:
         return _Set(_parts(_state(scope)), _value(scope, 2, bare: true));
       case 0 || 1 || 2:
-        return _Emit('e${random.nextInt(3)}', _arguments(scope));
+        // e2 is a long name, which an event counts per 16 code units.
+        return _Emit(
+          <String>['e0', 'e1', 'e2' * 20][random.nextInt(3)],
+          _arguments(scope),
+        );
       case 3:
         return scope == _Scope.root || random.nextBool() ? _Host() : _Given();
       case 4 || 5:
@@ -441,8 +445,11 @@ final class _Firing {
 
   /// The size of event arguments (`craft_limits`, requirement 9): a node per
   /// value and element, and a step per 16 code units of each string.
-  static int sizeOf(Map<String, Object> event) =>
-      event.values.fold(0, (int n, Object v) => n + _sizeOfValue(v));
+  static int sizeOf(Map<String, Object> event) => event.entries.fold(
+    0,
+    (int n, MapEntry<String, Object> e) =>
+        n + e.key.length ~/ 16 + _sizeOfValue(e.value),
+  );
 
   static int _sizeOfValue(Object value) => switch (value) {
     String() => 1 + value.length ~/ 16,
@@ -473,7 +480,7 @@ final class _Firing {
           event,
           isNode: false,
         );
-        steps += sizeOf(own) + sizeOf(event);
+        steps += name.length ~/ 16 + sizeOf(own) + sizeOf(event);
         events.add(
           'event $name ${canonical(<String, Object>{...own, ...event})}',
         );
@@ -613,6 +620,11 @@ Map<String, Object> _eventArguments(
       // Its length comes from a generator of its own, so that the rest of
       // the seed's choices stay as they were.
       arguments['s'] = 'y' * Random(gap).nextInt(limits.maxStringBytes + 1);
+    case 6 || 7:
+      // A long key, which every merge counts per 16 code units.
+      arguments['k' * (1 + Random(gap).nextInt(100))] = <String, Object>{
+        'n' * Random(gap + 1).nextInt(100): 1,
+      };
   }
   return arguments;
 }

@@ -167,10 +167,21 @@ final class _Generator {
       () => 'Button(onPressed: ${_handler(depth - 1)}, label: ${_value(1)})',
       () => _call(depth - 1),
       () => _call(depth - 1),
+      if (random.nextInt(8) == 0) () => _flood(),
       () =>
           'switch ${_value(1)} { 0: ${_widget(depth - 1)}, '
           'default: ${_widget(depth - 1)} }',
     ]);
+  }
+
+  /// A map of up to 4,000 template calls under keys of equal length, whose
+  /// positions and instances the runtime keeps in hash maps.
+  String _flood() {
+    if (_template + 1 >= templates) return 'Text(text: 1)';
+    final int callee =
+        _template + 1 + random.nextInt(templates - _template - 1);
+    final int n = <int>[100, 1000, 4000][random.nextInt(3)];
+    return 'Column(m: {${<String>[for (int i = 0; i < n; i += 1) 'k${i.toString().padLeft(6, '0')}: T$callee(a: 1, l: [], h: args.h)'].join(', ')}})';
   }
 
   String _call(int depth) {
@@ -356,13 +367,14 @@ List<Object> _handlers(Object? node, int limit) {
 }
 
 /// The size of a JSON value: a node per value, and one per 16 code units of
-/// each string.
+/// each string and key.
 int _size(Object? value) => switch (value) {
   String() => 1 + value.length ~/ 16,
   List<Object?>() => value.fold(1, (int n, Object? e) => n + _size(e)),
-  Map<String, Object?>() => value.values.fold(
+  Map<String, Object?>() => value.entries.fold(
     1,
-    (int n, Object? e) => n + _size(e),
+    (int n, MapEntry<String, Object?> e) =>
+        n + e.key.length ~/ 16 + _size(e.value),
   ),
   _ => 1,
 };
@@ -503,6 +515,7 @@ void main() {
               int size = 0;
               for (final HostEvent event in result.events) {
                 size += _size(a2uiJson(event.arguments));
+                if (event is TemplateEvent) size += event.name.length ~/ 16;
               }
               // An event counts the size of what it gives (`craft_limits`,
               // requirement 9): a node per value and 16 code units per step.

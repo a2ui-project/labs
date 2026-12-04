@@ -226,9 +226,9 @@ Object _position(ExpansionPath path, int depth, Frame frame) {
       : PathKey(depth - frame.depth, path.sublist(from));
 }
 
-/// A path, with a number in front, as a key whose hash and comparison do
-/// not read the characters of the names in it (which can be long; see the
-/// `craft_limits` blueprint, requirement 10) unless two keys collide.
+/// A path, with a number in front, as a key that compares its parts
+/// without joining them into a new string (the names in it can be long; see
+/// the `craft_limits` blueprint, requirement 10).
 final class PathKey {
   PathKey(this.depth, this.parts);
 
@@ -236,13 +236,7 @@ final class PathKey {
   final List<Object> parts;
 
   @override
-  late final int hashCode = Object.hash(
-    depth,
-    Object.hashAll(<int>[
-      for (final Object part in parts)
-        part is String ? part.length ^ 0x40000000 : part.hashCode,
-    ]),
-  );
+  late final int hashCode = Object.hash(depth, Object.hashAll(parts));
 
   @override
   bool operator ==(Object other) {
