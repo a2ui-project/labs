@@ -146,6 +146,7 @@ describe('reactAppBindings', () => {
     const bindings = reactAppBindings(catalogs);
 
     const withBindings = reactAppPrompt(catalogs, {bindings});
+    expect(withBindings).toContain('Import only from `react`, `a2ui`, and `a2ui:bindings`.');
     expect(withBindings).toContain('### Typed functions: `a2ui:bindings`');
     expect(withBindings).toContain(bindings.declarations.trimEnd());
     expect(reactAppPrompt(catalogs)).not.toContain('a2ui:bindings');
@@ -182,5 +183,44 @@ describe('reactAppBindings', () => {
     );
     // Only the closing delimiter of the JSDoc block itself should contain `*/`.
     expect(bindings.declarations.match(/\*\//g)).toEqual(['*/']);
+  });
+
+  it('generates typed args and JSDoc for list-layout catalog functions using parameters', () => {
+    const listCatalog = Catalog.fromJson(
+      {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        catalogId: 'https://example.com/list-bindings/catalog.json',
+        protocolVersion: '1.0',
+        components: {},
+        functions: [
+          {
+            name: 'lookupRate',
+            description: 'Looks up an interest rate.',
+            returnType: 'number',
+            parameters: {
+              type: 'object',
+              properties: {
+                termYears: {type: 'integer', description: 'Loan term in years.'},
+                region: {type: 'string'},
+              },
+              required: ['termYears'],
+            },
+          },
+        ],
+        $defs: {anyComponent: {not: {}}},
+      },
+      '1.0',
+    );
+    const bindings = reactAppBindings([listCatalog, reactAppCatalog()]);
+
+    expect(bindings.names).toEqual(['lookupRate']);
+    expect(bindings.declarations).toContain(
+      '  export function lookupRate(args: { termYears: number; region?: string }, options?: CallFunctionOptions): Promise<number>;',
+    );
+    expect(bindings.declarations).toContain('   * @param args.termYears Loan term in years.');
+    const prompt = reactAppPrompt([listCatalog, reactAppCatalog()], {bindings});
+    expect(prompt).toContain(
+      '- `lookupRate(args: { termYears: number; region?: string }): number`',
+    );
   });
 });

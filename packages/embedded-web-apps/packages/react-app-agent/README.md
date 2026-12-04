@@ -14,7 +14,7 @@ Agent-side React TSX generation SDK for the A2UI `EmbeddedWebApp` component. All
 - **Static analysis & checks**: `reactAppSourceFacts()` and `checkReactApp()` inspect TSX sources for imports, default exports, blocked browser APIs, misplaced React hooks, unknown functions, and allowlist coverage without requiring a TypeScript toolchain.
 - **Typed bindings**: `reactAppBindings()` generates `declare module 'a2ui:bindings'` TypeScript declarations from catalog and agent function schemas.
 - **Prompt fragment**: `reactAppPrompt()` builds the Markdown prompt rules, bundled `a2ui.d.ts` typings, callable function reference, optional `a2ui:bindings` declarations, and a worked A2UI Express example teaching the model to write React TSX inside `EmbeddedWebApp(...)`.
-- **Outbound transformer**: `ReactAppTransformer` adds the embedded web app catalog, strips model-supplied `compiled` payloads, fills in missing literal allowlists (`dataPaths`, `functions`, `actions`), runs structural checks, and optionally invokes a pluggable compiler.
+- **Outbound transformer**: `ReactAppTransformer` adds the embedded web app catalog, strips model-supplied `compiled` payloads, fills in missing literal allowlists (`dataPaths`, `functions`, `actions`), runs structural checks, and optionally invokes a pluggable compiler. `onError` defaults to `'passthrough'` (pass `{onError: 'raise'}` to fail closed with `ReactAppValidationError`). Instances hold mutable per-session `surfaceCatalogs` state (LRU capped at 256 surfaces), so use one transformer per session or pass `surfaceCatalogs` per call. Call `transformCatalogs()` first to enable undeclared-function checking.
 
 ## Development
 

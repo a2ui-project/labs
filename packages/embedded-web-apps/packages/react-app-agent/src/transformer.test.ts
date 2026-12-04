@@ -381,7 +381,7 @@ describe('ReactAppTransformer', () => {
 
   it('remembers surface catalogs until deleteSurface removes them', () => {
     const transformer = new ReactAppTransformer();
-    transformer.check(makeTurn());
+    transformer.process(makeTurn());
     const update = [
       {
         version: '1.0',
@@ -394,16 +394,47 @@ describe('ReactAppTransformer', () => {
 
     expect(transformer.check(update)).toEqual([]);
 
-    transformer.check([
+    transformer.process([
       {version: '1.0', deleteSurface: {surfaceId: 's'}} as unknown as AgentToRendererMessage,
     ]);
 
     expect(transformer.check(update)).toHaveLength(1);
   });
 
+  it('keeps check() side-effect-free with respect to surfaceCatalogs and lastResult', () => {
+    const transformer = new ReactAppTransformer();
+    const initialResult = transformer.process(makeTurn());
+    expect(transformer.lastResult).toBe(initialResult);
+
+    // Calling check() with deleteSurface must not evict live surface 's' or overwrite lastResult.
+    expect(
+      transformer.check([
+        {version: '1.0', deleteSurface: {surfaceId: 's'}} as unknown as AgentToRendererMessage,
+        {
+          version: '1.0',
+          createSurface: {surfaceId: 'draft', catalogId: BASIC_ID},
+        } as unknown as AgentToRendererMessage,
+      ]),
+    ).toEqual([]);
+    expect(transformer.lastResult).toBe(initialResult);
+
+    // Surface 's' is still remembered as BASIC_ID, while 'draft' was not added to session state.
+    const updateFor = (surfaceId: string): AgentToRendererMessage[] => [
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId,
+          components: [makeApp({catalogId: undefined, height: 0})],
+        },
+      } as unknown as AgentToRendererMessage,
+    ];
+    expect(transformer.check(updateFor('s'))).toEqual([]);
+    expect(transformer.check(updateFor('draft'))).toHaveLength(1);
+  });
+
   it('leaves instance state untouched when surfaceCatalogs override is passed', () => {
     const transformer = new ReactAppTransformer();
-    transformer.check(makeTurn(), {surfaceCatalogs: {}});
+    transformer.process(makeTurn(), {surfaceCatalogs: {}});
     const update = [
       {
         version: '1.0',
@@ -432,7 +463,7 @@ describe('ReactAppTransformer', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const transformer = new ReactAppTransformer();
     for (let i = 0; i < 257; i++) {
-      transformer.check([
+      transformer.process([
         {
           version: '1.0',
           createSurface: {surfaceId: `s-${i}`, catalogId: BASIC_ID},
@@ -459,7 +490,7 @@ describe('ReactAppTransformer', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const transformer = new ReactAppTransformer();
     for (let i = 0; i < 256; i++) {
-      transformer.check([
+      transformer.process([
         {
           version: '1.0',
           createSurface: {surfaceId: `s-${i}`, catalogId: BASIC_ID},
@@ -467,13 +498,13 @@ describe('ReactAppTransformer', () => {
       ]);
     }
     // Re-creating s-0 moves it to the most-recently-used slot, so s-1 is evicted next.
-    transformer.check([
+    transformer.process([
       {
         version: '1.0',
         createSurface: {surfaceId: 's-0', catalogId: BASIC_ID},
       } as unknown as AgentToRendererMessage,
     ]);
-    transformer.check([
+    transformer.process([
       {
         version: '1.0',
         createSurface: {surfaceId: 's-256', catalogId: BASIC_ID},
@@ -546,6 +577,21 @@ describe('ReactAppTransformer', () => {
       ),
     };
     expect(ReactAppTransformer.fillAllowlists(withDndAndSnippets)['dataPaths']).toEqual(['/n']);
+
+    const withGenericsAndDefaultBindings = {
+      id: 'a',
+      component: 'EmbeddedWebApp',
+      source:
+        'import fns from "a2ui:bindings";\n' +
+        makeSource(
+          "  const [vals] = useData<(string | number)[]>('/vals', []);\n" +
+            "  callFunction<({ id: string })[]>('queryItems', {});\n" +
+            '  fns.lookupRate({ termYears: 30 });',
+        ),
+    };
+    const filledGenerics = ReactAppTransformer.fillAllowlists(withGenericsAndDefaultBindings);
+    expect(filledGenerics['dataPaths']).toEqual(['/vals']);
+    expect(filledGenerics['functions']).toEqual(['lookupRate', 'queryItems']);
   });
 
   it('fills missing allowlists from literal uses without mutating input messages', () => {
@@ -782,6 +828,21 @@ describe('ReactAppTransformer', () => {
     });
     expect(typeErr.diagnostics.map(d => d.code)).toEqual(['type_error']);
     expect(typeErr.diagnostics[0].message).toContain('line 5, column 26:');
+
+    // Under default typeErrors='error' + passthrough, failed compiles must not attach `compiled`.
+    const strictPassthrough = new ReactAppTransformer({compile: typeErrorCompiler});
+    const failedResult = strictPassthrough.process(turn);
+    expect(failedResult.compiles[0].ok).toBe(false);
+    expect(Object.hasOwn(firstApp(failedResult.messages), 'compiled')).toBe(false);
+    expect(Object.hasOwn(failedResult.compiles[0].component, 'compiled')).toBe(false);
+
+    // An empty compiled string must never be attached (it would bypass browser transpilation).
+    const emptyCompiledResult = new ReactAppTransformer({
+      compile: () => ({ok: true, compiled: '', diagnostics: []}),
+    }).process(turn);
+    expect(emptyCompiledResult.compiles[0].ok).toBe(true);
+    expect(Object.hasOwn(firstApp(emptyCompiledResult.messages), 'compiled')).toBe(false);
+    expect(Object.hasOwn(emptyCompiledResult.compiles[0].component, 'compiled')).toBe(false);
 
     const lenient = new ReactAppTransformer({
       onError: 'raise',

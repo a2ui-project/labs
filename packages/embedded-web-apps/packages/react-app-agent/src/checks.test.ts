@@ -249,6 +249,34 @@ describe('checkReactApp', () => {
 
     expect(codes(makeApp({dataPaths: ['/count', '/a~0b/c~1d', '/items/0']}))).toEqual([]);
     expect(codes(makeApp({dataPaths: ['']}))).toEqual([['invalid_data_paths', 'dataPaths']]);
+    expect(codes(makeApp({dataPaths: ['/__proto__/polluted']}))).toEqual([
+      ['invalid_data_paths', 'dataPaths'],
+    ]);
+    expect(codes(makeApp({dataPaths: ['/items/constructor/x']}))).toEqual([
+      ['invalid_data_paths', 'dataPaths'],
+    ]);
+    expect(codes(makeApp({dataPaths: ['/prototype']}))).toEqual([
+      ['invalid_data_paths', 'dataPaths'],
+    ]);
+
+    // Root '/' allows absolute paths but does not match relative or empty paths.
+    expect(codes(makeApp({dataPaths: ['/']}))).toEqual([]);
+    expect(
+      codes({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        source: relativeSource,
+        dataPaths: ['/'],
+      }),
+    ).toEqual([['unlisted_use', 'dataPaths']]);
+    expect(
+      codes({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        source: makeSource("  const [x] = useData('', 0);"),
+        dataPaths: ['/'],
+      }),
+    ).toEqual([['unlisted_use', 'dataPaths']]);
   });
 
   it('flags compiled when checkReactApp is called directly', () => {
@@ -270,6 +298,7 @@ describe('checkReactApp', () => {
     'const help = "Try import a from \'b\'";\nexport default () => null;',
     "const help = `Try import a from 'b' and require('fs')`;\nexport default () => null;",
     "loader.import('plugin');\nexport default () => null;",
+    "validator.require('field');\nexport default () => null;",
     'function App() {}\nexport { App as default };',
   ])('allows valid import forms and comments: %s', source => {
     expect(codes(makeApp({source, dataPaths: []}))).toEqual([]);
@@ -311,6 +340,18 @@ describe('checkReactApp', () => {
         dataPaths: ['/items'],
       }),
     ).toEqual([]);
+  });
+
+  it('does not falsely flag top-level hooks after regexes containing slashes or parens in useMemo', () => {
+    const source = makeSource(
+      '  const clean = useMemo(() => "a/b".replace(/^\\//, ""), []);\n' +
+        '  const open = useMemo(() => "a(b".replace(/\\(/g, "["), []);\n' +
+        '  const [count] = useState(0);\n' +
+        '  return <div>{clean}{open}{count}</div>;',
+      'useData',
+    );
+
+    expect(codes({id: 'app', component: 'EmbeddedWebApp', source})).toEqual([]);
   });
 
   it('allows importing from a2ui:bindings', () => {
