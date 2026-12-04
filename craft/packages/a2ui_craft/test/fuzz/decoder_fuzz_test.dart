@@ -158,7 +158,7 @@ int checkDecoding(Uint8List blob, String reason) {
         '${error.runtimeType}: $error\n$stack\n$reason',
       );
     }
-    expect(watch.elapsed, lessThan(operationBound(500)), reason: reason);
+    expect(watch.elapsed, lessThan(timeBound(500)), reason: reason);
   }
   return decodings;
 }

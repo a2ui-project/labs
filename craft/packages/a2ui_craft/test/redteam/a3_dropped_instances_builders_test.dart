@@ -37,6 +37,6 @@ widget Root {f: true} = Column(
     expect(first.errors, isEmpty);
     expect(first.states, hasLength(24001));
     runtime.fire(handlersIn(first.root).single);
-    expect(within(1000, runtime.expand).errors, isEmpty);
+    expect(within(450, runtime.expand).errors, isEmpty);
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

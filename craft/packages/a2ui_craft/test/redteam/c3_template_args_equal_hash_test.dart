@@ -14,7 +14,7 @@
 
 // TemplateArgs.from (and the renderer's props map) key plain Dart maps by
 // the template's argument names: when the agent supplies a value for each
-// of 12,000 properties whose names share one VM hash, building the
+// of 16,000 properties whose names share one VM hash, building the
 // arguments of one component node is quadratic, at each update of it.
 @TestOn('vm')
 library;
@@ -26,8 +26,8 @@ import '../fuzz/fuzz_support.dart' show equalHashNames;
 import 'redteam_support.dart';
 
 void main() {
-  test('TemplateArgs.from over 12,000 properties of one hash', () {
-    final List<String> names = equalHashNames(14).take(12000).toList();
+  test('TemplateArgs.from over 16,000 properties of one hash', () {
+    final List<String> names = equalHashNames(14).take(16000).toList();
     final TemplateRegistry registry = registryOf(
       'import core;\nexport widget W = Column(c: [${names.map((String n) => 'args.$n').join(', ')}]);\n',
     );
@@ -38,6 +38,6 @@ void main() {
     final Map<String, Object?> props = <String, Object?>{
       for (final String n in names) n: const BoundValue(1),
     };
-    within(1000, () => TemplateArgs.from(interface, props));
+    within(380, () => TemplateArgs.from(interface, props));
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

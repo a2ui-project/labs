@@ -22,6 +22,8 @@ import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:a2ui_craft/model.dart';
 import 'package:test/test.dart';
 
+import 'support/time_bound.dart';
+
 const LibraryName _main = LibraryName(<String>['main']);
 const LibraryName _core = LibraryName(<String>['core']);
 
@@ -308,7 +310,7 @@ void main() {
     }
 
     const Timeout timeout = Timeout(Duration(seconds: 60));
-    const Duration quick = Duration(seconds: 10);
+    final Duration quick = timeBound(10000);
 
     test('repeated setters on a large payload cannot cause quadratic work in '
         'fire()', () {
@@ -528,7 +530,7 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
       final Stopwatch watch = Stopwatch()..start();
       final Expansion expansion = runtime.expand();
       // About 0.1 s shared; seconds when each instance copies.
-      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+      expect(watch.elapsed, lessThan(timeBound(2000)));
       expect(expansion.errors, isEmpty);
       expect(expansion.states, hasLength(2000));
       expect(fireRoot(runtime, 0).errors, isEmpty);
@@ -594,9 +596,7 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
       return source.toString();
     }
 
-    final bool web =
-        identical(1, 1.0) || const bool.fromEnvironment('dart.tool.dart2wasm');
-    final Duration quick = Duration(milliseconds: web ? 2500 : 500);
+    final Duration quick = timeBound(500);
 
     test('register and give their catalog in proportion to the source', () {
       final RemoteWidgetLibrary parsed = parseLibraryFile(
@@ -769,9 +769,7 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
   });
 
   group('names and reference parts', () {
-    final bool web =
-        identical(1, 1.0) || const bool.fromEnvironment('dart.tool.dart2wasm');
-    final int quick = web ? 5000 : 1000;
+    final Duration quick = timeBound(1000);
 
     void rejectedQuickly(void Function() body, CraftLimit limit) {
       final Stopwatch watch = Stopwatch()..start();
@@ -784,7 +782,7 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
           ),
         ),
       );
-      expect(watch.elapsedMilliseconds, lessThan(quick));
+      expect(watch.elapsed, lessThan(quick));
     }
 
     test('a source with a long name or a long reference is rejected', () {

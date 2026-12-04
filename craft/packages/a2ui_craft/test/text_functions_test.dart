@@ -23,6 +23,8 @@ import 'dart:math';
 import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:test/test.dart';
 
+import 'support/time_bound.dart';
+
 /// Calls the standard function [name] outside an evaluation.
 Object? _call(String name, Map<String, Object?> arguments) {
   final LocalFunction function = standardFunctions[name]!;
@@ -33,10 +35,6 @@ Object? _call(String name, Map<String, Object?> arguments) {
 }
 
 const LibraryName _main = LibraryName(<String>['main']);
-
-/// Compiled for the web, tests run several times slower.
-const bool _web =
-    identical(1, 1.0) || bool.fromEnvironment('dart.tool.dart2wasm');
 
 class _Core extends PrimitiveLibrary {
   @override
@@ -105,7 +103,7 @@ void main() {
         _call('split', <String, Object?>{'value': value, 'separator': search}),
         <String>[value],
       );
-      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(stopwatch.elapsed, lessThan(timeBound(5000)));
     });
 
     test('replace', () {
@@ -118,7 +116,7 @@ void main() {
         }),
         value,
       );
-      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(stopwatch.elapsed, lessThan(timeBound(5000)));
     });
   });
 
@@ -183,7 +181,7 @@ void main() {
       library: _main,
       widget: 'root',
     ).expand();
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+    expect(stopwatch.elapsed, lessThan(timeBound(3000)));
     expect(
       <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
       <String>['stepsExceeded'],
@@ -216,11 +214,7 @@ void main() {
         library: _main,
         widget: 'root',
       ).expand();
-      expect(
-        stopwatch.elapsed,
-        lessThan(Duration(milliseconds: _web ? 3750 : 750)),
-        reason: call,
-      );
+      expect(stopwatch.elapsed, lessThan(timeBound(750)), reason: call);
       expect(
         <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
         <String>['stepsExceeded'],
@@ -260,11 +254,7 @@ void main() {
         widget: 'root',
         data: data,
       ).expand();
-      expect(
-        stopwatch.elapsed,
-        lessThan(Duration(milliseconds: _web ? 3750 : 750)),
-        reason: call,
-      );
+      expect(stopwatch.elapsed, lessThan(timeBound(750)), reason: call);
       expect(
         <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
         <String>['stepsExceeded'],

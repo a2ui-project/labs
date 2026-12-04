@@ -30,14 +30,14 @@ widget Root = let s = "${'s' * 65000}", l = [${List<String>.filled(1000, 's').jo
 
 void main() {
   test('orElse of a list of 1,000 references to a 65 KB string', () {
-    within(1000, runtimeOf(loop('orElse(value: l, otherwise: 1)')).expand);
+    within(370, runtimeOf(loop('orElse(value: l, otherwise: 1)')).expand);
   }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('listWith on that list', () {
-    within(1000, runtimeOf(loop('listWith(list: l, value: 1)')).expand);
+    within(500, runtimeOf(loop('listWith(list: l, value: 1)')).expand);
   }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('orElse of the 65 KB string', () {
-    within(1000, runtimeOf(loop('orElse(value: s, otherwise: 1)')).expand);
+    within(160, runtimeOf(loop('orElse(value: s, otherwise: 1)')).expand);
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

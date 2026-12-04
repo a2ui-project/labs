@@ -222,7 +222,7 @@ int checkParsing(String source, String reason) {
       );
     }
     // Sources of up to a megabyte, under the load of parallel tests.
-    expect(watch.elapsed, lessThan(operationBound(1000)), reason: reason);
+    expect(watch.elapsed, lessThan(timeBound(1000)), reason: reason);
   }
   return parsed;
 }

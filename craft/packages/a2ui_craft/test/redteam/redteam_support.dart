@@ -17,12 +17,10 @@
 import 'package:a2ui_craft/a2ui_craft.dart' hide coreLibrary;
 import 'package:test/test.dart';
 
+import '../support/time_bound.dart';
+
 const LibraryName mainLibrary = LibraryName(<String>['main']);
 const LibraryName coreLibrary = LibraryName(<String>['core']);
-
-/// Compiled to JavaScript or WebAssembly, tests run several times slower.
-const bool onTheWeb =
-    identical(1, 1.0) || bool.fromEnvironment('dart.tool.dart2wasm');
 
 class Primitives extends PrimitiveLibrary {
   const Primitives();
@@ -47,13 +45,13 @@ CraftRuntime runtimeOf(String source, {Object? data}) => CraftRuntime(
   data: data,
 );
 
-/// Runs [body], which must finish within [milliseconds] (x5 on the web).
+/// Runs [body], which must finish within [timeBound] of [milliseconds].
 T within<T>(int milliseconds, T Function() body) {
   final Stopwatch watch = Stopwatch()..start();
   final T result = body();
   expect(
-    watch.elapsedMilliseconds,
-    lessThan(onTheWeb ? milliseconds * 5 : milliseconds),
+    watch.elapsed,
+    lessThan(timeBound(milliseconds)),
     reason: 'took ${watch.elapsed}',
   );
   return result;
