@@ -49,6 +49,14 @@ widget Root = Column(m: {${names.map((String k) => '$k: (x) => Text()').join(', 
     expect(within(1000, runtime.expand).errors, isEmpty);
   }, timeout: const Timeout(Duration(minutes: 5)));
 
+  test('registering 13,000 string values of one hash', () {
+    // The registry's check reads each string once, without keeping strings
+    // in a map that hashes them by their characters.
+    final String source =
+        'import core;\nwidget Root = Column(c: [${names.map((String k) => '"$k"').join(', ')}]);\n';
+    within(1000, () => registryOf(source));
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
   test('parsing and registering 13,000 map keys of one hash', () {
     final String source =
         'import core;\nwidget Root = Column(m: {${names.map((String k) => '$k: 1').join(', ')}});\n';

@@ -59,7 +59,6 @@ export 'src/runtime.dart'
         Failure,
         Firing,
         Pass,
-        Path,
         PrimitiveThunk,
         Stop,
         TemplateThunk,
