@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'name_map.dart';
 import 'rfw/model.dart';
 
 /// A deep copy of [library] that can't be changed: its lists and maps are
@@ -54,10 +55,7 @@ class _Copier {
 
   Map<String, Object?> _map(Map<String, Object?> map) => _once(
     map,
-    () => Map<String, Object?>.unmodifiable(<String, Object?>{
-      for (final MapEntry<String, Object?> e in map.entries)
-        e.key: _value(e.value),
-    }),
+    () => NameMap.mapped<String, Object?, Object?>(map, _value).freeze(),
   );
 
   List<Object> _parts(List<Object> parts) => List<Object>.unmodifiable(parts);
@@ -83,10 +81,11 @@ class _Copier {
       Loop() => Loop(_value(node.input)!, _value(node.output)!),
       Switch() => Switch(
         _value(node.input)!,
-        Map<Object?, Object>.unmodifiable(<Object?, Object>{
-          for (final MapEntry<Object?, Object> e in node.outputs.entries)
-            _value(e.key): _value(e.value)!,
-        }),
+        (NameMap<Object?, Object>()..addEntries(<MapEntry<Object?, Object>>[
+              for (final MapEntry<Object?, Object> e in node.outputs.entries)
+                MapEntry<Object?, Object>(_value(e.key), _value(e.value)!),
+            ]))
+            .freeze(),
       ),
       ConstructorCall() => ConstructorCall(node.name, _map(node.arguments)),
       WidgetBuilderDeclaration() => WidgetBuilderDeclaration(

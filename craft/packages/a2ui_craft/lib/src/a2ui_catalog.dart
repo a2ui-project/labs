@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'evaluator.dart';
+import 'name_map.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
 import 'template_registry.dart';
@@ -95,11 +96,14 @@ class TemplateInterface {
       if (checkable) _commonType('Checkable'),
       <String, Object?>{
         'type': 'object',
-        'properties': <String, Object?>{
-          'component': <String, Object?>{'const': component},
-          for (final MapEntry<String, ArgKind> p in properties.entries)
-            p.key: _commonType(p.value.commonType),
-        },
+        'properties': NameMap<String, Object?>()
+          ..['component'] = <String, Object?>{'const': component}
+          ..addAll(
+            NameMap.mapped<String, ArgKind, Object?>(
+              properties,
+              (ArgKind kind) => _commonType(kind.commonType),
+            ),
+          ),
         'required': <Object?>['component'],
       },
     ],
@@ -186,16 +190,22 @@ Map<String, TemplateInterface> templateInterfaces(
 TemplateInterface _interface(Map<String, ArgKind> kinds) {
   // Built once, so that the interface takes time in proportion to the
   // arguments (see the `craft_limits` blueprint, requirement 10).
-  final Set<String> setters = <String>{
-    for (final MapEntry<String, ArgKind> p in kinds.entries)
-      if (p.value.isValue && !_excluded(p.key)) setterName(p.key),
-  };
+  final NameMap<String, bool> setters = NameMap<String, bool>();
+  for (final MapEntry<String, ArgKind> p in kinds.entries) {
+    if (p.value.isValue && !_excluded(p.key)) setters[setterName(p.key)] = true;
+  }
   bool isSetter(String arg) =>
-      kinds[arg] == ArgKind.action && setters.contains(arg);
-  return TemplateInterface(<String, ArgKind>{
-    for (final MapEntry<String, ArgKind> a in kinds.entries)
-      if (!_excluded(a.key) && !isSetter(a.key)) a.key: a.value,
-  }, checkable: kinds.keys.any(checkResultArgs.contains));
+      kinds[arg] == ArgKind.action && setters.containsKey(arg);
+  final NameMap<String, ArgKind> properties = NameMap<String, ArgKind>();
+  eachWithHash(kinds, (String arg, ArgKind kind, int hash) {
+    if (!_excluded(arg) && !isSetter(arg)) {
+      properties.putWithHash(arg, hash, kind);
+    }
+  });
+  return TemplateInterface(
+    properties,
+    checkable: kinds.keys.any(checkResultArgs.contains),
+  );
 }
 
 bool _excluded(String arg) =>
@@ -242,14 +252,14 @@ class _ArgUses {
   /// The node of the uses of [arg] of [template], which is walked too.
   int argNode(ResolvedName template, String arg) {
     add(template);
-    return (_argNodes[template.fullName] ??= <String, int>{})[arg] ??=
+    return (_argNodes[template.fullName] ??= NameMap<String, int>())[arg] ??=
         newNode();
   }
 
   /// Walks [template] (once).
   void add(ResolvedName template) {
     if (_read.containsKey(template.fullName)) return;
-    _read[template.fullName] = <String, int>{};
+    _read[template.fullName] = NameMap<String, int>();
     _toWalk.add(template);
   }
 
@@ -280,10 +290,19 @@ class _ArgUses {
 
   /// The kind of each argument that [template] reads, in the order of its
   /// first use; [solve] must have run.
-  Map<String, ArgKind> kinds(ResolvedName template) => <String, ArgKind>{
-    for (final String arg in _read[template.fullName]!.keys)
-      arg: _join(_uses[_argNodes[template.fullName]![arg]!]),
-  };
+  Map<String, ArgKind> kinds(ResolvedName template) {
+    final Map<String, int> nodes =
+        _argNodes[template.fullName] ?? const <String, int>{};
+    final NameMap<String, ArgKind> kinds = NameMap<String, ArgKind>();
+    eachWithHash(_read[template.fullName]!, (String arg, int _, int hash) {
+      kinds.putWithHash(
+        arg,
+        hash,
+        _join(_uses[lookupWithHash(nodes, arg, hash)!]),
+      );
+    });
+    return kinds;
+  }
 
   /// The kind that the metadata of [primitive] gives [arg] under `args`.
   ArgKind primitiveArg(ResolvedName primitive, String arg) =>

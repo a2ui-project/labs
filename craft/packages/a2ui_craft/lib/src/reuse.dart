@@ -26,10 +26,12 @@ import 'runtime.dart'
         Env,
         Failure,
         Pass,
+        Path,
         PrimitiveThunk,
         Stop,
         TemplateThunk,
-        Thunk;
+        Thunk,
+        hashesOf;
 import 'template_registry.dart';
 
 // Incremental expansion (see the `craft_runtime` blueprint, requirement 15).
@@ -223,20 +225,27 @@ Object _position(ExpansionPath path, int depth, Frame frame) {
   final int from = frame.pathLength;
   return from == path.length
       ? depth - frame.depth
-      : PathKey(depth - frame.depth, path.sublist(from));
+      : PathKey(
+          depth - frame.depth,
+          path.sublist(from),
+          hashesOf(path).sublist(from),
+        );
 }
 
-/// A path, with a number in front, as a key that compares its parts
-/// without joining them into a new string (the names in it can be long; see
-/// the `craft_limits` blueprint, requirement 10).
+/// A path, with a number in front, as a key whose hash combines the hashes
+/// of its parts (see [Path]): no name is hashed again or copied into a new
+/// string, and names that template content chooses to collide in a
+/// runtime's own string hash do not collide here (see the `craft_limits`
+/// blueprint, requirement 10).
 final class PathKey {
-  PathKey(this.depth, this.parts);
+  PathKey(this.depth, this.parts, this.hashes);
 
   final int depth;
   final List<Object> parts;
+  final List<int> hashes;
 
   @override
-  late final int hashCode = Object.hash(depth, Object.hashAll(parts));
+  late final int hashCode = Object.hash(depth, Object.hashAll(hashes));
 
   @override
   bool operator ==(Object other) {
@@ -245,6 +254,9 @@ final class PathKey {
         other.parts.length != parts.length ||
         other.hashCode != hashCode) {
       return false;
+    }
+    for (int i = 0; i < parts.length; i += 1) {
+      if (other.hashes[i] != hashes[i]) return false;
     }
     for (int i = 0; i < parts.length; i += 1) {
       if (!identical(parts[i], other.parts[i]) && parts[i] != other.parts[i]) {

@@ -174,12 +174,17 @@ final class _Generator {
     ]);
   }
 
-  /// A map of up to 4,000 template calls under keys of equal length, whose
-  /// positions and instances the runtime keeps in hash maps.
+  /// A map of up to 4,000 template calls under keys of equal length, or of
+  /// one hash, whose positions and instances the runtime keeps in hash maps.
   String _flood() {
     if (_template + 1 >= templates) return 'Text(text: 1)';
     final int callee =
         _template + 1 + random.nextInt(templates - _template - 1);
+    if (random.nextBool()) {
+      // Up to 12,000 names that share one hash in the VM's own string hash.
+      final int n = <int>[1000, 12000][random.nextInt(2)];
+      return 'Column(m: {${<String>[for (final String key in _equalHashNames.take(n)) '$key: T$callee()'].join(', ')}})';
+    }
     final int n = <int>[100, 1000, 4000][random.nextInt(3)];
     return 'Column(m: {${<String>[for (int i = 0; i < n; i += 1) 'k${i.toString().padLeft(6, '0')}: T$callee(a: 1, l: [], h: args.h)'].join(', ')}})';
   }
@@ -405,6 +410,9 @@ void _checkExpansion(Expansion e, CraftLimits limits, String reason) {
     expect(e.steps, lessThanOrEqualTo(limits.maxSteps), reason: reason);
   }
 }
+
+/// 16,384 names that share one hash in the VM's string hash, made once.
+final List<String> _equalHashNames = equalHashNames(14);
 
 /// The longest each kind of operation took, for the log.
 final Map<String, Duration> _slowest = <String, Duration>{};

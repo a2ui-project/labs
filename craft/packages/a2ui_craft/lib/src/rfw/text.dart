@@ -8,6 +8,7 @@
 import 'dart:math';
 
 import '../limits.dart';
+import '../name_map.dart';
 import 'model.dart';
 
 /// Parse a Remote Flutter Widgets text data file.
@@ -2891,8 +2892,7 @@ class _Parser {
     required bool extended,
     List<String> widgetBuilderScope = const <String>[],
   }) {
-    final DynamicMap results =
-        DynamicMap(); // ignore: prefer_collection_literals
+    final NameMap<String, Object?> results = NameMap<String, Object?>();
     while (_source.current is! _SymbolToken) {
       final String key = _readKey();
       if (results.containsKey(key)) {
@@ -2936,7 +2936,7 @@ class _Parser {
   }
 
   /// The `let` bindings of the declaration being read, by name.
-  final Map<String, Object> _letValues = <String, Object>{};
+  final Map<String, Object> _letValues = NameMap<String, Object>();
 
   DynamicList _readList({
     required bool extended,
@@ -3042,7 +3042,7 @@ class _Parser {
       extended: true,
       widgetBuilderScope: widgetBuilderScope,
     );
-    final cases = <Object?, Object>{};
+    final cases = NameMap<Object?, Object>();
     _expectSymbol(_SymbolToken.openBrace);
     while (_source.current is! _SymbolToken) {
       final Object? key;

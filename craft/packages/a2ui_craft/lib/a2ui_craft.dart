@@ -59,9 +59,11 @@ export 'src/runtime.dart'
         Failure,
         Firing,
         Pass,
+        Path,
         PrimitiveThunk,
         Stop,
         TemplateThunk,
-        Thunk;
+        Thunk,
+        hashesOf;
 export 'src/standard_functions.dart';
 export 'src/template_registry.dart';
