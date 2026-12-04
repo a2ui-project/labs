@@ -149,15 +149,15 @@ void main() {
         invokeFunction(
           'regex',
           standardFunctions['regex']!,
-          <String, Object>{'value': 'a' * 15, 'pattern': 'b'},
+          <String, Object>{'value': 'a' * 15, 'pattern': 'b{14}'},
           CraftLimits.defaults,
           charge: charged.add,
         ),
         false,
       );
-      // Compiling: size 1 + 1 = 2 units, 1 step; the search: (1 + 1) *
-      // (15 + 1) = 32 units, 34 in all, 3 steps.
-      expect(charged, <int>[1, 2]);
+      // Compiling: size 15 + 1 = 16 units, 1 step, before the search: (15 +
+      // 1) * (15 + 1) = 256 units, 272 in all, 17 steps.
+      expect(charged, <int>[1, 16]);
     });
   });
 
@@ -215,6 +215,50 @@ void main() {
         registry,
         library: _main,
         widget: 'root',
+      ).expand();
+      expect(
+        stopwatch.elapsed,
+        lessThan(Duration(milliseconds: _web ? 3750 : 750)),
+        reason: call,
+      );
+      expect(
+        <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
+        <String>['stepsExceeded'],
+        reason: call,
+      );
+    }
+  });
+
+  test('comparing long strings in a loop counts their units', () {
+    // When comparing counted one step whatever its strings, these loops
+    // compared 30,000 pairs of equal 60 KB strings without running out.
+    final String s = 'a' * 30000;
+    final Map<String, Object?> data = <String, Object?>{
+      's': 'b' * 60000,
+      't': '${'b' * 59999}b',
+    };
+    for (final String call in <String>[
+      'equals(a: data.s, b: data.t)',
+      'contains(list: [data.s], value: data.t)',
+      'listWithout(list: [data.s], value: data.t)',
+    ]) {
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(coreLibrary, _Core())
+        ..setTemplateLibrary(
+          _main,
+          parseLibraryFile(
+            'import core;\n'
+            'widget root = let s = "$s" in Column(children: [\n'
+            '  ...for c in split(value: s, separator: ""): Text(t: $call),\n'
+            ']);',
+          ),
+        );
+      final Stopwatch stopwatch = Stopwatch()..start();
+      final Expansion expansion = CraftRuntime(
+        registry,
+        library: _main,
+        widget: 'root',
+        data: data,
       ).expand();
       expect(
         stopwatch.elapsed,

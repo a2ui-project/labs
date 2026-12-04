@@ -67,7 +67,7 @@ final Map<String, LocalFunction> standardFunctions =
         metered: (DynamicMap arguments, MeteredFunctionContext context) {
           final String a = displayString(arguments['a']);
           final String b = displayString(arguments['b']);
-          _countCopy(context, a.length + b.length);
+          WorkMeter(context).count(a.length + b.length);
           return '$a$b';
         },
       ),
@@ -77,7 +77,7 @@ final Map<String, LocalFunction> standardFunctions =
         },
         metered: (DynamicMap arguments, MeteredFunctionContext context) {
           if (arguments['value'] case final String value) {
-            _countCopy(context, value.length);
+            WorkMeter(context).count(value.length);
             return value.trim();
           }
           return null;
@@ -225,10 +225,14 @@ LocalFunction _comparison(bool Function(int comparison) test) => LocalFunction(
 
 // --- Equality, booleans, strings, lists ---------------------------------------
 
-LocalFunction _equality({required bool wantEqual}) => LocalFunction(
+LocalFunction _equality({required bool wantEqual}) => MeteredFunction(
   arguments: _twoAny,
-  implementation: (DynamicMap arguments) =>
-      valueEquals(arguments['a']!, arguments['b']!) == wantEqual,
+  metered: (DynamicMap arguments, MeteredFunctionContext context) {
+    final Object a = arguments['a']!;
+    final Object b = arguments['b']!;
+    WorkMeter(context).count(equalityUnits(a, b));
+    return valueEquals(a, b) == wantEqual;
+  },
 );
 
 LocalFunction _binaryBoolean(bool Function(bool a, bool b) combine) =>
@@ -244,28 +248,31 @@ LocalFunction _binaryBoolean(bool Function(bool a, bool b) combine) =>
           },
     );
 
-/// Counts the steps of a function that scans or copies [units] UTF-16 code
-/// units: one per 16 whole units, so that a short string costs nothing more
-/// (see the `craft_functions` blueprint, requirement 11).
-void _countCopy(MeteredFunctionContext context, int units) {
-  if (units >= _unitsPerCopyStep) context.charge(units ~/ _unitsPerCopyStep);
-}
-
-const int _unitsPerCopyStep = 16;
-
 bool _has(List<Object?> list, Object value) =>
     list.any((Object? e) => valueEquals(e ?? missing, value));
 
-/// A (list, value) function: an absent list is the empty list.
+/// A (list, value) function: an absent list is the empty list. Before
+/// [compute] runs, it counts the units of comparing a present value with every
+/// element (see the `craft_functions` blueprint, requirement 12).
 LocalFunction _listFunction(
   Object Function(List<Object?> list, Object value) compute,
-) => LocalFunction(
+) => MeteredFunction(
   arguments: const <String, FunctionArgType>{
     'list': FunctionArgType.list,
     'value': FunctionArgType.any,
   },
-  implementation: (DynamicMap arguments) => compute(switch (arguments['list']) {
-    final List<Object?> list => list,
-    _ => const <Object?>[],
-  }, arguments['value']!),
+  metered: (DynamicMap arguments, MeteredFunctionContext context) {
+    final List<Object?> list = switch (arguments['list']) {
+      final List<Object?> list => list,
+      _ => const <Object?>[],
+    };
+    final Object value = arguments['value']!;
+    if (value is! Missing) {
+      final WorkMeter meter = WorkMeter(context);
+      for (final Object? e in list) {
+        meter.count(equalityUnits(e, value));
+      }
+    }
+    return compute(list, value);
+  },
 );

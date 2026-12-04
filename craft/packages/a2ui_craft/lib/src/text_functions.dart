@@ -35,28 +35,29 @@ final Map<String, LocalFunction> textFunctions = <String, LocalFunction>{
           (final List<Object?> list, final String separator) => _join(
             list,
             separator,
-            _Meter(context)..count(separator.length),
+            WorkMeter(context)..count(separator.length),
           ),
           _ => null,
         },
   ),
   'replace': _metered(
     const <String>['value', 'search', 'replacement'],
-    (List<String> a, _Meter meter) => _replaceLiteral(a[0], a[1], a[2], meter),
+    (List<String> a, WorkMeter meter) =>
+        _replaceLiteral(a[0], a[1], a[2], meter),
   ),
   'regex': _regexFunction(
     const <String>['value', 'pattern'],
-    (CraftRegex regex, List<String> a, _Meter meter) =>
-        meter.search(regex, RegexInput(a[0]), 0, RegexCaptures.none) != null,
+    (CraftRegex regex, List<String> a, WorkMeter meter) =>
+        meter.search(regex, _Subject(a[0]), 0, RegexCaptures.none) != null,
   ),
   'regexFind': _regexFunction(const <String>['value', 'pattern'], (
     CraftRegex regex,
     List<String> a,
-    _Meter meter,
+    WorkMeter meter,
   ) {
     final Int32List? match = meter.search(
       regex,
-      RegexInput(a[0]),
+      _Subject(a[0]),
       0,
       RegexCaptures.match,
     );
@@ -65,11 +66,11 @@ final Map<String, LocalFunction> textFunctions = <String, LocalFunction>{
   'regexCapture': _regexFunction(const <String>['value', 'pattern'], (
     CraftRegex regex,
     List<String> a,
-    _Meter meter,
+    WorkMeter meter,
   ) {
     final Int32List? match = meter.search(
       regex,
-      RegexInput(a[0]),
+      _Subject(a[0]),
       0,
       RegexCaptures.groups,
     );
@@ -83,16 +84,16 @@ final Map<String, LocalFunction> textFunctions = <String, LocalFunction>{
   }),
   'regexReplace': _regexFunction(
     const <String>['value', 'pattern', 'replacement'],
-    (CraftRegex regex, List<String> a, _Meter meter) =>
+    (CraftRegex regex, List<String> a, WorkMeter meter) =>
         _replaceRegex(regex, a[0], a[2], meter),
   ),
-  'toInt': _metered(const <String>['value'], (List<String> a, _Meter _) {
+  'toInt': _metered(const <String>['value'], (List<String> a, WorkMeter _) {
     final _Decimal? decimal = _Decimal.parse(a[0]);
     return decimal != null && decimal.isInteger ? decimal.toInteger() : null;
   }),
   'toNumber': _metered(const <String>[
     'value',
-  ], (List<String> a, _Meter _) => _Decimal.parse(a[0])?.toNumber()),
+  ], (List<String> a, WorkMeter _) => _Decimal.parse(a[0])?.toNumber()),
   'dateToDays': _strings(const <String>[
     'value',
   ], (List<String> a) => _days(a[0])),
@@ -129,10 +130,10 @@ LocalFunction _strings(
 );
 
 /// Like [_strings], for a function whose work grows with its strings: it
-/// first counts the code units of its arguments (see [_Meter]).
+/// first counts the code units of its arguments (see [WorkMeter]).
 MeteredFunction _metered(
   List<String> names,
-  Object? Function(List<String> arguments, _Meter meter) compute,
+  Object? Function(List<String> arguments, WorkMeter meter) compute,
 ) => MeteredFunction(
   arguments: <String, FunctionArgType>{
     for (final String name in names) name: FunctionArgType.string,
@@ -143,38 +144,19 @@ MeteredFunction _metered(
         if (arguments[name] case final String value) value,
     ];
     if (values.length < names.length) return null;
-    final _Meter meter = _Meter(context)
+    final WorkMeter meter = WorkMeter(context)
       ..count(values.fold(0, (int sum, String v) => sum + v.length));
     return compute(values, meter);
   },
 );
 
-/// The work units that make one step (see the `craft_functions` blueprint,
-/// requirement 14).
-const int unitsPerStep = 16;
-
-/// Counts the work units of one call, a step per [unitsPerStep] units,
-/// rounded up, charging the steps as the units are counted.
-final class _Meter {
-  _Meter(this.context);
-
-  final MeteredFunctionContext context;
-  int _units = 0;
-  int _steps = 0;
-
-  void count(int units) {
-    _units += units;
-    final int steps = (_units + unitsPerStep - 1) ~/ unitsPerStep;
-    if (steps > _steps) {
-      context.charge(steps - _steps);
-      _steps = steps;
-    }
-  }
-
-  /// A search of [regex] from code point [start], counted first.
+/// The search units of the regex functions (see the `craft_functions`
+/// blueprint, requirement 16), counted before each search.
+extension on WorkMeter {
+  /// A search of [regex] in [value] from code point [start].
   Int32List? search(
     CraftRegex regex,
-    RegexInput input,
+    _Subject value,
     int start,
     RegexCaptures captures,
   ) {
@@ -182,10 +164,23 @@ final class _Meter {
     count(
       (regex.size + 1) *
           (groups + 1) *
-          (input.text.length - input.offsets[start] + 1),
+          (value.text.length - value.offset(start) + 1),
     );
-    return regex.search(input, start, captures);
+    return regex.search(value.input, start, captures);
   }
+}
+
+/// A value that the regex functions search, decoded into code points only
+/// when a search, counted first, needs it.
+final class _Subject {
+  _Subject(this.text);
+
+  final String text;
+
+  late final RegexInput input = RegexInput(text);
+
+  /// The UTF-16 offset of code point [start].
+  int offset(int start) => start == 0 ? 0 : input.offsets[start];
 }
 
 // --- Split, join, replace ----------------------------------------------------
@@ -200,7 +195,7 @@ String displayString(Object? value) => switch (value) {
   _ => '',
 };
 
-List<String> _split(List<String> a, _Meter meter) {
+List<String> _split(List<String> a, WorkMeter meter) {
   final (String value, String separator) = (a[0], a[1]);
   final List<String> parts;
   if (separator.isEmpty) {
@@ -256,7 +251,7 @@ List<int> _occurrences(String value, String search) {
 final class _Output {
   _Output(this.meter);
 
-  final _Meter meter;
+  final WorkMeter meter;
   final StringBuffer _buffer = StringBuffer();
   int _bytes = 0;
   bool _afterHighSurrogate = false;
@@ -292,7 +287,7 @@ final class _Output {
   String toString() => _buffer.toString();
 }
 
-String _join(List<Object?> list, String separator, _Meter meter) {
+String _join(List<Object?> list, String separator, WorkMeter meter) {
   final _Output out = _Output(meter);
   for (int i = 0; i < list.length; i += 1) {
     if (i > 0) out.write(separator);
@@ -305,7 +300,7 @@ String _replaceLiteral(
   String value,
   String search,
   String replacement,
-  _Meter meter,
+  WorkMeter meter,
 ) {
   final _Output out = _Output(meter);
   if (search.isEmpty) {
@@ -338,7 +333,7 @@ String _replaceLiteral(
 /// argument is present.
 MeteredFunction _regexFunction(
   List<String> names,
-  Object? Function(CraftRegex regex, List<String> arguments, _Meter meter)
+  Object? Function(CraftRegex regex, List<String> arguments, WorkMeter meter)
   compute,
 ) => MeteredFunction(
   arguments: <String, FunctionArgType>{
@@ -353,10 +348,11 @@ MeteredFunction _regexFunction(
     } on RegexSyntaxException catch (error) {
       throw EvaluationException(
         EvaluationErrorKind.invalidArgument,
-        'The pattern "$pattern" is not in the regex dialect: $error',
+        'The pattern "${truncated(pattern)}" is not in the regex '
+        'dialect: $error',
       );
     }
-    final _Meter meter = _Meter(context)..count(regex.size + 1);
+    final WorkMeter meter = WorkMeter(context)..count(regex.size + 1);
     final List<String> values = <String>[
       for (final String name in names)
         if (arguments[name] case final String value) value,
@@ -372,16 +368,16 @@ String _replaceRegex(
   CraftRegex regex,
   String value,
   String replacement,
-  _Meter meter,
+  WorkMeter meter,
 ) {
-  final RegexInput input = RegexInput(value);
+  final _Subject subject = _Subject(value);
   final _Output out = _Output(meter);
   int start = 0;
   int last = 0;
-  while (start <= input.length) {
+  do {
     final Int32List? match = meter.search(
       regex,
-      input,
+      subject,
       start,
       RegexCaptures.match,
     );
@@ -390,8 +386,9 @@ String _replaceRegex(
       ..write(value.substring(last, match[0]))
       ..write(replacement);
     last = match[1];
-    start = _codePointAt(input, match[1]) + (match[0] == match[1] ? 1 : 0);
-  }
+    start =
+        _codePointAt(subject.input, match[1]) + (match[0] == match[1] ? 1 : 0);
+  } while (start <= subject.input.length);
   out.write(value.substring(last));
   return out.toString();
 }

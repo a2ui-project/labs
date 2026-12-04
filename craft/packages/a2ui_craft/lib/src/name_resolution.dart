@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import 'rfw/model.dart';
-import 'rfw/text.dart' show constructCallNames, isExcludedFromQualifiedNames;
+import 'rfw/text.dart'
+    show constructCallNames, isCallName, isExcludedFromQualifiedNames;
 
 /// Separates a library qualifier from a name: `core::Button`.
 const String qualifierSeparator = '::';
@@ -274,13 +275,16 @@ class NameResolver {
   /// `absent`) is callable only bare. A host function of library `fmt` is registered as
   /// `fmt::price` and callable only as `fmt::price`, from a library that
   /// is or imports `fmt`. A key qualified with `core` is never callable:
-  /// `core::x` always means the standard function `x`.
+  /// `core::x` always means the standard function `x`. A name that no
+  /// source can write ([isCallName]), such as `core::fmt::price`, is never
+  /// callable.
   String? functionKey(
     LibraryName from,
     String name,
     bool Function(String key) isRegistered,
   ) {
     final (LibraryName? qualifier, String bare) = splitQualifiedName(name);
+    if (bare.contains(qualifierSeparator)) return null;
     if (qualifier == null) {
       return isRegistered(bare) ? bare : null;
     }

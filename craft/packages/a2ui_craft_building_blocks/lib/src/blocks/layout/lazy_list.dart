@@ -22,6 +22,10 @@ import '../../layout.dart';
 import '../../values.dart';
 import '../shared.dart';
 
+/// The least extent of a LazyList item along its axis, so that items of no
+/// extent still fill the viewport and the items built stay bounded.
+const double _minItemExtent = 1;
+
 /// Builds `LazyList`.
 Widget buildLazyList(BuildContext context, BlockArgs args) {
   final List<Object?> items = switch (args['items']) {
@@ -69,7 +73,17 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
                         ),
                         Axis.vertical => EdgeInsets.only(top: gap),
                       },
-                child: builder(keys[index], items[index]),
+                child: ConstrainedBox(
+                  constraints: switch (direction) {
+                    Axis.horizontal => const BoxConstraints(
+                      minWidth: _minItemExtent,
+                    ),
+                    Axis.vertical => const BoxConstraints(
+                      minHeight: _minItemExtent,
+                    ),
+                  },
+                  child: builder(keys[index], items[index]),
+                ),
               ),
             ),
     ),

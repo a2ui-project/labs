@@ -818,7 +818,8 @@
   features: [F-CRAFT-NAMES-11]
   description:
     Standard functions are called bare or as core::name from any library; a host function is called
-    by its qualified key, only from a library that imports its library.
+    by its qualified key, only from a library that imports its library. A name with two ::, which no
+    source can write, calls nothing (core::fmt::price is not fmt::price).
   libraries:
     main: |
       import core;
@@ -910,6 +911,21 @@
       from: main
       name: x
       functions: [core::x]
+      expect: {key: null}
+    - query: functionKey
+      from: other
+      name: core::fmt::price
+      functions: [add, fmt::price]
+      expect: {key: null}
+    - query: functionKey
+      from: main
+      name: core::fmt::price
+      functions: [add, fmt::price]
+      expect: {key: null}
+    - query: functionKey
+      from: main
+      name: fmt::fmt::price
+      functions: [add, fmt::price]
       expect: {key: null}
 - name: visible_functions
   action: resolve_names

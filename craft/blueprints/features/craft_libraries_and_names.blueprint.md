@@ -23,6 +23,7 @@ Two kinds of library take part. A **template library** is a parsed library (see 
 - Each part of a qualifier, and the name after `::`, MUST be an identifier that is not one of the reserved words `absent`, `args`, `call`, `data`, `event`, `false`, `media`, `set`, `state`, `theme`, `true` (`absent` and `call` are reserved by `craft_language_extensions`), the keywords `default`, `for`, `import`, `in`, `null`, `widget` (see `craft_text_format`, requirement 4), or `switch`. An integer, a string or one of these words before or after `::` MUST be rejected. (A library may still declare a widget with such a name, as RFW does not check declaration names, but it cannot be called by a qualified name.) In a value position, a loop variable or builder argument in scope reads as a reference (as in `craft_text_format`), and a `let` binding as its value (see `craft_language_extensions`), so a qualifier starting with one MUST be rejected too.
 - A qualified call MUST parse to a widget call whose name is the qualified string with the parts joined by `.` and no whitespace (`acme.ui::Card`), both as a declaration's root and inside values. The canonical JSON form is unchanged.
 - A qualified name followed by `.` in a value position MUST parse to a symbol reference whose symbol is the qualified string (`scan::Scanner.version` has the symbol `scan::Scanner` and the parts `version`).
+- So the name of a widget call, and the symbol of a symbol reference, is always an identifier or a qualified name as above, with exactly one `::`. A library that holds another one, such as `core::fmt::price` or `a b`, cannot come from a source: a decoder MUST reject it (`craft_binary_format`, requirement 5), and a registry MUST reject such a library built by the host, leaving its registrations unchanged.
 - A single `:` MUST still separate a key from its value, and an unqualified `Name.part` MUST still parse to a symbol reference as in `craft_text_format`.
 - As a declaration's root, a dotted name followed by `(` without `::` MUST be rejected, reporting the first `.`, as RFW does. In a value position such a name is a symbol reference (see `craft_text_format`), and the `(` that follows it MUST be rejected.
 
@@ -90,6 +91,7 @@ Functions share the call syntax with widgets and follow the same naming rule. Th
 - A standard function MUST be callable from any library as `add`, and also as `core::add` unless its name is one of the words that requirement 1 excludes after `::`; both forms MUST map to the key `add`. A standard function named by such a word (`absent`, `call`) is callable only bare: `core::absent` MUST NOT map to it.
 - A host function MUST be callable only by its qualified key (`fmt::price`), and only from a library that is `fmt` or imports `fmt`. The bare name `price` and the form `core::price` MUST NOT map to it.
 - A key qualified with `core` (`core::x`) MUST NOT be callable by any name, since `core::x` always means the standard function `x`.
+- A name with more than one `::` MUST NOT map to any key: `core::fmt::price` is neither the standard function `fmt::price` nor the host function `fmt::price`, whatever `L` imports.
 - An engine MUST be able to list every function name callable from `L`, each mapped to its registered key. The list MUST NOT contain `core::` followed by a word that requirement 1 excludes after `::`.
 
 ### **12. Visible names**
@@ -149,10 +151,10 @@ The shared cases are in `conformance/craft/craft_libraries_and_names.yaml`, incl
 - **Imported-only resolution**: own declarations skipped, bare and qualified.
 - **Primitive libraries**: resolving from a primitive library.
 - **Catalog components**: a template catalog's exported, private and imported names and an unregistered catalog; a primitive catalog.
-- **Function keys**: standard and host functions, callable or not, from importing, non-importing and the function's own library, and `core::add` from a library that does not import core; a key qualified with core; `absent` and `call` callable bare but not as `core::absent` or `core::call`; the list of visible functions, which lists `absent` and `call` only bare.
+- **Function keys**: standard and host functions, callable or not, from importing, non-importing and the function's own library, and `core::add` from a library that does not import core; a key qualified with core; `absent` and `call` callable bare but not as `core::absent` or `core::call`; names with two `::` (`core::fmt::price`, `fmt::fmt::price`) mapping to no key, whether or not the library imports `fmt`; the list of visible functions, which lists `absent` and `call` only bare.
 - **Visible names**: bare and qualified names of a library and its imports.
 
-Unit tests in the Dart engine additionally cover the candidates and messages of failures, the position RFW reports for a dotted root name, and the resolver's cache.
+The decoder's rejection of call and symbol names that no source can write is cased in `craft_binary_format.yaml`. Unit tests in the Dart engine additionally cover a registry rejecting such a library built by the host, the candidates and messages of failures, the position RFW reports for a dotted root name, and the resolver's cache.
 
 ---
 

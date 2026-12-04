@@ -115,7 +115,7 @@ class Frame {
   int nodes = 0;
 
   List<ArgumentRead> reads = const <ArgumentRead>[];
-  List<(String, StateInstance)> instances = const <(String, StateInstance)>[];
+  List<(Object, StateInstance)> instances = const <(Object, StateInstance)>[];
   List<Observation> observations = const <Observation>[];
 
   /// The frames directly inside it, in order.
@@ -143,8 +143,8 @@ class Frame {
     reads.add(read);
   }
 
-  void addInstance(String key, StateInstance instance) {
-    if (instances.isEmpty) instances = <(String, StateInstance)>[];
+  void addInstance(Object key, StateInstance instance) {
+    if (instances.isEmpty) instances = <(Object, StateInstance)>[];
     instances.add((key, instance));
   }
 
@@ -190,6 +190,7 @@ class Frame {
       return _held = true;
     }
     _held =
+        pass.comparisons.take(observations.length) &&
         observations.every((Observation o) => o.holdsIn(pass)) &&
         children.every((Frame c) => c.holdIn(pass));
     if (_held) heldIn(pass);
@@ -220,38 +221,57 @@ Map<String, Argument> _outside(Thunk thunk) => switch (thunk) {
 /// inside [frame]: the depth below it and the rest of the path.
 Object _position(ExpansionPath path, int depth, Frame frame) {
   final int from = frame.pathLength;
-  return switch (path.length - from) {
-    0 => depth - frame.depth,
-    1 => (depth - frame.depth, path[from]),
-    2 => (depth - frame.depth, path[from], path[from + 1]),
-    _ => _FramePosition(depth - frame.depth, path.sublist(from)),
-  };
+  return from == path.length
+      ? depth - frame.depth
+      : PathKey(depth - frame.depth, path.sublist(from));
 }
 
-/// A position deeper than two path segments below its frame: the depth below
-/// the frame and the rest of the path, compared segment by segment, so that
-/// `0` and `"0"` differ and no segment can make two paths look alike.
-final class _FramePosition {
-  const _FramePosition(this.depthDelta, this.segments);
+/// A path, with a number in front, as a key whose hash and comparison do
+/// not read the characters of the names in it (which can be long; see the
+/// `craft_limits` blueprint, requirement 10) unless two keys collide.
+final class PathKey {
+  PathKey(this.depth, this.parts);
 
-  final int depthDelta;
-  final List<Object> segments;
+  final int depth;
+  final List<Object> parts;
+
+  @override
+  late final int hashCode = Object.hash(
+    depth,
+    Object.hashAll(<int>[
+      for (final Object part in parts)
+        part is String ? part.length ^ 0x40000000 : part.hashCode,
+    ]),
+  );
 
   @override
   bool operator ==(Object other) {
-    if (other is! _FramePosition ||
-        other.depthDelta != depthDelta ||
-        other.segments.length != segments.length) {
+    if (other is! PathKey ||
+        other.depth != depth ||
+        other.parts.length != parts.length ||
+        other.hashCode != hashCode) {
       return false;
     }
-    for (int i = 0; i < segments.length; i += 1) {
-      if (segments[i] != other.segments[i]) return false;
+    for (int i = 0; i < parts.length; i += 1) {
+      if (!identical(parts[i], other.parts[i]) && parts[i] != other.parts[i]) {
+        return false;
+      }
     }
     return true;
   }
+}
 
-  @override
-  int get hashCode => Object.hash(depthDelta, Object.hashAll(segments));
+/// The comparisons that one expansion may make to decide what to reuse (see
+/// the `craft_runtime` blueprint, requirement 15): once they run out, every
+/// check fails and the rest is expanded again, which the expansion's own
+/// budget bounds.
+final class Meter {
+  Meter(this._left);
+
+  int _left;
+
+  /// Takes [count] comparisons; false when they ran out.
+  bool take([int count = 1]) => (_left -= count) >= 0;
 }
 
 /// A read of an argument from outside a frame, at a depth.
@@ -293,7 +313,9 @@ final class _DataObservation extends Observation {
   @override
   bool holdsIn(Pass pass) {
     if (identical(pass.data, _data)) return true;
-    if (!_same(Pass.readPath(pass.data, parts), value)) return false;
+    if (!_same(pass.comparisons, Pass.readPath(pass.data, parts), value)) {
+      return false;
+    }
     _data = pass.data;
     return true;
   }
@@ -312,7 +334,9 @@ final class _MediaObservation extends Observation {
   @override
   bool holdsIn(Pass pass) {
     if (identical(pass.media, _media)) return true;
-    if (!_same(readMedia(pass.media, parts), value)) return false;
+    if (!_same(pass.comparisons, readMedia(pass.media, parts), value)) {
+      return false;
+    }
     _media = pass.media;
     return true;
   }
@@ -333,7 +357,9 @@ final class _StateObservation extends Observation {
   bool holdsIn(Pass pass) {
     final Map<String, Object> state = instance.value;
     if (identical(state, _state)) return true;
-    if (!_same(Pass.readPath(state, parts), value)) return false;
+    if (!_same(pass.comparisons, Pass.readPath(state, parts), value)) {
+      return false;
+    }
     _state = state;
     return true;
   }
@@ -354,7 +380,13 @@ final class _SymbolObservation extends Observation {
   bool holdsIn(Pass pass) {
     final TemplateRegistry registry = pass.registry;
     if (registry.revision == _revision) return true;
-    if (!_same(registry.readSymbol(library, reference), value)) return false;
+    if (!_same(
+      pass.comparisons,
+      registry.readSymbol(library, reference),
+      value,
+    )) {
+      return false;
+    }
     _revision = registry.revision;
     return true;
   }
@@ -475,9 +507,10 @@ extension Reusing on Pass {
   /// otherwise null, the reads done so far being those that expanding the
   /// frame does first.
   Object? _reuse(Frame frame, Thunk thunk) {
-    if (!_sameThunk(frame.thunk, thunk)) return null;
-    for (final (String key, StateInstance instance) in frame.instances) {
-      if (!identical(instances[key], instance) ||
+    if (!_sameThunk(comparisons, frame.thunk, thunk)) return null;
+    for (final (Object key, StateInstance instance) in frame.instances) {
+      if (!comparisons.take() ||
+          !identical(instances[key], instance) ||
           instance.generation != registry.generation(instance.widget.library)) {
         return null;
       }
@@ -488,7 +521,7 @@ extension Reusing on Pass {
     try {
       for (final ArgumentRead read in frame.reads) {
         final Argument? argument = arguments[read.name];
-        if (argument == null) return null;
+        if (argument == null || !comparisons.take()) return null;
         depth = read.depth;
         Object outcome;
         try {
@@ -496,7 +529,7 @@ extension Reusing on Pass {
         } on Failure catch (failure) {
           outcome = failure;
         }
-        if (!_same(read.outcome, outcome)) return null;
+        if (!_same(comparisons, read.outcome, outcome)) return null;
       }
     } finally {
       depth = outer;
@@ -510,7 +543,7 @@ extension Reusing on Pass {
       throw Stop(ExpansionErrorKind.nodesExceeded, 'Too many nodes.');
     }
     errors.addAll(frame.errors);
-    for (final (String key, StateInstance instance) in frame.instances) {
+    for (final (Object key, StateInstance instance) in frame.instances) {
       if (seen.add(key)) states.add(ExpandedState(instance));
       for (final Frame outer in frames) {
         outer.addInstance(key, instance);
@@ -639,49 +672,54 @@ extension Reusing on Pass {
 /// Whether expanding [b] does what expanding [a] did, given that the
 /// arguments, observations and instances that the expansion read are the
 /// same.
-bool _sameThunk(Thunk a, Thunk b) {
+bool _sameThunk(Meter m, Thunk a, Thunk b) {
   final Env x = a.site;
   final Env y = b.site;
   if (!identical(a.call, b.call) ||
       x.library != y.library ||
       x.declaration != y.declaration ||
-      !_sameObjects(x.chain, y.chain)) {
+      !_sameObjects(m, x.chain, y.chain)) {
     return false;
   }
   return switch ((a, b)) {
     (final TemplateThunk a, final TemplateThunk b) =>
       identical(a.resolved.declaration, b.resolved.declaration) &&
           a.resolved.fullName == b.resolved.fullName &&
-          _sameKeys(a.arguments, b.arguments),
+          _sameKeys(m, a.arguments, b.arguments),
     (final PrimitiveThunk a, final PrimitiveThunk b) =>
       a.name == b.name &&
-          (a.call != null || _same(a.arguments, b.arguments)) &&
-          _sameScope(x, y),
+          (a.call != null || _same(m, a.arguments, b.arguments)) &&
+          _sameScope(m, x, y),
     _ => false,
   };
 }
 
 /// Whether [x] and [y] give the same values for what a node evaluated in
 /// them reads, apart from their arguments' values.
-bool _sameScope(Env x, Env y) =>
+bool _sameScope(Meter m, Env x, Env y) =>
     identical(x.instance, y.instance) &&
-    _same(x.loops, y.loops) &&
-    _same(x.builderArguments, y.builderArguments) &&
-    _sameKeys(x.arguments, y.arguments);
+    _same(m, x.loops, y.loops) &&
+    _same(m, x.builderArguments, y.builderArguments) &&
+    _sameKeys(m, x.arguments, y.arguments);
 
-bool _sameObjects(List<Object> a, List<Object> b) {
-  if (a.length != b.length) return false;
+bool _sameObjects(Meter m, List<Object> a, List<Object> b) {
+  if (a.length != b.length || !m.take(a.length)) return false;
   for (int i = 0; i < a.length; i += 1) {
     if (!identical(a[i], b[i])) return false;
   }
   return true;
 }
 
-bool _sameKeys(Map<String, Object?> a, Map<String, Object?> b) {
-  if (a.length != b.length) return false;
+bool _sameKeys(Meter m, Map<String, Object?> a, Map<String, Object?> b) {
+  if (a.length != b.length || !m.take(a.length)) return false;
   final Iterator<String> other = b.keys.iterator;
   for (final String key in a.keys) {
-    if (!other.moveNext() || other.current != key) return false;
+    if (!other.moveNext()) return false;
+    final String current = other.current;
+    if (!identical(current, key) &&
+        (!m.take(key.length >> 4) || current != key)) {
+      return false;
+    }
   }
   return true;
 }
@@ -691,10 +729,13 @@ bool _sameKeys(Map<String, Object?> a, Map<String, Object?> b) {
 /// integer is not the same as a double, map entries come in the same
 /// order), handlers that fire the same way, the same failures. Widget calls
 /// and builders are never the same, unless identical.
-bool _same(Object? a, Object? b) {
+bool _same(Meter m, Object? a, Object? b) {
   if (identical(a, b)) return true;
+  if (!m.take()) return false;
   switch (a) {
-    case String() || bool():
+    case String():
+      return b is String && m.take(a.length >> 4) && a == b;
+    case bool():
       return a == b;
     case num():
       return b is num &&
@@ -704,15 +745,17 @@ bool _same(Object? a, Object? b) {
     case Missing():
       return b is Missing;
     case List<Object?>():
-      if (b is! List<Object?> || a.length != b.length) return false;
+      if (b is! List<Object?> || a.length != b.length || !m.take(a.length)) {
+        return false;
+      }
       for (int i = 0; i < a.length; i += 1) {
-        if (!_same(a[i], b[i])) return false;
+        if (!_same(m, a[i], b[i])) return false;
       }
       return true;
     case Map<String, Object?>():
-      if (b is! Map<String, Object?> || !_sameKeys(a, b)) return false;
+      if (b is! Map<String, Object?> || !_sameKeys(m, a, b)) return false;
       for (final MapEntry<String, Object?> e in a.entries) {
-        if (!_same(e.value, b[e.key])) return false;
+        if (!_same(m, e.value, b[e.key])) return false;
       }
       return true;
     case HostHandler() || HostWidget():
@@ -720,19 +763,19 @@ bool _same(Object? a, Object? b) {
     case EventValue():
       return b is EventValue &&
           a.name == b.name &&
-          _same(a.arguments, b.arguments);
+          _same(m, a.arguments, b.arguments);
     case SetStateValue():
       return b is SetStateValue &&
           identical(a.owner, b.owner) &&
-          _same(a.parts, b.parts) &&
-          _same(a.value, b.value);
+          _same(m, a.parts, b.parts) &&
+          _same(m, a.value, b.value);
     case HandlerCallValue():
       return b is HandlerCallValue &&
-          _same(a.handler, b.handler) &&
-          _same(a.arguments, b.arguments);
+          _same(m, a.handler, b.handler) &&
+          _same(m, a.arguments, b.arguments);
     case FireTimeValue():
       return b is FireTimeValue &&
-          _sameDeferred(a.closure as Deferred, b.closure as Deferred);
+          _sameDeferred(m, a.closure as Deferred, b.closure as Deferred);
     case Failure():
       return b is Failure &&
           a.kind == b.kind &&
@@ -747,29 +790,33 @@ bool _same(Object? a, Object? b) {
 /// Whether firing [b] evaluates to what firing [a] does: the same payload
 /// at the same depth in the same scope, reading the same arguments, data
 /// and media.
-bool _sameDeferred(Deferred a, Deferred b) {
+bool _sameDeferred(Meter m, Deferred a, Deferred b) {
   final Env x = a.env;
   final Env y = b.env;
   if (!identical(a.payload, b.payload) ||
       a.depth != b.depth ||
       x.library != y.library ||
       x.declaration != y.declaration ||
-      !_sameObjects(x.chain, y.chain) ||
-      !_sameScope(x, y)) {
+      !_sameObjects(m, x.chain, y.chain) ||
+      !_sameScope(m, x, y)) {
     return false;
   }
   for (final Reference reference in a.references) {
+    if (!m.take()) return false;
     final bool same = switch (reference) {
       ArgsReference(:final List<Object> parts) => x.arguments.entries.every(
         (MapEntry<String, Argument> e) =>
-            (parts.isNotEmpty && parts.first != e.key) ||
-            _same(e.value.outcome, y.arguments[e.key]!.outcome),
+            m.take() &&
+            ((parts.isNotEmpty && parts.first != e.key) ||
+                _same(m, e.value.outcome, y.arguments[e.key]!.outcome)),
       ),
       DataReference(:final List<Object> parts) => _same(
+        m,
         Pass.readPath(a.data, parts),
         Pass.readPath(b.data, parts),
       ),
       MediaReference(:final List<Object> parts) => _same(
+        m,
         readMedia(a.media, parts),
         readMedia(b.media, parts),
       ),

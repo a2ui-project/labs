@@ -767,4 +767,138 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
     expect(output.errors, isEmpty);
     expect((output.root as WidgetNode).arguments['b'], <Object>[1, 2, 3]);
   });
+
+  group('names and reference parts', () {
+    final bool web =
+        identical(1, 1.0) || const bool.fromEnvironment('dart.tool.dart2wasm');
+    final int quick = web ? 5000 : 1000;
+
+    void rejectedQuickly(void Function() body, CraftLimit limit) {
+      final Stopwatch watch = Stopwatch()..start();
+      expect(
+        body,
+        throwsA(
+          allOf(
+            _limit(limit),
+            predicate((Object e) => '$e'.length < 400, 'quotes no long name'),
+          ),
+        ),
+      );
+      expect(watch.elapsedMilliseconds, lessThan(quick));
+    }
+
+    test('a source with a long name or a long reference is rejected', () {
+      rejectedQuickly(
+        () => parseLibraryFile('widget A = T(${'n' * 1000000}: 1);'),
+        CraftLimit.maxStringBytes,
+      );
+      rejectedQuickly(
+        () => parseLibraryFile('widget A = T(a: data${'.a' * 450000});'),
+        CraftLimit.maxDepth,
+      );
+      rejectedQuickly(
+        () => parseDataFile('{${'k' * 70000}: 1}'),
+        CraftLimit.maxStringBytes,
+      );
+    });
+
+    Uint8List blob(List<int> body) => Uint8List.fromList(<int>[
+      0xFE, 0x43, 0x52, 0x46, 1, 0, 1, 0, // signature, versions
+      ...List<int>.filled(8, 0), // no imports
+      1, 0, 0, 0, 0, 0, 0, 0, // one declaration
+      1, 0, 0, 0, 0, 0, 0, 0, 0x41, // "A"
+      ...List<int>.filled(16, 0), // flags, no initial state
+      0x09, ...body,
+    ]);
+    List<int> int64(int n) => <int>[
+      for (int i = 0; i < 8; i += 1) (n >> (8 * i)) & 0xFF,
+    ];
+
+    test('a blob with a long name or many parts fails before reading it', () {
+      rejectedQuickly(
+        () => decodeLibraryBlob(
+          blob(<int>[...int64(1000000), ...List<int>.filled(1000000, 0x61)]),
+        ),
+        CraftLimit.maxStringBytes,
+      );
+      rejectedQuickly(
+        () => decodeLibraryBlob(
+          blob(<int>[
+            ...int64(1), 0x54, ...int64(1), ...int64(1), 0x61, // T(a: ...
+            0x0A, ...int64(100000), // an args reference of 100,000 parts
+            for (int i = 0; i < 100000; i += 1) ...<int>[0x02, ...int64(0)],
+            ...int64(0),
+          ]),
+        ),
+        CraftLimit.maxDepth,
+      );
+      expect(
+        () => decodeDataBlob(
+          Uint8List.fromList(<int>[
+            0xFE, 0x43, 0x52, 0x44, 1, 0, 1, 0, 0x07, ...int64(1), //
+            ...int64(4), 0x61, 0x62, 0x63, 0x64, 0x01,
+          ]),
+          limits: CraftLimits(maxStringBytes: 3),
+        ),
+        throwsA(
+          isA<BlobFormatException>().having(
+            (BlobFormatException e) => e.offset,
+            'offset',
+            17,
+          ),
+        ),
+      );
+    });
+
+    test('a library built in code is checked like a parsed one', () {
+      final CraftLimits limits = CraftLimits(maxStringBytes: 5, maxDepth: 4);
+      void register(RemoteWidgetLibrary library) =>
+          TemplateRegistry(limits: limits).setTemplateLibrary(_main, library);
+      RemoteWidgetLibrary root(Object value) =>
+          RemoteWidgetLibrary(const <Import>[], <WidgetDeclaration>[
+            WidgetDeclaration(
+              'A',
+              null,
+              ConstructorCall('T', <String, Object?>{'a': value}),
+            ),
+          ]);
+      register(root(const DataReference(<Object>['a', 'b', 'c', 'd'])));
+      for (final (Object value, CraftLimit limit) in <(Object, CraftLimit)>[
+        (
+          const ConstructorCall('Abcdef', <String, Object?>{}),
+          CraftLimit.maxStringBytes,
+        ),
+        (
+          const ConstructorCall('T', <String, Object?>{'abcdef': 1}),
+          CraftLimit.maxStringBytes,
+        ),
+        (
+          const EventHandler('abcdef', <String, Object?>{}),
+          CraftLimit.maxStringBytes,
+        ),
+        (
+          const DataReference(<Object>['a', 'b', 'c', 'd', 'e']),
+          CraftLimit.maxDepth,
+        ),
+        (
+          SetStateHandler(const StateReference(<Object>[0, 1, 2, 3, 4]), 1),
+          CraftLimit.maxDepth,
+        ),
+      ]) {
+        expect(() => register(root(value)), throwsA(_limit(limit)));
+      }
+      expect(
+        () => register(
+          const RemoteWidgetLibrary(<Import>[
+            Import(LibraryName(<String>['abcdef'])),
+          ], <WidgetDeclaration>[]),
+        ),
+        throwsA(_limit(CraftLimit.maxStringBytes)),
+      );
+      expect(
+        () => register(root(const SymbolReference('a b', <Object>[]))),
+        throwsArgumentError,
+      );
+    });
+  });
 }

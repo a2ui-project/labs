@@ -186,6 +186,7 @@ class MediaContext {
 Object readMedia(MediaContext? media, List<Object> parts) {
   Object current = media?.toMap() ?? missing;
   for (final Object part in parts) {
+    if (current is Missing) break;
     current = switch ((current, part)) {
       (final Map<String, Object> map, final String key) => map[key] ?? missing,
       _ => missing,
