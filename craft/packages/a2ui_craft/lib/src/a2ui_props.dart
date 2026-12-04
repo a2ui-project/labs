@@ -17,6 +17,7 @@ import 'expansion.dart';
 import 'limits.dart';
 import 'rfw/model.dart';
 import 'runtime.dart';
+import 'name_map.dart';
 
 /// A resolved property of an A2UI component node, as an A2UI renderer hands it
 /// to a component implementation (see the `craft_a2ui_integration` blueprint,
@@ -288,9 +289,16 @@ typedef JsonMap = Map<String, Object?>;
 Object? a2uiJson(Object value) => switch (value) {
   Missing() => null,
   List<Object>() => <Object?>[for (final Object e in value) a2uiJson(e)],
-  Map<String, Object>() => <String, Object?>{
-    for (final MapEntry<String, Object> e in value.entries)
-      if (e.value is! Missing) e.key: a2uiJson(e.value),
-  },
+  Map<String, Object>() => _jsonMap(value),
   _ => value,
 };
+
+/// [map] without its absent entries, converted by [a2uiJson], keeping the
+/// hashes of its keys (see [NameMap]).
+Map<String, Object?> _jsonMap(Map<String, Object> map) {
+  final NameMap<String, Object?> result = NameMap<String, Object?>();
+  eachWithHash(map, (String key, Object value, int hash) {
+    if (value is! Missing) result.putWithHash(key, hash, a2uiJson(value));
+  });
+  return result;
+}

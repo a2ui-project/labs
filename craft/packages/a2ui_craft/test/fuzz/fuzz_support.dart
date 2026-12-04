@@ -146,3 +146,38 @@ Object? _sorted(Object? value) => switch (value) {
   double() when !value.isFinite => '$value',
   _ => value,
 };
+
+int _step(int h, int c) {
+  h = (h + c) & 0xffffffff;
+  h = (h + (h << 10)) & 0xffffffff;
+  return h ^ (h >> 6);
+}
+
+/// 2^[levels] names of 1 + 4·[levels] characters that share one hash in
+/// the Dart VM's String.hashCode (unseeded Jenkins one-at-a-time): blocks of
+/// four characters that reach the same internal state, chained. Elsewhere
+/// they are merely names of equal length.
+List<String> equalHashNames(int levels) {
+  const String alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  int state = _step(0, 0x6B); // k
+  List<String> names = <String>['k'];
+  for (int l = 0; l < levels; l += 1) {
+    final Map<int, String> seen = <int, String>{};
+    List<String>? pair;
+    for (int i = 0; pair == null; i += 1) {
+      final List<int> block = <int>[
+        for (int j = 0, n = i; j < 4; j += 1, n ~/= alphabet.length)
+          alphabet.codeUnitAt(n % alphabet.length),
+      ];
+      final int s = block.fold(state, _step);
+      final String text = String.fromCharCodes(block);
+      if (seen[s] case final String other) {
+        pair = <String>[other, text];
+        state = s;
+      }
+      seen[s] = text;
+    }
+    names = <String>[for (final String n in names) ...pair.map((p) => n + p)];
+  }
+  return names;
+}

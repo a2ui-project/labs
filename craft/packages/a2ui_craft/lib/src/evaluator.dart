@@ -18,6 +18,7 @@ import 'media_context.dart';
 import 'metered_function.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
+import 'name_map.dart';
 
 /// Reads the symbol reference [reference] written in [library]; the result
 /// is a value of the language.
@@ -240,10 +241,10 @@ class _Evaluation {
     null || Missing() => missing,
     bool() || int() || double() || String() => node,
     List<Object?>() => <Object>[for (final Object? e in node) eval(e)],
-    Map<String, Object?>() => <String, Object>{
-      for (final MapEntry<String, Object?> e in node.entries)
-        e.key: eval(e.value),
-    },
+    Map<String, Object?>() => NameMap.mapped<String, Object?, Object>(
+      node,
+      eval,
+    ),
     ArgsReference() => _read(args, node.parts),
     DataReference() => _read(data, node.parts),
     StateReference() => _read(state, node.parts),

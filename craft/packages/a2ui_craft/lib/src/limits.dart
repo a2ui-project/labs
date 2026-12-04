@@ -223,10 +223,10 @@ Object _limitedValue(
     List<Object?>() => <Object>[
       for (final Object? e in value) _limitedValue(e, limits, keep, depth + 1),
     ],
-    Map<Object?, Object?>() when isStringKeyed(value) => <String, Object>{
-      for (final MapEntry<Object?, Object?> e in value.entries)
-        e.key as String: _limitedValue(e.value, limits, keep, depth + 1),
-    },
+    Map<Object?, Object?>() when isStringKeyed(value) => stringKeyedValue(
+      value,
+      (Object? e) => _limitedValue(e, limits, keep, depth + 1),
+    ),
     _ => toValue(value),
   };
 }

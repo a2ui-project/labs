@@ -12,12 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:collection';
+
 import 'evaluator.dart';
 import 'expansion.dart';
 import 'functions.dart';
 import 'limits.dart';
 import 'media_context.dart';
 import 'metered_function.dart' show equalityUnits, unitsPerStep;
+import 'name_map.dart';
 import 'name_resolution.dart';
 import 'reuse.dart' show Frame, Meter, PathKey, Reusing;
 import 'rfw/model.dart';
@@ -347,13 +350,19 @@ class CraftRuntime {
             '$widget is not a widget visible from $library.',
           )
         : pass.expandWidget(
-            pass.thunk(resolved, <String, Object>{..._args}),
+            pass.thunk(resolved, NameMap<String, Object>.of(_args)),
             const <Object>[],
           );
     final _PathTrie builders = _PathTrie.of(pass.builders);
     _instances.removeWhere(
       (Object key, StateInstance instance) =>
-          !pass.seen.contains(key) && !builders.isBelow(instance.path),
+          !pass.seen.contains(key) &&
+          !builders.isBelow(
+            (key as PathKey).parts,
+            key.hashes,
+            // The parts of the instance's path, without its widget name.
+            key.parts.length - 2,
+          ),
     );
     return pass.expansion(root);
   }
@@ -371,7 +380,7 @@ class CraftRuntime {
     final Pass pass = Pass(this);
     final _PlacedBuilder placed = builder.closure as _PlacedBuilder;
     final _Builder closure = placed.builder;
-    final ExpansionPath path = <Object>[...builder.path, key];
+    final Path path = placed.path.child(key, keyHash(key));
     final Object root;
     try {
       final Object value;
@@ -452,17 +461,18 @@ class CraftRuntime {
     return FireResult(firing.events, firing.errors, stateChanged: changed);
   }
 
-  bool _isExpanded(StateInstance instance) => identical(
-    _instances[_instanceKey(instance.path, instance.widget)],
-    instance,
-  );
+  bool _isExpanded(StateInstance instance) =>
+      identical(_instances[_instanceKeys[instance]], instance);
+
+  /// The key each instance is kept under in [_instances].
+  final Expando<PathKey> _instanceKeys = Expando<PathKey>();
 
   StateInstance _instance(
+    PathKey key,
     ExpansionPath path,
     ResolvedName resolved,
     WidgetDeclaration declaration,
   ) {
-    final Object key = _instanceKey(path, resolved.fullName);
     final int generation = registry.generation(resolved.library);
     final StateInstance? existing = _instances[key];
     if (existing != null &&
@@ -470,13 +480,15 @@ class CraftRuntime {
         identical(existing.declaration, declaration)) {
       return existing;
     }
-    return _instances[key] = StateInstance(
+    final StateInstance instance = StateInstance(
       List<Object>.unmodifiable(path),
       resolved.fullName,
       declaration,
       generation,
       _initialState(declaration),
     );
+    _instanceKeys[instance] = key;
+    return _instances[key] = instance;
   }
 
   Map<String, Object> _initialState(WidgetDeclaration declaration) {
@@ -501,12 +513,23 @@ class CraftRuntime {
     return _initialStates[declaration] = state;
   }
 
-  /// The key of the instance of [widget] at [path], which does not copy the
-  /// names in [path].
-  static Object _instanceKey(
+  /// The key of the instance of [declaration], named [widget], at [path],
+  /// which hashes no name again (see [Path]).
+  static PathKey _instanceKey(
     ExpansionPath path,
     FullyQualifiedWidgetName widget,
-  ) => PathKey(0, <Object>[...path, widget.widget, widget.library]);
+    WidgetDeclaration declaration,
+  ) => PathKey(
+    0,
+    <Object>[...path, widget.widget, widget.library],
+    <int>[
+      ...hashesOf(path),
+      _declarationHashes[declaration] ??= nameHash(declaration.name),
+      widget.library.hashCode,
+    ],
+  );
+
+  static final Expando<int> _declarationHashes = Expando<int>();
 
   /// Converts host input into a value, as `limitedValue` does, also keeping
   /// [HostHandler]s and [HostWidget]s when [host] is true.
@@ -533,11 +556,14 @@ class CraftRuntime {
 /// The paths of builders, so that whether a path is inside one takes time
 /// in proportion to the path, however many builders there are.
 final class _PathTrie {
-  _PathTrie.of(Iterable<ExpansionPath> paths) {
-    for (final ExpansionPath path in paths) {
+  _PathTrie.of(Iterable<Path> paths) {
+    for (final Path path in paths) {
       _PathTrie node = this;
-      for (final Object part in path) {
-        node = node._children[part] ??= _PathTrie._();
+      for (int i = 0; i < path.length; i += 1) {
+        final int hash = path.hashes[i];
+        node =
+            node._children.getWithHash(path[i], hash) ??
+            _put(node, path[i], hash);
       }
       node._end = true;
     }
@@ -545,15 +571,22 @@ final class _PathTrie {
 
   _PathTrie._();
 
-  final Map<Object, _PathTrie> _children = <Object, _PathTrie>{};
+  static _PathTrie _put(_PathTrie parent, Object part, int hash) {
+    final _PathTrie child = _PathTrie._();
+    parent._children.putWithHash(part, hash, child);
+    return child;
+  }
+
+  final NameMap<Object, _PathTrie> _children = NameMap<Object, _PathTrie>();
   bool _end = false;
 
-  /// Whether one of the paths is a proper prefix of [path].
-  bool isBelow(ExpansionPath path) {
+  /// Whether one of the paths is a proper prefix of the first [length] parts
+  /// of [parts], whose hashes are [hashes].
+  bool isBelow(List<Object> parts, List<int> hashes, int length) {
     _PathTrie? node = this;
-    for (final Object part in path) {
+    for (int i = 0; i < length; i += 1) {
       if (node!._end) return true;
-      node = node._children[part];
+      node = node._children.getWithHash(parts[i], hashes[i]);
       if (node == null) return false;
     }
     return false;
@@ -608,7 +641,13 @@ class Firing {
             case final Map<String, Object> own) {
           _step((handler.name.length >> 4) + _size(own) + _size(arguments));
           events.add(
-            TemplateEvent(handler.name, <String, Object>{...own, ...arguments}),
+            TemplateEvent(
+              handler.name,
+              NameMap<String, Object>.merged(<Map<String, Object>>[
+                own,
+                arguments,
+              ]),
+            ),
           );
         }
       case SetStateValue():
@@ -619,7 +658,13 @@ class Firing {
         if (payload(handler.arguments, arguments, errors)
             case final Map<String, Object> own) {
           _step(_size(arguments) + _size(own));
-          run(handler.handler, <String, Object>{...arguments, ...own});
+          run(
+            handler.handler,
+            NameMap<String, Object>.merged(<Map<String, Object>>[
+              arguments,
+              own,
+            ]),
+          );
         }
       case HostHandler():
         _step(_size(arguments));
@@ -720,6 +765,7 @@ class Firing {
     int replaced = 0;
     int added = 0;
     int depth = 0;
+    final List<int> hashes = _partHashes(parts);
     Object? replace(Object current, int i) {
       if (i == parts.length) {
         (replaced, _) = _measure(current);
@@ -728,11 +774,15 @@ class Firing {
       }
       switch ((current, parts[i])) {
         case (final Map<String, Object> map, final String key)
-            when map.containsKey(key):
-          final Object? element = replace(map[key]!, i + 1);
+            when lookupWithHash(map, key, hashes[i]) != null:
+          final Object? element = replace(
+            lookupWithHash(map, key, hashes[i])!,
+            i + 1,
+          );
           if (element == null) return null;
           _step(map.length);
-          return <String, Object>{...map}..[key] = element;
+          return NameMap<String, Object>.of(map)
+            ..putWithHash(key, hashes[i], element);
         case (final List<Object> list, final int index)
             when index >= 0 && index < list.length:
           final Object? element = replace(list[index], i + 1);
@@ -836,11 +886,52 @@ class Stop implements Exception {
 
 /// A builder placed at a position of depth [depth].
 class _PlacedBuilder {
-  _PlacedBuilder(this.builder, this.depth);
+  _PlacedBuilder(this.builder, this.depth, this.path);
 
   final _Builder builder;
   final int depth;
+  final Path path;
 }
+
+/// A path that keeps the hash of each part (see `name_map.dart`), so that
+/// keys of positions, instances and builders hash no name again.
+final class Path extends ListBase<Object> {
+  Path(this._parts, this.hashes);
+
+  /// [path] with its hashes: itself, or with them computed once.
+  factory Path.of(ExpansionPath path) => path is Path
+      ? path
+      : Path(path, <int>[for (final Object part in path) keyHash(part)]);
+
+  final List<Object> _parts;
+  final List<int> hashes;
+
+  Path child(Object part, int hash) =>
+      Path(<Object>[..._parts, part], <int>[...hashes, hash]);
+
+  @override
+  int get length => _parts.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('A path is unmodifiable');
+
+  @override
+  Object operator [](int index) => _parts[index];
+
+  @override
+  void operator []=(int index, Object value) =>
+      throw UnsupportedError('A path is unmodifiable');
+}
+
+/// The [keyHash] of each of [parts], the parts of a reference of a library,
+/// computed once.
+List<int> _partHashes(List<Object> parts) =>
+    _partHashesOf[parts] ??= <int>[for (final Object p in parts) keyHash(p)];
+
+final Expando<List<int>> _partHashesOf = Expando<List<int>>();
+
+/// The hashes of the parts of [path].
+List<int> hashesOf(ExpansionPath path) => Path.of(path).hashes;
 
 /// An expansion failure, turned into an [ErrorNode] at the innermost widget.
 class Failure implements Exception {
@@ -959,7 +1050,8 @@ class Env {
   Env withLoop(Object item) => _copy(loops: <Object>[...loops, item]);
 
   Env withBuilderArgument(String name, Object value) => _copy(
-    builderArguments: <String, Object>{...builderArguments, name: value},
+    builderArguments: NameMap<String, Object>.of(builderArguments)
+      ..[name] = value,
   );
 }
 
@@ -1035,7 +1127,7 @@ class Pass {
   final List<ExpansionError> errors = <ExpansionError>[];
   final List<ExpandedState> states = <ExpandedState>[];
   final Set<Object> seen = <Object>{};
-  final List<ExpansionPath> builders = <ExpansionPath>[];
+  final List<Path> builders = <Path>[];
 
   /// The depth of the node being evaluated or of the position being placed
   /// (see the `craft_limits` blueprint).
@@ -1181,10 +1273,10 @@ class Pass {
         ? PrimitiveThunk(resolved.fullName, arguments, env, null)
         : TemplateThunk(
             resolved,
-            <String, Argument>{
-              for (final MapEntry<String, Object> a in arguments.entries)
-                a.key: Argument.value(a.value, tick()),
-            },
+            NameMap.mapped<String, Object, Argument>(
+              arguments,
+              (Object value) => Argument.value(value, tick()),
+            ),
             env,
             null,
           );
@@ -1203,22 +1295,17 @@ class Pass {
       case PrimitiveThunk():
         final Map<String, Object> arguments;
         try {
-          arguments = <String, Object>{
-            for (final MapEntry<String, Object?> a in thunk.arguments.entries)
-              a.key: eval(a.value, thunk.site),
-          };
+          arguments = NameMap.mapped<String, Object?, Object>(
+            thunk.arguments,
+            (Object? node) => eval(node, thunk.site),
+          );
         } on Failure catch (failure) {
           failure.locate(thunk.site, thunk.call);
           rethrow;
         }
         final WidgetNode node = WidgetNode(
           thunk.name,
-          deeper(
-            () => <String, Object>{
-              for (final MapEntry<String, Object> a in arguments.entries)
-                a.key: place(a.value, <Object>[...path, a.key]),
-            },
-          ),
+          deeper(() => _placeEntries(arguments, path)),
           List<Object>.unmodifiable(path),
         );
         _node();
@@ -1238,11 +1325,12 @@ class Pass {
         }
         StateInstance? own;
         if (declaration.initialState != null) {
-          own = runtime._instance(path, thunk.resolved, declaration);
-          final Object key = CraftRuntime._instanceKey(
+          final PathKey key = CraftRuntime._instanceKey(
             path,
             thunk.resolved.fullName,
+            declaration,
           );
+          own = runtime._instance(key, path, thunk.resolved, declaration);
           for (final Frame frame in frames) {
             frame.addInstance(key, own);
           }
@@ -1284,31 +1372,41 @@ class Pass {
         for (final Frame frame in frames) {
           frame.tainted = true;
         }
-        builders.add(List<Object>.unmodifiable(path));
+        final Path at = Path.of(path);
+        builders.add(at);
         return BuilderNode(
           List<Object>.unmodifiable(path),
-          _PlacedBuilder(value, depth),
+          _PlacedBuilder(value, depth, at),
         );
       case List<Object>():
+        final Path at = Path.of(path);
         return deeper(
           () => <Object>[
             for (int i = 0; i < value.length; i += 1)
-              place(value[i], <Object>[...path, i]),
+              place(value[i], at.child(i, i.hashCode)),
           ],
         );
       case Map<String, Object>():
-        return deeper(
-          () => <String, Object>{
-            for (final MapEntry<String, Object> e in value.entries)
-              e.key: place(e.value, <Object>[...path, e.key]),
-          },
-        );
+        return deeper(() => _placeEntries(value, path));
       case HandlerValue():
         _countHandler(value);
         return value;
       default:
         return value;
     }
+  }
+
+  /// [map]'s values placed at [path] followed by each key.
+  NameMap<String, Object> _placeEntries(
+    Map<String, Object> map,
+    ExpansionPath path,
+  ) {
+    final Path at = Path.of(path);
+    final NameMap<String, Object> result = NameMap<String, Object>();
+    eachWithHash(map, (String key, Object value, int hash) {
+      result.putWithHash(key, hash, place(value, at.child(key, hash)));
+    });
+    return result;
   }
 
   /// Counts the nodes that a handler holds besides its own: the values of an
@@ -1389,10 +1487,10 @@ class Pass {
     HostHandler() ||
     HostWidget() => node,
     List<Object?>() => _list(node, env),
-    Map<String, Object?>() => <String, Object>{
-      for (final MapEntry<String, Object?> e in node.entries)
-        e.key: eval(e.value, env),
-    },
+    Map<String, Object?>() => NameMap.mapped<String, Object?, Object>(
+      node,
+      (Object? value) => eval(value, env),
+    ),
     ArgsReference() => _readArgs(node.parts, env),
     DataReference() => observeData(node.parts),
     StateReference() => observeState(env.instance, node.parts),
@@ -1430,10 +1528,13 @@ class Pass {
       _payload(
         node.eventArguments,
         env,
-        (Pass pass) => pass._values(<String, Object>{
-          for (final MapEntry<String, Object?> e in node.eventArguments.entries)
-            e.key: pass.eval(e.value, env),
-        }, () => 'An argument of event "${truncated(node.eventName)}"'),
+        (Pass pass) => pass._values(
+          NameMap.mapped<String, Object?, Object>(
+            node.eventArguments,
+            (Object? value) => pass.eval(value, env),
+          ),
+          () => 'An argument of event "${truncated(node.eventName)}"',
+        ),
       ),
     ),
     SetStateHandler() => SetStateValue(
@@ -1563,10 +1664,11 @@ class Pass {
 
   Object _readArgs(List<Object> parts, Env env) {
     if (parts.isEmpty) {
-      return <String, Object>{
-        for (final MapEntry<String, Argument> a in env.arguments.entries)
-          a.key: readArgument(env.arguments, a.key, a.value),
-      };
+      final NameMap<String, Object> all = NameMap<String, Object>();
+      eachWithHash(env.arguments, (String key, Argument a, int hash) {
+        all.putWithHash(key, hash, readArgument(env.arguments, key, a));
+      });
+      return all;
     }
     final Object name = parts.first;
     final Argument? argument = env.arguments[name];
@@ -1578,11 +1680,13 @@ class Pass {
   /// first absent value, so it walks no more parts than [root] is deep.
   static Object readPath(Object root, List<Object> parts, [int from = 0]) {
     Object current = root;
+    List<int>? hashes;
     for (int i = from; i < parts.length && current is! Missing; i += 1) {
       final Object part = parts[i];
       current = switch ((current, part)) {
         (final Map<String, Object> map, final String key) =>
-          map[key] ?? missing,
+          lookupWithHash(map, key, (hashes ??= _partHashes(parts))[i]) ??
+              missing,
         (final List<Object> list, final int index)
             when index >= 0 && index < list.length =>
           list[index],
@@ -1668,11 +1772,10 @@ class Pass {
             ? PrimitiveThunk(resolved.fullName, call.arguments, env, call)
             : TemplateThunk(
                 resolved,
-                <String, Argument>{
-                  for (final MapEntry<String, Object?> a
-                      in call.arguments.entries)
-                    a.key: Argument.lazy(a.value, env, tick()),
-                },
+                NameMap.mapped<String, Object?, Argument>(
+                  call.arguments,
+                  (Object? node) => Argument.lazy(node, env, tick()),
+                ),
                 env,
                 call,
               );

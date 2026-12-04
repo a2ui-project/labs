@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../limits.dart';
+import '../name_map.dart';
 import 'model.dart';
 import 'text.dart' show isCallName;
 
@@ -550,21 +551,23 @@ class _BlobDecoder {
     if (count == 0 && nullIfEmpty) {
       return null;
     }
-    final result = DynamicMap();
-    final keys = <String>{};
+    final result = NameMap<String, Object?>();
+    final keys = NameMap<String, bool>();
     for (var index = 0; index < count; index += 1) {
       final int offset = _cursor;
       final String key = _readString();
-      if (!keys.add(key)) {
+      final int hash = nameHash(key);
+      if (keys.indexOf(key, hash) >= 0) {
         _fail(
           BlobErrorKind.duplicateKey,
           'Duplicate map key "${truncated(key)}" at offset $offset.',
           offset: offset,
         );
       }
+      keys.putWithHash(key, hash, true);
       final Object value = readNode();
       if (!(dropMissing && value == missing)) {
-        result[key] = value;
+        result.putWithHash(key, hash, value);
       }
     }
     return result;
@@ -578,7 +581,7 @@ class _BlobDecoder {
     final cases = LinkedHashMap<Object?, Object>(
       equals: _sameCaseKey,
       hashCode: (Object? key) =>
-          key is num ? key.toDouble().hashCode : key.hashCode,
+          key is num ? key.toDouble().hashCode : keyHash(key),
     );
     for (var index = 0; index < count; index += 1) {
       final int offset = _cursor;
