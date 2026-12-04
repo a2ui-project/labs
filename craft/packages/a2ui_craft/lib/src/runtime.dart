@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'evaluator.dart';
 import 'expansion.dart';
 import 'functions.dart';
+import 'limits.dart';
 import 'media_context.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
@@ -55,7 +56,7 @@ final class HostHandlerEvent extends HostEvent {
   String toString() => 'HostHandlerEvent(${handler.id}, $arguments)';
 }
 
-/// Why a `set state` did nothing when fired.
+/// Why a `set state`, or a whole firing, did nothing.
 enum FireErrorKind {
   /// The instance is no longer in the expansion, or the parts do not name
   /// existing state.
@@ -63,9 +64,22 @@ enum FireErrorKind {
 
   /// The value to set is absent.
   absentValue,
+
+  /// The event arguments, or the state that a setter would give, are nested
+  /// deeper than `maxDepth` (see the `craft_limits` blueprint).
+  depthExceeded,
+
+  /// The event arguments hold a string longer than `maxStringBytes`.
+  stringTooLong,
+
+  /// The state that a setter would give has more than `maxNodes` nodes.
+  nodesExceeded,
+
+  /// The firing took more than `maxSteps` steps, so it fired nothing.
+  stepsExceeded,
 }
 
-/// A `set state` that did nothing when fired.
+/// A `set state`, or a whole firing, that did nothing.
 final class FireError {
   /// Creates a firing error of [kind].
   const FireError(this.kind, this.message);
@@ -88,7 +102,8 @@ final class FireResult {
   /// The events for the host, in order.
   final List<HostEvent> events;
 
-  /// The setters that did nothing, in order.
+  /// The setters that did nothing, in order, or the one error of a firing
+  /// that did nothing.
   final List<FireError> errors;
 
   /// Whether some state was set.
@@ -112,7 +127,9 @@ class CraftRuntime {
   /// Creates a runtime for the widget [widget] as written in [library].
   ///
   /// Throws an [ArgumentError] when [args] or [data] is not valid host input
-  /// (see [args] and [data]); so do their setters.
+  /// (see [args] and [data]); so do their setters. Input beyond the limits of
+  /// the registry is no host error: it makes every expansion an error node
+  /// (see the `craft_limits` blueprint).
   CraftRuntime(
     this.registry, {
     required this.library,
@@ -120,9 +137,10 @@ class CraftRuntime {
     Map<String, Object?> args = const <String, Object?>{},
     Object? data,
     MediaContext? media,
-  }) : _args = _hostArguments(args),
-       _data = _hostData(data),
-       _media = media;
+  }) : _media = media {
+    _setArgs(args);
+    _setData(data);
+  }
 
   /// The libraries and functions templates use.
   final TemplateRegistry registry;
@@ -133,25 +151,60 @@ class CraftRuntime {
   /// The root widget's name, as a call in [library] would write it.
   final String widget;
 
-  Map<String, Object> _args;
-  Object _data;
+  late Map<String, Object> _args;
+  late Object _data;
+  CraftLimitException? _argsLimit;
+  CraftLimitException? _dataLimit;
   MediaContext? _media;
   final Map<String, StateInstance> _instances = <String, StateInstance>{};
   final List<void Function()> _listeners = <void Function()>[];
 
+  /// Each declaration's initial state, converted once and shared by its
+  /// instances, since state is never changed in place.
+  final Expando<Map<String, Object>> _initialStates =
+      Expando<Map<String, Object>>();
+
+  /// The nodes of each state this runtime gave an instance, so that a setter
+  /// need not count them again (see `_Firing._set`).
+  final Expando<int> _stateNodes = Expando<int>();
+
+  /// The limits of expansions and of host input: those of [registry].
+  CraftLimits get limits => registry.limits;
+
   /// The root's arguments: values, possibly holding [HostHandler]s and
-  /// [HostWidget]s.
+  /// [HostWidget]s; empty when they exceed [limits].
   Map<String, Object> get args => _args;
   set args(Map<String, Object?> value) {
-    _args = _hostArguments(value);
+    _setArgs(value);
     _notify();
   }
 
-  /// The data that `data.` references read: a value.
+  void _setArgs(Map<String, Object?> value) {
+    try {
+      _args = _hostValue(value, limits, host: true) as Map<String, Object>;
+      _argsLimit = null;
+    } on CraftLimitException catch (failure) {
+      _args = const <String, Object>{};
+      _argsLimit = failure;
+    }
+  }
+
+  /// The data that `data.` references read: a value; absent when it exceeds
+  /// [limits].
   Object get data => _data;
   set data(Object? value) {
-    _data = _hostData(value);
+    _setData(value);
     _notify();
+  }
+
+  void _setData(Object? value) {
+    try {
+      _data = _hostValue(value, limits, host: false);
+      _dataLimit = null;
+    } on CraftLimitException catch (failure) {
+      _data = missing;
+      _dataLimit = failure;
+    }
   }
 
   /// The media context that `media.` references read (see the
@@ -192,25 +245,37 @@ class CraftRuntime {
   /// Expands the root. Keeps the state of the stateful instances in the
   /// result, and of those inside the output of its builders, and drops all
   /// other state.
+  ///
+  /// An expansion that exceeds [limits] as a whole (host input beyond them,
+  /// too many steps or nodes) is one error node and keeps all state.
   Expansion expand() {
     final _Pass pass = _Pass(this);
-    final ResolvedName? resolved = switch (registry.classify(
-      widget,
-      library: library,
-    )) {
-      WidgetCall(widget: final ResolvedName name) => name,
-      _ => null,
-    };
-    final Object root = resolved == null
-        ? pass.fail(
-            const <Object>[],
-            ExpansionErrorKind.notAWidget,
-            '$widget is not a widget visible from $library.',
-          )
-        : pass.expandWidget(
-            pass.thunk(resolved, <String, Object>{..._args}),
-            const <Object>[],
-          );
+    final Object root;
+    try {
+      if (_argsLimit ?? _dataLimit case final CraftLimitException input) {
+        throw _Stop.of(input);
+      }
+      final ResolvedName? resolved = switch (registry.classify(
+        widget,
+        library: library,
+      )) {
+        WidgetCall(widget: final ResolvedName name) => name,
+        _ => null,
+      };
+      pass.depth = 1;
+      root = resolved == null
+          ? pass.fail(
+              const <Object>[],
+              ExpansionErrorKind.notAWidget,
+              '$widget is not a widget visible from $library.',
+            )
+          : pass.expandWidget(
+              pass.thunk(resolved, <String, Object>{..._args}),
+              const <Object>[],
+            );
+    } on _Stop catch (stop) {
+      return pass.stopped(stop, const <Object>[]);
+    }
     _instances.removeWhere(
       (String key, StateInstance instance) =>
           !pass.seen.contains(key) &&
@@ -234,25 +299,37 @@ class CraftRuntime {
       throw ArgumentError.value(key, 'key', 'Must be a string or an integer');
     }
     final _Pass pass = _Pass(this);
-    final _Builder closure = builder.closure as _Builder;
+    final _PlacedBuilder placed = builder.closure as _PlacedBuilder;
+    final _Builder closure = placed.builder;
     final ExpansionPath path = <Object>[...builder.path, key];
-    final Object root = pass.guard(path, () {
-      final Object output = pass.eval(
-        closure.node.widget,
-        closure.env.withBuilderArgument(
-          closure.node.argumentName,
-          _hostValue(argument, host: false),
-        ),
-      );
-      return switch (output) {
-        _Thunk() => pass.expandWidget(output, path),
-        HostWidget() => pass.place(output, path),
-        _ => throw _Failure(
-          ExpansionErrorKind.notAWidget,
-          'The builder did not give a widget.',
-        ),
-      };
-    });
+    final Object root;
+    try {
+      final Object value;
+      try {
+        value = _hostValue(argument, limits, host: false);
+      } on CraftLimitException catch (failure) {
+        throw _Stop.of(failure);
+      }
+      pass.depth = placed.depth;
+      root = pass.guard(path, () {
+        final Object output = pass.eval(
+          closure.node.widget,
+          closure.env.withBuilderArgument(closure.node.argumentName, value),
+        );
+        return pass.deeper(
+          () => switch (output) {
+            _Thunk() => pass.expandWidget(output, path),
+            HostWidget() => pass.place(output, path),
+            _ => throw _Failure(
+              ExpansionErrorKind.notAWidget,
+              'The builder did not give a widget.',
+            ),
+          },
+        );
+      });
+    } on _Stop catch (stop) {
+      return pass.stopped(stop, path);
+    }
     return Expansion(root, pass.states, pass.errors);
   }
 
@@ -260,99 +337,52 @@ class CraftRuntime {
   /// the primitive firing it supplies (see the `craft_runtime` blueprint,
   /// requirement 9). Tells listeners when it set state.
   ///
+  /// A firing that takes more than `maxSteps` steps (see the `craft_limits`
+  /// blueprint, requirement 9) gives no event, sets no state and has one
+  /// error, [FireErrorKind.stepsExceeded].
+  ///
   /// Throws an [ArgumentError] when [eventArguments] is not a map of values.
   FireResult fire(
     Object handler, [
     Map<String, Object?> eventArguments = const <String, Object?>{},
   ]) {
-    final List<HostEvent> events = <HostEvent>[];
-    final List<FireError> errors = <FireError>[];
-    bool changed = false;
-    void run(Object entry, Map<String, Object> arguments) {
-      switch (entry) {
-        case EventValue():
-          events.add(
-            TemplateEvent(entry.name, <String, Object>{
-              ...entry.arguments,
-              ...arguments,
-            }),
-          );
-        case SetStateValue():
-          final FireError? error = _setState(entry);
-          if (error == null) {
-            changed = true;
-          } else {
-            errors.add(error);
-          }
-        case HandlerCallValue():
-          run(entry.handler, <String, Object>{
-            ...arguments,
-            ...entry.arguments,
-          });
-        case HostHandler():
-          events.add(HostHandlerEvent(entry, arguments));
-        case List<Object>():
-          for (final Object e in entry) {
-            run(e, arguments);
-          }
-        default:
-      }
+    final Map<String, Object> arguments;
+    try {
+      arguments =
+          _hostValue(eventArguments, limits, host: false)
+              as Map<String, Object>;
+    } on CraftLimitException catch (failure) {
+      return FireResult(const <HostEvent>[], <FireError>[
+        FireError(switch (failure.limit) {
+          CraftLimit.maxStringBytes => FireErrorKind.stringTooLong,
+          _ => FireErrorKind.depthExceeded,
+        }, failure.message),
+      ], stateChanged: false);
     }
-
-    run(
-      handler,
-      _hostValue(eventArguments, host: false) as Map<String, Object>,
-    );
+    final _Firing firing = _Firing(this);
+    try {
+      firing.run(handler, arguments);
+    } on _OutOfSteps {
+      return FireResult(const <HostEvent>[], <FireError>[
+        FireError(
+          FireErrorKind.stepsExceeded,
+          'The firing took more than ${limits.maxSteps} steps.',
+        ),
+      ], stateChanged: false);
+    }
+    for (final MapEntry<StateInstance, Map<String, Object>> set
+        in firing.states.entries) {
+      set.key.value = set.value;
+    }
+    final bool changed = firing.states.isNotEmpty;
     if (changed) _notify();
-    return FireResult(events, errors, stateChanged: changed);
+    return FireResult(firing.events, firing.errors, stateChanged: changed);
   }
 
-  FireError? _setState(SetStateValue setter) {
-    final StateInstance owner = setter.owner;
-    final List<Object> parts = setter.parts;
-    if (!identical(_instances[_instanceKey(owner.path, owner.widget)], owner)) {
-      return const FireError(
-        FireErrorKind.unknownState,
-        'The template instance is no longer expanded.',
-      );
-    }
-    if (setter.value is Missing) {
-      return FireError(
-        FireErrorKind.absentValue,
-        'state.${parts.join('.')} was not set to an absent value.',
-      );
-    }
-    final Map<String, Object> state =
-        toValue(owner.value) as Map<String, Object>;
-    final Object value = toValue(setter.value);
-    Object current = state;
-    for (int i = 0; i < parts.length; i += 1) {
-      final bool last = i == parts.length - 1;
-      switch ((current, parts[i])) {
-        case (final Map<String, Object> map, final String key)
-            when map.containsKey(key):
-          if (last) map[key] = value;
-          current = map[key]!;
-        case (final List<Object> list, final int index)
-            when index >= 0 && index < list.length:
-          if (last) list[index] = value;
-          current = list[index];
-        default:
-          return FireError(
-            FireErrorKind.unknownState,
-            'state.${parts.join('.')} does not name existing state.',
-          );
-      }
-    }
-    if (parts.isNotEmpty) {
-      owner.value = state;
-      return null;
-    }
-    return FireError(
-      FireErrorKind.unknownState,
-      'state.${parts.join('.')} does not name existing state.',
-    );
-  }
+  bool _isExpanded(StateInstance instance) => identical(
+    _instances[_instanceKey(instance.path, instance.widget)],
+    instance,
+  );
 
   StateInstance _instance(
     ExpansionPath path,
@@ -372,8 +402,30 @@ class CraftRuntime {
       resolved.fullName,
       declaration,
       generation,
-      toValue(declaration.initialState) as Map<String, Object>,
+      _initialState(declaration),
     );
+  }
+
+  Map<String, Object> _initialState(WidgetDeclaration declaration) {
+    if (_initialStates[declaration] case final Map<String, Object> state) {
+      return state;
+    }
+    final Map<String, Object> state =
+        toValue(declaration.initialState) as Map<String, Object>;
+    int nodes = 0;
+    void count(Object node) {
+      nodes += 1;
+      switch (node) {
+        case List<Object>():
+          node.forEach(count);
+        case Map<String, Object>():
+          node.values.forEach(count);
+      }
+    }
+
+    count(state);
+    _stateNodes[state] = nodes;
+    return _initialStates[declaration] = state;
   }
 
   static String _instanceKey(
@@ -388,31 +440,204 @@ class CraftRuntime {
     return true;
   }
 
-  static Map<String, Object> _hostArguments(Map<String, Object?> args) =>
-      _hostValue(args, host: true) as Map<String, Object>;
-
-  static Object _hostData(Object? data) => _hostValue(data, host: false);
-
-  /// Converts host input into a value, as `toValue` does, also keeping
+  /// Converts host input into a value, as `limitedValue` does, also keeping
   /// [HostHandler]s and [HostWidget]s when [host] is true.
-  static Object _hostValue(Object? value, {required bool host}) {
+  ///
+  /// Throws an [ArgumentError] when [value] is not a value, and a
+  /// [CraftLimitException] when it exceeds [limits].
+  static Object _hostValue(
+    Object? value,
+    CraftLimits limits, {
+    required bool host,
+  }) {
     try {
-      return switch (value) {
-        HostHandler() when host => value,
-        HostWidget() when host => value,
-        List<Object?>() => <Object>[
-          for (final Object? e in value) _hostValue(e, host: host),
-        ],
-        Map<Object?, Object?>() when isStringKeyed(value) => <String, Object>{
-          for (final MapEntry<Object?, Object?> e in value.entries)
-            e.key! as String: _hostValue(e.value, host: host),
-        },
-        _ => toValue(value),
-      };
+      return limitedValue(
+        value,
+        limits,
+        keep: host ? (Object v) => v is HostHandler || v is HostWidget : null,
+      );
     } on FormatException catch (error) {
       throw ArgumentError.value(value, 'value', error.message);
     }
   }
+}
+
+/// A firing that ran out of steps.
+class _OutOfSteps implements Exception {
+  const _OutOfSteps();
+}
+
+/// One firing: the events and errors it gives, the state its setters give,
+/// set only when it completes, and its steps (see the `craft_limits`
+/// blueprint, requirement 9).
+class _Firing {
+  _Firing(this.runtime);
+
+  final CraftRuntime runtime;
+  final List<HostEvent> events = <HostEvent>[];
+  final List<FireError> errors = <FireError>[];
+  final Map<StateInstance, Map<String, Object>> states =
+      Map<StateInstance, Map<String, Object>>.identity();
+  int _steps = 0;
+
+  CraftLimits get limits => runtime.limits;
+
+  /// Takes [count] steps, before doing the work they stand for.
+  void _step([int count = 1]) {
+    _steps += count;
+    if (_steps > limits.maxSteps) throw const _OutOfSteps();
+  }
+
+  void run(Object handler, Map<String, Object> arguments) {
+    _step();
+    switch (handler) {
+      case EventValue():
+        _step(handler.arguments.length + arguments.length);
+        events.add(
+          TemplateEvent(handler.name, <String, Object>{
+            ...handler.arguments,
+            ...arguments,
+          }),
+        );
+      case SetStateValue():
+        if (_set(handler) case final FireError error) errors.add(error);
+      case HandlerCallValue():
+        _step(arguments.length + handler.arguments.length);
+        run(handler.handler, <String, Object>{
+          ...arguments,
+          ...handler.arguments,
+        });
+      case HostHandler():
+        _step(arguments.length);
+        events.add(HostHandlerEvent(handler, arguments));
+      case List<Object>():
+        for (final Object e in handler) {
+          run(e, arguments);
+        }
+      default:
+    }
+  }
+
+  /// Sets the state of [setter] in [states], or gives why it did not. Its
+  /// steps are its copies and the nodes of the values it replaces and sets
+  /// (see the `craft_limits` blueprint, requirement 9), so it does not count
+  /// the rest of the state: the old state's nodes are known, and the old
+  /// state is within `maxDepth`.
+  FireError? _set(SetStateValue setter) {
+    final StateInstance owner = setter.owner;
+    final List<Object> parts = setter.parts;
+    if (!runtime._isExpanded(owner)) {
+      return const FireError(
+        FireErrorKind.unknownState,
+        'The template instance is no longer expanded.',
+      );
+    }
+    final Object value = setter.value;
+    if (value is Missing) {
+      return FireError(
+        FireErrorKind.absentValue,
+        'state.${parts.join('.')} was not set to an absent value.',
+      );
+    }
+    final Map<String, Object> old = states[owner] ?? owner.value;
+    int replaced = 0;
+    int added = 0;
+    int depth = 0;
+    Object? replace(Object current, int i) {
+      if (i == parts.length) {
+        (replaced, _) = _measure(current);
+        (added, depth) = _measure(value);
+        return value;
+      }
+      switch ((current, parts[i])) {
+        case (final Map<String, Object> map, final String key)
+            when map.containsKey(key):
+          final Object? element = replace(map[key]!, i + 1);
+          if (element == null) return null;
+          _step(map.length);
+          return <String, Object>{...map}..[key] = element;
+        case (final List<Object> list, final int index)
+            when index >= 0 && index < list.length:
+          final Object? element = replace(list[index], i + 1);
+          if (element == null) return null;
+          _step(list.length);
+          return List<Object>.of(list)..[index] = element;
+        default:
+          return null;
+      }
+    }
+
+    final Object? state = parts.isEmpty ? null : replace(old, 0);
+    if (state is! Map<String, Object>) {
+      return FireError(
+        FireErrorKind.unknownState,
+        'state.${parts.join('.')} does not name existing state.',
+      );
+    }
+    final int nodes =
+        (runtime._stateNodes[old] ?? _measure(old).$1) - replaced + added;
+    if (nodes > limits.maxNodes) {
+      return FireError(
+        FireErrorKind.nodesExceeded,
+        'The state would have more than ${limits.maxNodes} nodes.',
+      );
+    }
+    // The state map is 1 deep, so the value's root is parts.length + 1 deep.
+    if (parts.length + depth > limits.maxDepth) {
+      return FireError(
+        FireErrorKind.depthExceeded,
+        'The state would be nested deeper than ${limits.maxDepth}.',
+      );
+    }
+    runtime._stateNodes[state] = nodes;
+    states[owner] = state;
+    return null;
+  }
+
+  /// The nodes of [value] and its depth; each node is a step.
+  (int, int) _measure(Object value) {
+    int nodes = 0;
+    int measure(Object node) {
+      nodes += 1;
+      _step();
+      int deepest = 0;
+      for (final Object e in switch (node) {
+        List<Object>() => node,
+        Map<String, Object>() => node.values,
+        _ => const <Object>[],
+      }) {
+        final int depth = measure(e);
+        if (depth > deepest) deepest = depth;
+      }
+      return deepest + 1;
+    }
+
+    final int depth = measure(value);
+    return (nodes, depth);
+  }
+}
+
+/// An expansion stopped as a whole by a limit.
+class _Stop implements Exception {
+  _Stop(this.kind, this.message);
+
+  _Stop.of(CraftLimitException failure)
+    : kind = switch (failure.limit) {
+        CraftLimit.maxStringBytes => ExpansionErrorKind.stringTooLong,
+        _ => ExpansionErrorKind.depthExceeded,
+      },
+      message = 'The host input: ${failure.message}';
+
+  final ExpansionErrorKind kind;
+  final String message;
+}
+
+/// A builder placed at a position of depth [depth].
+class _PlacedBuilder {
+  _PlacedBuilder(this.builder, this.depth);
+
+  final _Builder builder;
+  final int depth;
 }
 
 /// An expansion failure, turned into an [ErrorNode] at the innermost widget.
@@ -438,6 +663,8 @@ class _Argument {
     if (_value case final Object value) return value;
     try {
       return _value = pass.eval(_node, _env!);
+    } on _Stop {
+      rethrow;
     } on Object catch (failure) {
       _failure = failure;
       rethrow;
@@ -528,9 +755,72 @@ class _Pass {
   final Set<String> seen = <String>{};
   final List<ExpansionPath> builders = <ExpansionPath>[];
 
+  /// The depth of the node being evaluated or of the position being placed
+  /// (see the `craft_limits` blueprint).
+  int depth = 0;
+  int _steps = 0;
+  int _nodes = 0;
+
   TemplateRegistry get registry => runtime.registry;
+  CraftLimits get limits => runtime.limits;
+
+  /// Runs [body] one level deeper.
+  T deeper<T>(T Function() body) {
+    depth += 1;
+    try {
+      return body();
+    } finally {
+      depth -= 1;
+    }
+  }
+
+  void _step() {
+    _steps += 1;
+    if (_steps > limits.maxSteps) {
+      throw _Stop(
+        ExpansionErrorKind.stepsExceeded,
+        'The expansion took more than ${limits.maxSteps} steps.',
+      );
+    }
+  }
+
+  void _node() {
+    _nodes += 1;
+    if (_nodes > limits.maxNodes) {
+      throw _Stop(
+        ExpansionErrorKind.nodesExceeded,
+        'The expansion has more than ${limits.maxNodes} nodes.',
+      );
+    }
+  }
+
+  /// Evaluates one node with [body], one level deeper, as one step.
+  T _evaluating<T>(T Function() body) => deeper(() {
+    _step();
+    if (depth > limits.maxDepth) {
+      throw _Failure(
+        ExpansionErrorKind.depthExceeded,
+        'A node is nested deeper than ${limits.maxDepth}.',
+      );
+    }
+    return body();
+  });
+
+  /// The expansion of a pass that [stop] ended: one error node at [path].
+  /// The runtime drops no instance because of it.
+  Expansion stopped(_Stop stop, ExpansionPath path) {
+    final ErrorNode node = ErrorNode(
+      stop.kind,
+      stop.message,
+      List<Object>.unmodifiable(path),
+    );
+    return Expansion(node, const <ExpandedState>[], <ExpansionError>[
+      ExpansionError(node),
+    ]);
+  }
 
   ErrorNode fail(ExpansionPath path, ExpansionErrorKind kind, String message) {
+    _node();
     final ErrorNode node = ErrorNode(
       kind,
       message,
@@ -573,10 +863,18 @@ class _Pass {
           for (final MapEntry<String, Object?> a in thunk.arguments.entries)
             a.key: eval(a.value, thunk.site),
         };
-        return WidgetNode(thunk.name, <String, Object>{
-          for (final MapEntry<String, Object> a in arguments.entries)
-            a.key: place(a.value, <Object>[...path, a.key]),
-        }, List<Object>.unmodifiable(path));
+        final WidgetNode node = WidgetNode(
+          thunk.name,
+          deeper(
+            () => <String, Object>{
+              for (final MapEntry<String, Object> a in arguments.entries)
+                a.key: place(a.value, <Object>[...path, a.key]),
+            },
+          ),
+          List<Object>.unmodifiable(path),
+        );
+        _node();
+        return node;
       case _TemplateThunk():
         final WidgetDeclaration declaration = thunk.resolved.declaration!;
         if (thunk.site.chain.any(
@@ -607,45 +905,93 @@ class _Pass {
             chain: <WidgetDeclaration>[...thunk.site.chain, declaration],
           ),
         );
-        return switch (root) {
-          _Thunk() => expandWidget(root, path),
-          HostWidget() => place(root, path),
-          _ => throw _Failure(
-            ExpansionErrorKind.notAWidget,
-            'The root of ${widgetNameString(thunk.resolved.fullName)} did not '
-            'give a widget.',
-          ),
-        };
+        return deeper(
+          () => switch (root) {
+            _Thunk() => expandWidget(root, path),
+            HostWidget() => place(root, path),
+            _ => throw _Failure(
+              ExpansionErrorKind.notAWidget,
+              'The root of ${widgetNameString(thunk.resolved.fullName)} did '
+              'not give a widget.',
+            ),
+          },
+        );
     }
   });
 
   /// Places an evaluated value at [path]: expands its widgets and gives its
   /// builders their position.
   Object place(Object value, ExpansionPath path) {
+    if (value is _Thunk) return expandWidget(value, path);
+    _node();
     switch (value) {
-      case _Thunk():
-        return expandWidget(value, path);
       case HostWidget():
         return HostWidgetNode(value.id, List<Object>.unmodifiable(path));
       case _Builder():
         builders.add(List<Object>.unmodifiable(path));
-        return BuilderNode(List<Object>.unmodifiable(path), value);
+        return BuilderNode(
+          List<Object>.unmodifiable(path),
+          _PlacedBuilder(value, depth),
+        );
       case List<Object>():
-        return <Object>[
-          for (int i = 0; i < value.length; i += 1)
-            place(value[i], <Object>[...path, i]),
-        ];
+        return deeper(
+          () => <Object>[
+            for (int i = 0; i < value.length; i += 1)
+              place(value[i], <Object>[...path, i]),
+          ],
+        );
       case Map<String, Object>():
-        return <String, Object>{
-          for (final MapEntry<String, Object> e in value.entries)
-            e.key: place(e.value, <Object>[...path, e.key]),
-        };
+        return deeper(
+          () => <String, Object>{
+            for (final MapEntry<String, Object> e in value.entries)
+              e.key: place(e.value, <Object>[...path, e.key]),
+          },
+        );
+      case HandlerValue():
+        _countHandler(value);
+        return value;
       default:
         return value;
     }
   }
 
-  Object eval(Object? node, _Env env) => switch (node) {
+  /// Counts the nodes that a handler holds besides its own: the values of an
+  /// event's arguments, a setter's value, and the values of a handler
+  /// application's arguments and the handler it fires, each time it would
+  /// fire it (see the `craft_limits` blueprint, requirement 8).
+  void _countHandler(Object handler) {
+    switch (handler) {
+      case EventValue():
+        handler.arguments.values.forEach(_countValue);
+      case SetStateValue():
+        _countValue(handler.value);
+      case HandlerCallValue():
+        handler.arguments.values.forEach(_countValue);
+        _countFired(handler.handler);
+    }
+  }
+
+  void _countFired(Object handler) {
+    _node();
+    _countHandler(handler);
+    if (handler is List<Object>) handler.forEach(_countFired);
+  }
+
+  /// Counts a value's nodes: itself and those of its elements.
+  void _countValue(Object value) {
+    _node();
+    switch (value) {
+      case List<Object>():
+        value.forEach(_countValue);
+      case Map<String, Object>():
+        value.values.forEach(_countValue);
+    }
+  }
+
+  /// Evaluates [node] in [env], one level deeper, as one step.
+  Object eval(Object? node, _Env env) => _evaluating(() => _eval(node, env));
+
+  Object _eval(Object? node, _Env env) => switch (node) {
     null || Missing() => missing,
     bool() ||
     int() ||
@@ -682,7 +1028,12 @@ class _Pass {
     WidgetBuilderDeclaration() => _Builder(node, env),
     EventHandler() => EventValue(
       node.eventName,
-      _values(eval(node.eventArguments, env)) as Map<String, Object>,
+      _values(<String, Object>{
+            for (final MapEntry<String, Object?> e
+                in node.eventArguments.entries)
+              e.key: eval(e.value, env),
+          })
+          as Map<String, Object>,
     ),
     SetStateHandler() => SetStateValue(
       env.instance ??
@@ -708,11 +1059,13 @@ class _Pass {
     final List<Object> result = <Object>[];
     for (final Object? element in list) {
       if (element is Loop) {
-        if (eval(element.input, env) case final List<Object> items) {
-          for (final Object item in items) {
-            result.add(eval(element.output, env.withLoop(item)));
+        _evaluating(() {
+          if (eval(element.input, env) case final List<Object> items) {
+            for (final Object item in items) {
+              result.add(eval(element.output, env.withLoop(item)));
+            }
           }
-        }
+        });
       } else {
         result.add(eval(element, env));
       }
@@ -748,7 +1101,9 @@ class _Pass {
   }
 
   /// [value] when it holds only values, otherwise an `invalidValue` failure.
-  static Object _values(Object value, {bool handlers = false}) {
+  /// Each node checked is one step.
+  Object _values(Object value, {bool handlers = false}) {
+    _step();
     switch (value) {
       case List<Object>():
         for (final Object e in value) {
@@ -781,13 +1136,14 @@ class _Pass {
         return missing;
       case HandlerApplication():
         checkCallArguments(call, const <String>{'handler', 'arguments'});
-        final Object handler = _values(
-          eval(call.arguments['handler'], env),
-          handlers: true,
-        );
-        final Object arguments = _values(
-          eval(call.arguments['arguments'] ?? const <String, Object?>{}, env),
-        );
+        final Object handler = _values(switch (call.arguments['handler']) {
+          final Object node => eval(node, env),
+          null => missing,
+        }, handlers: true);
+        final Object arguments = _values(switch (call.arguments['arguments']) {
+          final Object node => eval(node, env),
+          null => const <String, Object>{},
+        });
         if (arguments is! Map<String, Object>) {
           throw _Failure(
             ExpansionErrorKind.invalidValue,
@@ -809,7 +1165,7 @@ class _Pass {
         return invokeFunction(key, function, <String, Object>{
           for (final MapEntry<String, Object?> a in call.arguments.entries)
             a.key: _values(eval(a.value, env)),
-        });
+        }, limits);
       case UnknownCall():
         throw EvaluationException(
           EvaluationErrorKind.unknownFunction,
