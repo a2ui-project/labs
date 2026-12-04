@@ -64,6 +64,7 @@ describe('preload-route', () => {
     expect(out.statusCode).toBe(200);
     expect(out.headers['Content-Type']).toContain('application/javascript');
     expect(out.body).toContain('window.sidecar');
+    expect(out.body).toContain('AbortSignal.timeout(35000)');
   });
 
   it('resolves and reads custom SDK preload file when resolver returns valid file URL', () => {

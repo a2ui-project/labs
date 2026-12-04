@@ -41,6 +41,10 @@ export const PRELOAD_SHIM_JS = `// A2UI Pane Preload Shim
               conversationId: conversationId,
               message: message,
             }),
+            signal:
+              typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                ? AbortSignal.timeout(35000)
+                : undefined,
           });
           if (!resp.ok) {
             const errText = await resp.text();
