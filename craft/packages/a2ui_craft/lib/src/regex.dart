@@ -100,12 +100,19 @@ enum RegexCaptures {
 /// A parsed pattern, compiled when it is first searched, so that a caller
 /// can count the compile's work (in proportion to [size]) before it is done.
 final class CraftRegex {
-  CraftRegex._(this.size, this.groupCount, this._root);
+  CraftRegex._(this.size, this.groupCount, this.classRanges, this._root);
 
   /// Parses [pattern].
   ///
   /// Throws a [RegexSyntaxException] when it is not in the dialect.
-  factory CraftRegex(String pattern) {
+  factory CraftRegex(String pattern) => CraftRegex._parse(pattern, true);
+
+  /// [pattern] parsed without the check of its size, so that tests can reach
+  /// the compiler's own bound on what it emits.
+  factory CraftRegex.uncheckedForTesting(String pattern) =>
+      CraftRegex._parse(pattern, false);
+
+  factory CraftRegex._parse(String pattern, bool checkSize) {
     // Each code point is one or two code units: reject before decoding.
     if (pattern.length > 2 * maxRegexPatternCodePoints) _tooLong();
     final Int32List codePoints = RegexInput(pattern).codePoints;
@@ -113,14 +120,36 @@ final class CraftRegex {
     final _Parser parser = _Parser(codePoints);
     final _Node root = parser.parse();
     final int size = root.size;
-    if (size > maxRegexSize) {
+    if (checkSize && size > maxRegexSize) {
       throw const RegexSyntaxException(
         'The pattern has a size above $maxRegexSize.',
         0,
       );
     }
-    return CraftRegex._(size, parser.groups, root);
+    return CraftRegex._(size, parser.groups, parser.classRanges, root);
   }
+
+  /// [CraftRegex.new] for [pattern], or the same parse (or failure) as a
+  /// recent call, so that a loop over one pattern parses it once.
+  ///
+  /// Throws a [RegexSyntaxException] when it is not in the dialect.
+  static CraftRegex cached(String pattern) {
+    Object? found = _recent.remove(pattern);
+    if (found == null) {
+      try {
+        found = CraftRegex(pattern);
+      } on RegexSyntaxException catch (error) {
+        found = error;
+      }
+    }
+    _recent[pattern] = found;
+    if (_recent.length > _recentLimit) _recent.remove(_recent.keys.first);
+    if (found is RegexSyntaxException) throw found;
+    return found as CraftRegex;
+  }
+
+  static const int _recentLimit = 64;
+  static final Map<String, Object> _recent = <String, Object>{};
 
   static Never _tooLong() => throw const RegexSyntaxException(
     'The pattern is longer than $maxRegexPatternCodePoints code points.',
@@ -133,6 +162,10 @@ final class CraftRegex {
 
   /// The number of capturing groups.
   final int groupCount;
+
+  /// The ranges that the atoms of its character classes list beyond the
+  /// first of each class, which parsing it builds and sorts.
+  final int classRanges;
 
   final _Node _root;
 
@@ -323,6 +356,15 @@ bool _isWordChar(int c) =>
     c == 0x5F ||
     (c >= 0x61 && c <= 0x7A);
 
+// The sets of the class escapes, made once: they are never changed.
+final Int32List _digitSet = _normalize(_digit);
+final Int32List _notDigit = _complement(_digitSet);
+final Int32List _wordSet = _normalize(_word);
+final Int32List _notWord = _complement(_wordSet);
+final Int32List _spaceSet = _normalize(_space);
+final Int32List _notSpace = _complement(_spaceSet);
+final Int32List _notLineTerminator = _complement(_normalize(_lineTerminators));
+
 /// Sorts and merges [ranges] (pairs of inclusive bounds).
 Int32List _normalize(List<int> ranges) {
   final List<(int, int)> pairs = <(int, int)>[
@@ -361,6 +403,10 @@ final class _Parser {
 
   /// The capturing groups opened so far.
   int groups = 0;
+
+  /// The ranges that the atoms of character classes denote beyond the first
+  /// of each class: the work of building their sets (see [CraftRegex.size]).
+  int classRanges = 0;
 
   bool get atEnd => position >= source.length;
   int get current => source[position];
@@ -486,7 +532,7 @@ final class _Parser {
     switch (c) {
       case 0x2E:
         position += 1;
-        return _Set(_complement(_normalize(_lineTerminators)));
+        return _Set(_notLineTerminator);
       case 0x28:
         return group();
       case 0x5B:
@@ -557,6 +603,9 @@ final class _Parser {
         ranges.addAll(low);
       }
     }
+    // A character or a range lists one range, a class escape those of its
+    // set; a class counts those beyond its first.
+    if (ranges.length > 2) classRanges += ranges.length ~/ 2 - 1;
     final Int32List set = _normalize(ranges);
     return _Set(negated ? _complement(set) : set);
   }
@@ -576,17 +625,17 @@ final class _Parser {
     position += 1;
     switch (c) {
       case 0x64: // d
-        return _normalize(_digit);
+        return _digitSet;
       case 0x44: // D
-        return _complement(_normalize(_digit));
+        return _notDigit;
       case 0x77: // w
-        return _normalize(_word);
+        return _wordSet;
       case 0x57: // W
-        return _complement(_normalize(_word));
+        return _notWord;
       case 0x73: // s
-        return _normalize(_space);
+        return _spaceSet;
       case 0x53: // S
-        return _complement(_normalize(_space));
+        return _notSpace;
       case 0x74: // t
         return _single(0x09);
       case 0x6E: // n

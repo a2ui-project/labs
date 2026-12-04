@@ -461,6 +461,20 @@
     - {source: "import a;\nimport abcdef;", line: 2}
     - {source: "widget A = T();\nwidget Abcdef = T();", line: 2}
   expect: {limit: maxStringBytes}
+- name: source_names_of_a_data_file
+  action: check_limits
+  features: [F-CRAFT-LIMIT-03]
+  description:
+    "With maxStringBytes 5, a map key of a data file longer than 5 bytes is rejected at its token;
+    keys of 5 bytes parse."
+  limits: {maxStringBytes: 5}
+  input: parse_data
+  within:
+    - "{abcde: {\"\u00E9abc\": 1}}"
+  beyond:
+    - {source: "{\n  abcdef: 1}", line: 2}
+    - {source: "{a: {\n  \"\u00E9abcd\": 1}}", line: 2}
+  expect: {limit: maxStringBytes}
 - name: source_reference_parts
   action: check_limits
   features: [F-CRAFT-LIMIT-03]
@@ -641,6 +655,34 @@
         01 00 00 00 00 00 00 00              # 59:   1 argument
         04 00 00 00 00 00 00 00 ff ff ff ff  # 67:     a name of 4 bytes
         01                                   # 79:     true
+  expect: {limit: maxStringBytes}
+- name: blob_names_of_a_data_blob
+  action: check_limits
+  features: [F-CRAFT-LIMIT-04]
+  description:
+    "With maxStringBytes 3, a map key of a data blob longer than 3 bytes fails at its length, before
+    its bytes are decoded; a key of 3 bytes decodes."
+  limits: {maxStringBytes: 3}
+  input: decode_data
+  within:
+    - hex: |
+        fe 43 52 44                       # 0: data signature
+        01 00                             # 4: version 1
+        01 00                             # 6: minimum reader version 1
+        07                                # 8: map
+        01 00 00 00 00 00 00 00           # 9: 1 entry
+        03 00 00 00 00 00 00 00 61 62 63  # 17:   key "abc"
+        01                                # 28:   true
+  beyond:
+    - offset: 17
+      hex: |
+        fe 43 52 44                          # 0: data signature
+        01 00                                # 4: version 1
+        01 00                                # 6: minimum reader version 1
+        07                                   # 8: map
+        01 00 00 00 00 00 00 00              # 9: 1 entry
+        04 00 00 00 00 00 00 00 61 62 63 64  # 17:   key "abcd"
+        01                                   # 29:   true
   expect: {limit: maxStringBytes}
 - name: blob_reference_parts
   action: check_limits
@@ -1921,6 +1963,45 @@
       event_args: '{ v: [1, [2, 3]], s: "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy" }'
       expect:
         fire_errors: [stepsExceeded]
+- name: event_names_and_keys_count_their_size
+  action: expand_template
+  features: [F-CRAFT-LIMIT-09, F-CRAFT-LIMIT-10]
+  description: "An event counts a step per 16 code units of its name, and the size of an argument map a step per 16 code units of each key. The name and the key are 32 code units: the list (1), the event (1 + 2 for its name + 3 for the event arguments: 2 for the key and 1 for the value) and the host handler (1 + 3) take 11 steps, and with maxSteps 11 the firing completes."
+  limits: {maxSteps: 11}
+  libraries:
+    main: |
+      import core;
+      widget root = Button(onPressed: [event "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" {}, args.h]);
+  host_handlers: {h: saved}
+  expect:
+    errors: []
+  steps:
+    - fire: [onPressed]
+      event_args: "{ kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: 1 }"
+      expect:
+        events:
+          - {
+              event: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn,
+              args: {kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: {$: int, value: 1}},
+            }
+          - {hostHandler: saved, args: {kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: {$: int, value: 1}}}
+- name: event_names_and_keys_count_their_size_beyond
+  action: expand_template
+  features: [F-CRAFT-LIMIT-09, F-CRAFT-LIMIT-10]
+  description: "Control case for event_names_and_keys_count_their_size: the same 11 steps with maxSteps 10 give one firing error, stepsExceeded, and no event."
+  limits: {maxSteps: 10}
+  libraries:
+    main: |
+      import core;
+      widget root = Button(onPressed: [event "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" {}, args.h]);
+  host_handlers: {h: saved}
+  expect:
+    errors: []
+  steps:
+    - fire: [onPressed]
+      event_args: "{ kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk: 1 }"
+      expect:
+        fire_errors: [stepsExceeded]
 - name: the_payloads_of_a_firing_share_one_step_budget
   action: expand_template
   features: [F-CRAFT-LIMIT-09]
@@ -2100,6 +2181,21 @@
     - 'regex(value: "aaaaaaaaaaaaaaaaaaaaaa", pattern: "a")'
     - 'regexFind(value: "aaaaaaaaaaaaaaaaaaaaaa", pattern: "a")'
   expect: {error: stepsExceeded}
+- name: to_number_counts_its_power_of_ten
+  action: check_limits
+  features: [F-CRAFT-FUNC-17]
+  description:
+    "toNumber of a value that is not an integer counts, besides the value's code units, one unit per
+    digit of the power of ten that scales its significant digits: 1e-26 is 5 + 26 = 31 units, 1 step,
+    within maxSteps 1; 1e-27 and 1e+27 are 32 units, 2 steps."
+  limits: {maxSteps: 1}
+  input: evaluate
+  within:
+    - 'toNumber(value: "1e-26")'
+  beyond:
+    - 'toNumber(value: "1e-27")'
+    - 'toNumber(value: "1e+27")'
+  expect: {error: stepsExceeded}
 - name: compiling_a_pattern_counts_steps
   action: check_limits
   features: [F-CRAFT-FUNC-16]
@@ -2113,6 +2209,21 @@
   beyond:
     - 'regex(pattern: "b{46}")'
     - 'regexFind(value: absent, pattern: "b{46}")'
+  expect: {error: stepsExceeded}
+- name: compiling_a_class_counts_its_ranges
+  action: check_limits
+  features: [F-CRAFT-FUNC-16]
+  description:
+    "Compiling a pattern also counts the ranges that each character class lists beyond its first:
+    a character or a range lists one, a class escape the ranges of its set (\\w four, \\d one).
+    Seven \\w, a \\d and a are 30 ranges, so the class (size 1) is 2 + 29 = 31 units, 1 step,
+    within maxSteps 1; one more character is 32 units, 2 steps."
+  limits: {maxSteps: 1}
+  input: evaluate
+  within:
+    - 'regex(pattern: "[\\w\\w\\w\\w\\w\\w\\w\\da]")'
+  beyond:
+    - 'regex(pattern: "[\\w\\w\\w\\w\\w\\w\\w\\dab]")'
   expect: {error: stepsExceeded}
 - name: regex_capture_counts_its_groups
   action: check_limits

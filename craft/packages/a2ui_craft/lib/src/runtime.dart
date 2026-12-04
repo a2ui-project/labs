@@ -350,14 +350,10 @@ class CraftRuntime {
             pass.thunk(resolved, <String, Object>{..._args}),
             const <Object>[],
           );
+    final _PathTrie builders = _PathTrie.of(pass.builders);
     _instances.removeWhere(
       (Object key, StateInstance instance) =>
-          !pass.seen.contains(key) &&
-          !pass.builders.any(
-            (ExpansionPath builder) =>
-                instance.path.length > builder.length &&
-                _startsWith(instance.path, builder),
-          ),
+          !pass.seen.contains(key) && !builders.isBelow(instance.path),
     );
     return pass.expansion(root);
   }
@@ -512,13 +508,6 @@ class CraftRuntime {
     FullyQualifiedWidgetName widget,
   ) => PathKey(0, <Object>[...path, widget.widget, widget.library]);
 
-  static bool _startsWith(ExpansionPath path, ExpansionPath prefix) {
-    for (int i = 0; i < prefix.length; i += 1) {
-      if (path[i] != prefix[i]) return false;
-    }
-    return true;
-  }
-
   /// Converts host input into a value, as `limitedValue` does, also keeping
   /// [HostHandler]s and [HostWidget]s when [host] is true.
   ///
@@ -538,6 +527,36 @@ class CraftRuntime {
     } on FormatException catch (error) {
       throw ArgumentError.value(value, 'value', error.message);
     }
+  }
+}
+
+/// The paths of builders, so that whether a path is inside one takes time
+/// in proportion to the path, however many builders there are.
+final class _PathTrie {
+  _PathTrie.of(Iterable<ExpansionPath> paths) {
+    for (final ExpansionPath path in paths) {
+      _PathTrie node = this;
+      for (final Object part in path) {
+        node = node._children[part] ??= _PathTrie._();
+      }
+      node._end = true;
+    }
+  }
+
+  _PathTrie._();
+
+  final Map<Object, _PathTrie> _children = <Object, _PathTrie>{};
+  bool _end = false;
+
+  /// Whether one of the paths is a proper prefix of [path].
+  bool isBelow(ExpansionPath path) {
+    _PathTrie? node = this;
+    for (final Object part in path) {
+      if (node!._end) return true;
+      node = node._children[part];
+      if (node == null) return false;
+    }
+    return false;
   }
 }
 
@@ -587,7 +606,7 @@ class Firing {
       case EventValue():
         if (payload(handler.arguments, arguments, errors)
             case final Map<String, Object> own) {
-          _step(_size(own) + _size(arguments));
+          _step((handler.name.length >> 4) + _size(own) + _size(arguments));
           events.add(
             TemplateEvent(handler.name, <String, Object>{...own, ...arguments}),
           );
@@ -616,12 +635,13 @@ class Firing {
   /// The size of an argument map, which each event, handler application
   /// and host handler that merges it counts, so that a firing gives the host
   /// no more than its steps allow (see the `craft_limits` blueprint,
-  /// requirement 9): the sum over its values of one per node and one per 16
-  /// code units of each string. Each list and map is measured once.
+  /// requirement 9): over its entries, one per 16 code units of the key, and
+  /// the value's nodes, one per 16 code units of each string and key in it.
+  /// Each list and map is measured once.
   int _size(Map<String, Object> arguments) {
     int size = 0;
-    for (final Object value in arguments.values) {
-      size += _sizeOf(value);
+    for (final MapEntry<String, Object> entry in arguments.entries) {
+      size += (entry.key.length >> 4) + _sizeOf(entry.value);
     }
     return size;
   }
@@ -638,10 +658,7 @@ class Firing {
           (int size, Object e) => size + _sizeOf(e),
         );
       case Map<String, Object>():
-        return _sizes[value] ??= value.values.fold<int>(
-          1,
-          (int size, Object e) => size + _sizeOf(e),
-        );
+        return _sizes[value] ??= 1 + _size(value);
       default:
         return 1;
     }

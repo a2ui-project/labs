@@ -171,7 +171,7 @@ class _CraftViewState extends State<CraftView> {
   /// The errors of rendering ([ExpansionError]s of builder outputs and
   /// [MissingPrimitiveWidget]s) already reported for [_expansion], by kind
   /// and path, so that rebuilds do not report them again.
-  final Set<String> _reported = <String>{};
+  final Set<_ErrorKey> _reported = <_ErrorKey>{};
 
   /// The widget of each node rendered, so that a node that the next
   /// expansion reuses gives the same widget, which Flutter does not build
@@ -295,7 +295,7 @@ class _CraftViewState extends State<CraftView> {
 
   /// Reports [error], found while building [node], unless it was already
   /// reported for this expansion.
-  void _reportOnce(String key, Object error, {WidgetNode? node}) {
+  void _reportOnce(_ErrorKey key, Object error, {WidgetNode? node}) {
     if (_reported.add(key)) _report(<Object>[error], of: _latest, node: node);
   }
 
@@ -367,7 +367,7 @@ class _CraftViewState extends State<CraftView> {
       });
     }
     for (final ExpansionError error in output.errors) {
-      _reportOnce('${error.kind.name} ${error.path}', error);
+      _reportOnce(_ErrorKey(error.kind.name, error.path), error);
     }
     return _render(output.root);
   }
@@ -465,7 +465,7 @@ class _NodeWidget extends StatelessWidget {
         view.widget.libraries[node.name.library]?.widgets[node.name.widget];
     if (primitive == null) {
       view._reportOnce(
-        'missing ${node.path}',
+        _ErrorKey('missing', node.path),
         MissingPrimitiveWidget(node),
         node: node,
       );
@@ -479,7 +479,7 @@ class _NodeWidget extends StatelessWidget {
         fire: view._fire,
         build: view._buildOutput,
         report: (String message) => view._reportOnce(
-          'argument ${node.path} $message',
+          _ErrorKey('argument', node.path, message),
           PrimitiveArgumentError(node, message),
           node: node,
         ),
@@ -567,5 +567,34 @@ class _HostScoped extends StatelessWidget {
   Widget build(BuildContext context) {
     context.dependOnInheritedWidgetOfExactType<_Generation>();
     return builder(context);
+  }
+}
+
+/// What an error is reported once for: its kind, the path of the node and a
+/// message, compared without copying the path (whose names can be long) into
+/// a new string.
+final class _ErrorKey {
+  _ErrorKey(this.kind, this.path, [this.message]);
+
+  final String kind;
+  final List<Object> path;
+  final String? message;
+
+  @override
+  late final int hashCode = Object.hash(kind, Object.hashAll(path), message);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ErrorKey &&
+      other.kind == kind &&
+      other.message == message &&
+      _samePath(other.path, path);
+
+  static bool _samePath(List<Object> a, List<Object> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i += 1) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }

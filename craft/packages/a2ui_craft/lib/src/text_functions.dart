@@ -91,9 +91,10 @@ final Map<String, LocalFunction> textFunctions = <String, LocalFunction>{
     final _Decimal? decimal = _Decimal.parse(a[0]);
     return decimal != null && decimal.isInteger ? decimal.toInteger() : null;
   }),
-  'toNumber': _metered(const <String>[
-    'value',
-  ], (List<String> a, WorkMeter _) => _Decimal.parse(a[0])?.toNumber()),
+  'toNumber': _metered(
+    const <String>['value'],
+    (List<String> a, WorkMeter meter) => _Decimal.parse(a[0])?.toNumber(meter),
+  ),
   'dateToDays': _strings(const <String>[
     'value',
   ], (List<String> a) => _days(a[0])),
@@ -329,7 +330,8 @@ String _replaceLiteral(
 /// A regex function of string parameters [names], the second being the
 /// pattern: a present pattern that is not in the dialect fails with
 /// `invalidArgument` whatever the other arguments, and compiling one counts
-/// its size plus one units; otherwise the result is absent unless every
+/// its size plus one units, and the ranges its classes list beyond the first
+/// of each; otherwise the result is absent unless every
 /// argument is present.
 MeteredFunction _regexFunction(
   List<String> names,
@@ -344,7 +346,7 @@ MeteredFunction _regexFunction(
     if (pattern is! String) return null;
     final CraftRegex regex;
     try {
-      regex = CraftRegex(pattern);
+      regex = CraftRegex.cached(pattern);
     } on RegexSyntaxException catch (error) {
       throw EvaluationException(
         EvaluationErrorKind.invalidArgument,
@@ -352,7 +354,8 @@ MeteredFunction _regexFunction(
         'dialect: $error',
       );
     }
-    final WorkMeter meter = WorkMeter(context)..count(regex.size + 1);
+    final WorkMeter meter = WorkMeter(context)
+      ..count(regex.size + 1 + regex.classRanges);
     final List<String> values = <String>[
       for (final String name in names)
         if (arguments[name] case final String value) value,
@@ -507,8 +510,9 @@ final class _Decimal {
   }
 
   /// An integer for integer text in the 64-bit range, otherwise the nearest
-  /// double, or null when that is infinite.
-  num? toNumber() {
+  /// double, or null when that is infinite. Scaling by a power of ten counts
+  /// one unit per digit of the power with [meter], before the work.
+  num? toNumber(WorkMeter meter) {
     if (isInteger) {
       if (toInteger() case final int value) return value;
     }
@@ -524,6 +528,7 @@ final class _Decimal {
       scale += kept.length - 801;
       kept = '${kept.substring(0, 800)}1';
     }
+    meter.count(scale.abs());
     final BigInt mantissa = BigInt.parse(kept);
     final BigInt ten = BigInt.from(10);
     final double value = scale >= 0
@@ -555,14 +560,19 @@ double _nearestDouble(BigInt numerator, BigInt denominator) {
 }
 
 /// 2^[exponent], exactly, for -1074 <= exponent <= 1023.
-double _powerOfTwo(int exponent) {
-  double result = 1.0;
-  final double factor = exponent < 0 ? 0.5 : 2.0;
-  for (int i = exponent.abs(); i > 0; i -= 1) {
-    result *= factor;
+double _powerOfTwo(int exponent) => _powersOfTwo[exponent + 1074];
+
+/// 2^-1074 to 2^1023, each exact, made once.
+final List<double> _powersOfTwo = () {
+  final List<double> powers = List<double>.filled(1023 + 1074 + 1, 1.0);
+  for (int e = 1; e <= 1023; e += 1) {
+    powers[1074 + e] = powers[1074 + e - 1] * 2;
   }
-  return result;
-}
+  for (int e = -1; e >= -1074; e -= 1) {
+    powers[1074 + e] = powers[1074 + e + 1] / 2;
+  }
+  return powers;
+}();
 
 // --- Dates -------------------------------------------------------------------
 
