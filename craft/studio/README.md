@@ -8,6 +8,8 @@ verify the result:
 - the **`craft-studio` CLI**: `check` reports structured diagnostics, and
   `render` writes a PNG of every sample state at each size in light and dark
   mode, rendered by Flutter with the core building blocks;
+- a **local preview page** (`craft-studio preview`) with all of those
+  renders, which renders again and reloads whenever a file changes;
 - **skills** for coding agents ([`skills/`](skills/README.md)): the template
   language and the check, render and look loop;
 - the **checker** as a Dart library (`package:craft_studio/craft_check.dart`),
@@ -85,24 +87,34 @@ export CRAFT_STUDIO_HOME=<labs>/craft/studio
    `craft-studio init`, edits the files, and runs
    `craft-studio check <dir> --render <dir>/.craft-studio/render --json`
    until it is clean, looking at the PNGs.
-3. Look at the PNGs yourself in `<dir>/.craft-studio/render/`, or keep
-   `craft-studio watch <dir>` running while the agent works.
+3. Watch it happen: `craft-studio preview <dir>` and open the URL it
+   prints.
 
 ## Commands
 
-| Command                                              | What it does                                                                                                                                                                                                                                      |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `init <dir> [--force]`                               | Writes a starter project: a library, `tests.json` and a `.gitignore` for render output.                                                                                                                                                           |
-| `check <dir> [--json] [--strict]`                    | Checks the files, every library and every sample state, and expands each state at three widths. Exit 0 means no errors (`--strict`: no warnings either). A directory without libraries is a `missing-file` error, so `--json` always prints JSON. |
-| `check <dir> --render <out> [filters]`               | The same, plus the renders of `render` and what they find, in one call.                                                                                                                                                                           |
-| `render <dir> [--out <out>] [--json] [-v] [filters]` | Renders each cell (state × size × mode) to `<out>/<state>__<size>__<mode>.png` and writes `<out>/index.json` with every cell's size and every diagnostic. Default `<out>`: `<dir>/.craft-studio/render`.                                          |
-| `watch <dir> [--render <out>\|none] [filters]`       | Checks and renders again on every change of a project file, printing one JSON line per version.                                                                                                                                                   |
-| `schema <dir>`                                       | Prints each component's A2UI catalog schema, as the engine derives it: what the agent sees.                                                                                                                                                       |
+| Command                                                                                              | What it does                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init <dir> [--force]`                                                                               | Writes a starter project: a library, `tests.json` and a `.gitignore` for render output.                                                                                                                                                           |
+| `check <dir> [--json] [--strict]`                                                                    | Checks the files, every library and every sample state, and expands each state at three widths. Exit 0 means no errors (`--strict`: no warnings either). A directory without libraries is a `missing-file` error, so `--json` always prints JSON. |
+| `check <dir> --render <out> [filters]`                                                               | The same, plus the renders of `render` and what they find, in one call.                                                                                                                                                                           |
+| `render <dir> [--out <out>] [--json] [-v] [filters]`                                                 | Renders each cell (state × size × mode) to `<out>/<state>__<size>__<mode>.png` and writes `<out>/index.json` with every cell's size and every diagnostic. Default `<out>`: `<dir>/.craft-studio/render`.                                          |
+| `watch <dir> [--render <out>\|none] [filters]`                                                       | Checks and renders again on every change of a project file, printing one JSON line per version.                                                                                                                                                   |
+| `preview <dir> [--port 8130] [--json] [--remote [--host <address>] [--allow-host <name>]] [filters]` | Serves a live page of every cell on `http://127.0.0.1:<port>/` (or the next free port) that renders again and reloads when a project file changes. `--json` prints `{"url", "localUrl", "port"}` once serving.                                    |
+| `schema <dir>`                                                                                       | Prints each component's A2UI catalog schema, as the engine derives it: what the agent sees.                                                                                                                                                       |
 
 Filters: `--states a,b` (names or their slugs), `--sizes compact,medium,expanded`
 or widths such as `--sizes 412`, `--modes light,dark`, `--scale 2` (pixels
 per logical pixel). Exit codes: 0 ok, 1 errors found, 64 usage, 69
 unavailable (no Flutter SDK).
+
+**Viewing the preview from another machine**: `craft-studio preview <dir>
+--remote` serves on all interfaces and prints
+`http://<this-host>:<port>/?token=<token>`. Every request needs the token:
+the first visit sets it as an HttpOnly cookie and redirects to `/`, which
+drops it from the address bar; add `--allow-host <name>`
+when browsers reach this machine by another name. Or keep the default and
+forward the port with `ssh -L <port>:localhost:<port> <host>`. Don't put a
+proxy of your own in front of the preview.
 
 `check --json` prints:
 
@@ -178,6 +190,12 @@ plus `project`, `out`, `rendered` and `cells` (`id`, `state`, `size`,
   `templateCatalog` of the component's library, in a `MaterialApp` with the
   light or dark theme, measured after layout and written as a PNG. Fonts
   are Roboto and Material Icons from the Flutter SDK.
+- **The preview** (`lib/src/preview/`) is a `dart:io` server that answers
+  only GET and HEAD requests addressed to `127.0.0.1:<port>` or
+  `localhost:<port>` (which keeps out other machines and DNS rebinding), with a strict Content-Security-Policy. It
+  renders the project with one worker, again on each change, and tells the
+  page over server-sent events. The page is plain HTML, CSS and JavaScript
+  with no build step.
 
 ## Status
 
@@ -186,8 +204,6 @@ Compared with the prototype it comes from, this version:
 - runs on this repository's engine and building blocks, and renders with
   Flutter only. The prototype's web renderer, its side-by-side web and
   Flutter comparison and its interactive live mode are not part of it;
-- has no browser preview yet: `craft-studio preview`, a local live grid of
-  every cell, comes in a follow-up change;
 - leaves out the prototype's host themes and token-based lints (theme
   references aren't defined yet), and its toggle-stability lints;
 - has no AI review of the renders.

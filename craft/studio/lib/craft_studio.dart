@@ -21,5 +21,7 @@ export 'src/cli.dart' show ExitCode, buildRunner, runCli;
 export 'src/matrix.dart';
 export 'src/render/render_client.dart'
     show FlutterWorker, RenderUnavailable, defaultRenderDir, renderProject;
+export 'src/preview/access.dart' show PreviewAccess;
+export 'src/preview/server.dart' show PreviewServer, defaultPreviewPort;
 export 'src/scaffold.dart' show scaffold;
 export 'src/watch.dart' show watchProject;
