@@ -51,6 +51,17 @@ export 'src/rfw/model.dart'
         WidgetLibrary,
         missing;
 export 'src/rfw/text.dart';
-export 'src/runtime.dart';
+export 'src/runtime.dart'
+    hide
+        Argument,
+        Deferred,
+        Env,
+        Failure,
+        Firing,
+        Pass,
+        PrimitiveThunk,
+        Stop,
+        TemplateThunk,
+        Thunk;
 export 'src/standard_functions.dart';
 export 'src/template_registry.dart';

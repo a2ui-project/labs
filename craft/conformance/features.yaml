@@ -491,6 +491,12 @@
   blueprintAnchor: blueprints/features/craft_runtime.blueprint.md#14-event-arguments
   claimedBy:
     - dart-craft
+- id: F-CRAFT-RT-15
+  title: "Runtime: incremental expansion"
+  specAnchor: blueprints/features/craft_runtime.blueprint.md#15-incremental-expansion
+  blueprintAnchor: blueprints/features/craft_runtime.blueprint.md#15-incremental-expansion
+  claimedBy:
+    - dart-craft
 - id: F-CRAFT-A2UI-01
   title: "A2UI Integration: catalog components"
   specAnchor: blueprints/features/craft_a2ui_integration.blueprint.md#1-catalog-components

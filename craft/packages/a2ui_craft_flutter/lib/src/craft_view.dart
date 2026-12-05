@@ -84,6 +84,13 @@ enum MediaSource {
 /// class shows up in the same frame, and notifies the runtime's other
 /// listeners after that frame, so that they may rebuild.
 ///
+/// A node that an expansion reuses from the previous one (see
+/// [CraftRuntime.expand]) renders as the same widget, so Flutter does not
+/// build its subtree again: a change rebuilds the primitives of the template
+/// instances that it changed. Host widget and error nodes build again
+/// whenever the view is updated, since [hostWidgetBuilder] and
+/// [errorBuilder] may show something else.
+///
 /// Firing a handler goes to the runtime; the events it gives go to
 /// [onEvent]. Every error of an expansion, of a builder's output or of a
 /// firing (an [ExpansionError], a [FireError], a [MissingPrimitiveWidget] or
@@ -91,7 +98,10 @@ enum MediaSource {
 /// it, unless the view is gone by then. An error found while rendering (in a
 /// builder's output, a primitive without a widget, or a problem a primitive
 /// reports with [PrimitiveArguments.reportError]) is reported once per
-/// expansion of the root, however often it is rebuilt.
+/// expansion of the root that gives a new node with it, however often it is
+/// rebuilt; a reused node is not built again, so it is not reported again,
+/// but an error of a node that a later expansion in the same frame reuses is
+/// still reported.
 class CraftView extends StatefulWidget {
   /// Creates a view of [runtime].
   const CraftView({
@@ -138,9 +148,8 @@ class _CraftViewState extends State<CraftView> {
   /// The expansion rendered; null when the runtime changed since.
   Expansion? _expansion;
 
-  /// The errors to report after the frame, each with the expansion it was
-  /// found in (null for a firing's errors).
-  final List<(Expansion?, Object)> _pendingErrors = <(Expansion?, Object)>[];
+  /// The errors to report after the frame.
+  final List<_PendingError> _pendingErrors = <_PendingError>[];
 
   /// The last expansion of the root; errors of earlier ones that are still
   /// pending were superseded in the same frame and are not reported.
@@ -159,6 +168,15 @@ class _CraftViewState extends State<CraftView> {
   /// and path, so that rebuilds do not report them again.
   final Set<String> _reported = <String>{};
 
+  /// The widget of each node rendered, so that a node that the next
+  /// expansion reuses gives the same widget, which Flutter does not build
+  /// again.
+  Expando<Widget> _widgets = Expando<Widget>();
+
+  /// Counts the updates of the widget, so that host widget and error nodes,
+  /// whose builders it holds, build again even inside reused subtrees.
+  int _generation = 0;
+
   @override
   void initState() {
     super.initState();
@@ -173,7 +191,22 @@ class _CraftViewState extends State<CraftView> {
       _listen(widget.runtime);
       _expansion = null;
     }
+    _generation += 1;
+    if (!identical(oldWidget.runtime, widget.runtime) ||
+        !_sameLibraries(oldWidget.libraries, widget.libraries)) {
+      _widgets = Expando<Widget>();
+    }
   }
+
+  static bool _sameLibraries(
+    Map<LibraryName, PrimitiveWidgetLibrary> a,
+    Map<LibraryName, PrimitiveWidgetLibrary> b,
+  ) =>
+      a.length == b.length &&
+      a.entries.every(
+        (MapEntry<LibraryName, PrimitiveWidgetLibrary> e) =>
+            identical(b[e.key], e.value),
+      );
 
   @override
   void dispose() {
@@ -255,22 +288,28 @@ class _CraftViewState extends State<CraftView> {
         TargetPlatform.windows: HostPlatform.windows,
       };
 
-  /// Reports [error] unless it was already reported for this expansion.
-  void _reportOnce(String key, Object error) {
-    if (_reported.add(key)) _report(<Object>[error], of: _latest);
+  /// Reports [error], found while building [node], unless it was already
+  /// reported for this expansion.
+  void _reportOnce(String key, Object error, {WidgetNode? node}) {
+    if (_reported.add(key)) _report(<Object>[error], of: _latest, node: node);
   }
 
-  void _report(Iterable<Object> errors, {required Expansion? of}) {
+  void _report(
+    Iterable<Object> errors, {
+    required Expansion? of,
+    WidgetNode? node,
+  }) {
     if (errors.isEmpty || widget.onError == null) return;
     final bool schedule = _pendingErrors.isEmpty;
-    _pendingErrors.addAll(<(Expansion?, Object)>[
-      for (final Object error in errors) (of, error),
+    _pendingErrors.addAll(<_PendingError>[
+      for (final Object error in errors) _PendingError(error, of, node),
     ]);
     if (!schedule) return;
     SchedulerBinding.instance.addPostFrameCallback((Duration _) {
       final List<Object> errors = <Object>[
-        for (final (Expansion? of, Object error) in _pendingErrors)
-          if (of == null || identical(of, _latest)) error,
+        for (final _PendingError pending in _pendingErrors)
+          if (pending.of == null || identical(pending.of, _latest))
+            pending.error,
       ];
       _pendingErrors.clear();
       final ValueChanged<Object>? onError = widget.onError;
@@ -299,25 +338,58 @@ class _CraftViewState extends State<CraftView> {
     return _render(output.root);
   }
 
-  Widget _render(Object node) => switch (node) {
-    WidgetNode() => _NodeWidget(node: node, view: this),
-    HostWidgetNode() => Builder(
-      builder: (BuildContext context) =>
-          widget.hostWidgetBuilder?.call(context, node) ??
-          const SizedBox.shrink(),
-    ),
-    ErrorNode() => Builder(
-      builder: (BuildContext context) =>
-          widget.errorBuilder?.call(context, node) ??
-          _placeholder(node.message),
-    ),
-    _ => throw ArgumentError.value(node, 'node', 'Not a node of an expansion'),
-  };
+  Widget _render(Object node) {
+    if (_widgets[node] case final Widget reused) {
+      if (node is WidgetNode) _keepErrorsOf(node);
+      return reused;
+    }
+    return _widgets[node] = switch (node) {
+      WidgetNode() => _NodeWidget(node: node, view: this),
+      HostWidgetNode() => _HostScoped(
+        (BuildContext context) =>
+            widget.hostWidgetBuilder?.call(context, node) ??
+            const SizedBox.shrink(),
+      ),
+      ErrorNode() => _HostScoped(
+        (BuildContext context) =>
+            widget.errorBuilder?.call(context, node) ??
+            _placeholder(node.message),
+      ),
+      _ => throw ArgumentError.value(
+        node,
+        'node',
+        'Not a node of an expansion',
+      ),
+    };
+  }
+
+  /// Keeps the pending rendering errors of [node] and of its subtree, which
+  /// the latest expansion reuses and Flutter does not build again, as errors
+  /// of that expansion.
+  void _keepErrorsOf(WidgetNode node) {
+    for (final _PendingError pending in _pendingErrors) {
+      final WidgetNode? at = pending.node;
+      if (pending.of != null && at != null && _within(at.path, node.path)) {
+        pending.of = _latest;
+      }
+    }
+  }
+
+  static bool _within(ExpansionPath path, ExpansionPath prefix) {
+    if (path.length < prefix.length) return false;
+    for (int i = 0; i < prefix.length; i += 1) {
+      if (path[i] != prefix[i]) return false;
+    }
+    return true;
+  }
 
   Widget _renderRoot() => _render((_expansion ??= _expand()).root);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _Generation(generation: _generation, child: _build(context));
+
+  Widget _build(BuildContext context) {
     switch (widget.media) {
       case MediaSource.host:
         return _renderRoot();
@@ -358,7 +430,11 @@ class _NodeWidget extends StatelessWidget {
     final PrimitiveWidget? primitive =
         view.widget.libraries[node.name.library]?.widgets[node.name.widget];
     if (primitive == null) {
-      view._reportOnce('missing ${node.path}', MissingPrimitiveWidget(node));
+      view._reportOnce(
+        'missing ${node.path}',
+        MissingPrimitiveWidget(node),
+        node: node,
+      );
       return _placeholder(MissingPrimitiveWidget(node).toString());
     }
     return primitive.builder(
@@ -371,8 +447,44 @@ class _NodeWidget extends StatelessWidget {
         report: (String message) => view._reportOnce(
           'argument ${node.path} $message',
           PrimitiveArgumentError(node, message),
+          node: node,
         ),
       ),
     );
+  }
+}
+
+/// An error to report after the frame, with the expansion it was found in
+/// (null for a firing's errors) and the node whose building found it.
+class _PendingError {
+  _PendingError(this.error, this.of, this.node);
+
+  final Object error;
+  Expansion? of;
+  final WidgetNode? node;
+}
+
+/// The view's update count, which host widget and error nodes depend on.
+class _Generation extends InheritedWidget {
+  const _Generation({required this.generation, required super.child});
+
+  final int generation;
+
+  @override
+  bool updateShouldNotify(_Generation oldWidget) =>
+      oldWidget.generation != generation;
+}
+
+/// A host widget or error node, built again whenever the view is updated,
+/// since what it shows comes from the view's builders.
+class _HostScoped extends StatelessWidget {
+  const _HostScoped(this.builder);
+
+  final WidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) {
+    context.dependOnInheritedWidgetOfExactType<_Generation>();
+    return builder(context);
   }
 }
