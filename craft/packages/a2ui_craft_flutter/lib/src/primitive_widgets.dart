@@ -60,16 +60,19 @@ class PrimitiveWidgetLibrary extends PrimitiveLibrary {
 /// have their own accessors.
 class PrimitiveArguments {
   /// Wraps [node]; [render] renders a node of the expansion, [fire] fires a
-  /// handler with event arguments, and [build] expands a builder's output.
+  /// handler with event arguments, [build] expands a builder's output, and
+  /// [report] reports a problem the primitive found in its arguments.
   const PrimitiveArguments(
     this.node, {
     required Widget Function(Object node) render,
     required void Function(Object handler, Map<String, Object?> arguments) fire,
     required Widget Function(BuilderNode builder, Object key, Object? argument)
     build,
+    void Function(String message)? report,
   }) : _render = render,
        _fire = fire,
-       _build = build;
+       _build = build,
+       _report = report;
 
   /// The primitive's node.
   final WidgetNode node;
@@ -78,6 +81,11 @@ class PrimitiveArguments {
   final void Function(Object handler, Map<String, Object?> arguments) _fire;
   final Widget Function(BuilderNode builder, Object key, Object? argument)
   _build;
+  final void Function(String message)? _report;
+
+  /// Reports a problem with the arguments to the host, as a
+  /// `PrimitiveArgumentError` (see `CraftView.onError`).
+  void reportError(String message) => _report?.call(message);
 
   /// The argument [name], or [missing] when the call does not pass it.
   Object operator [](String name) => node.arguments[name] ?? missing;

@@ -611,4 +611,52 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a problem a primitive reports goes to onError once', (
+    WidgetTester tester,
+  ) async {
+    final PrimitiveWidgetLibrary reporting =
+        PrimitiveWidgetLibrary(<String, PrimitiveWidget>{
+          'Picky': PrimitiveWidget((
+            BuildContext context,
+            PrimitiveArguments args,
+          ) {
+            args.reportError('bad ${args['n']}');
+            return const SizedBox();
+          }),
+        });
+    final _Harness h = _Harness(
+      '''
+      import core;
+      widget root = Picky(n: data.n);
+    ''',
+      data: <String, Object?>{'n': 1},
+    );
+    h.registry.setPrimitiveLibrary(coreLibrary, reporting);
+    await tester.pumpWidget(
+      h.view(
+        libraries: <LibraryName, PrimitiveWidgetLibrary>{
+          coreLibrary: reporting,
+        },
+      ),
+    );
+    await tester.pump();
+    await tester.pumpWidget(
+      h.view(
+        libraries: <LibraryName, PrimitiveWidgetLibrary>{
+          coreLibrary: reporting,
+        },
+      ),
+    );
+    await tester.pump();
+    expect(h.errors, hasLength(1));
+    final PrimitiveArgumentError error =
+        h.errors.single as PrimitiveArgumentError;
+    expect(error.message, 'bad 1');
+    expect(error.node.path, isEmpty);
+    expect(
+      error.toString(),
+      'PrimitiveArgumentError(core::Picky at the root: bad 1)',
+    );
+  });
 }
