@@ -1,0 +1,51 @@
+{
+  "on-time": {
+    "component": "FlightCard",
+    "airline": "United",
+    "flightNumber": "UA 523",
+    "status": "onTime",
+    "from": {"code": "SFO", "city": "San Francisco"},
+    "to": {"code": "JFK", "city": "New York"},
+    "departs": "08:15",
+    "arrives": "16:47",
+    "onChange": {"event": {"name": "changeFlight"}}
+  },
+  "delayed-details": {
+    "component": "FlightCard",
+    "airline": "United",
+    "flightNumber": "UA 523",
+    "status": "delayed",
+    "from": {"code": "SFO", "city": "San Francisco"},
+    "to": {"code": "JFK", "city": "New York"},
+    "departs": "08:15",
+    "arrives": "17:30",
+    "terminal": "3",
+    "gate": "F12",
+    "seat": "14C",
+    "delayMinutes": 43,
+    "onChange": {"event": {"name": "changeFlight"}},
+    "$state": {"expanded": true}
+  },
+  "bound-cancelled": {
+    "component": "FlightCard",
+    "airline": {"@path": "/flight/airline"},
+    "flightNumber": {"@path": "/flight/number"},
+    "status": {"@path": "/flight/status"},
+    "from": {"@path": "/flight/from"},
+    "to": {"@path": "/flight/to"},
+    "departs": {"@path": "/flight/departs"},
+    "arrives": {"@path": "/flight/arrives"},
+    "onChange": {"event": {"name": "changeFlight"}},
+    "$data": {
+      "flight": {
+        "airline": "Lufthansa",
+        "number": "LH 455",
+        "status": "cancelled",
+        "from": {"code": "FRA", "city": "Frankfurt"},
+        "to": {"code": "SFO", "city": "San Francisco"},
+        "departs": "10:05",
+        "arrives": "12:55"
+      }
+    }
+  }
+}

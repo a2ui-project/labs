@@ -38,9 +38,9 @@ yet.
   (Compose) or iOS (SwiftUI) engine yet. A Flutter web build runs Craft in a
   browser.
 - **A published package.** Depend on this repository with git dependencies.
-- **Craft Studio** and command-line tools to check or compile templates. The
-  example's tests show how to check templates in a test, and
-  `encodeLibraryBlob` compiles one.
+- **A command-line compiler.** `encodeLibraryBlob` compiles a library.
+  [Craft Studio](../studio/), an early prototype, checks templates and
+  renders them to PNGs, but has no live preview yet.
 - **Schema annotations.** Components' schemas have no descriptions, enums,
   defaults or required properties, and an argument that a template only
   passes to functions or reads with parts is a `DynamicValue`.

@@ -25,6 +25,9 @@ preview has and its known limitations.
 - [`examples/flutter_app/`](examples/flutter_app/): an app with a flight
   status card, a settings page and a form with cross-field rules, driven by a
   scripted agent, with end-to-end tests.
+- [`studio/`](studio/): Craft Studio, an early prototype of tools for
+  writing templates with a coding agent: a checker and PNG renders of every
+  sample state.
 
 ## Layout
 
@@ -37,6 +40,7 @@ This directory is being populated in a series of pull requests:
 | `docs/`            | Guides for app developers and template authors                                   |
 | `examples/`        | Example apps that use Craft, with end-to-end tests                               |
 | `packages/`        | The engine, its Flutter adapter, A2UI integration and Flutter building blocks    |
+| `studio/`          | Craft Studio: a checker, renders and skills for writing templates with an agent  |
 | `third_party/rfw/` | Remote Flutter Widgets 2.0.0, unmodified, as the starting point                  |
 | `tool/`            | Scripts, such as `diff_rfw.sh`, which shows how the engine's fork of RFW differs |
 
