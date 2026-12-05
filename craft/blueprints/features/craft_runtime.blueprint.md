@@ -13,7 +13,7 @@ date_added: 2026-11-20
 
 # **Runtime Feature Blueprint**
 
-This document specifies the runtime: how an engine expands a template, with its arguments, data and local state, into a tree of primitive calls, and what happens when a handler in that tree is fired. It defines the nodes that `craft_functions` leaves to the runtime: widget calls, loops (so also `...if`), switches, widget builders, event handlers, state setters, handler applications (`call`), and loop and builder argument references.
+This document specifies the runtime: how an engine expands a template, with its arguments, data and local state, into a tree of primitive calls, and what happens when a handler in that tree is fired. It defines the nodes that `craft_functions` leaves to the runtime: widget calls, loops (so also `...if`), switches, widget builders, event handlers, state setters, handler applications (`call`), and loop, builder argument and event argument references.
 
 The runtime knows no UI framework. Its output is the **expansion**: a tree of resolved primitive calls with their argument values, in which handlers are plain descriptions of what firing them does. A framework adapter renders the expansion with its own widgets and fires the handlers it finds in it. So every requirement here is checked on the expansion and on the events that firing gives, without rendering anything.
 
@@ -53,6 +53,8 @@ The canonical JSON form of an expansion has these nodes:
 | Host handler        | `{"$": "hostHandler", "id": I}`                                                            |
 | Host widget         | `{"$": "hostWidget", "id": I}`                                                             |
 
+- In an event handler, a setter or a handler application whose payload is left for firing (requirement 14), the payload's place (`args` or `value`) holds `{"$": "fireTime"}`.
+
 - Every other value MUST be in the canonical form of `craft_text_format` (an integer `{"$": "int", "value": 1}`, the absent value `{"$": "missing"}`), lists and maps holding any of these nodes.
 - The **path** of a node or value is the list of argument names, map keys and list indexes that leads to it from the root node: the root has the path `[]`, the argument `a` of a primitive at path `P` has the path `P` followed by `"a"`, and so on. In the canonical form, parts and paths are written as plain strings and integers.
 - **Document order** is the order of a depth-first walk from the root that visits a primitive's arguments in the order the call writes them, list elements by index and map entries in the order they are written (for host values, in the order the host gives them). Errors and stateful instances are listed in document order; an instance comes before the instances inside its expansion.
@@ -72,7 +74,7 @@ The canonical JSON form of an expansion has these nodes:
 
 ### **5. References and values**
 
-- `args.a.p...` MUST read the argument `a` (requirement 4), then the parts after it; `data.p...` the data; `state.p...` the state of requirement 10; a loop reference the item of its loop; a builder argument reference the argument its builder was expanded with. Parts read as in `craft_functions` (requirement 1): absent for a missing key, an index outside the list, or a part of the wrong kind, also when the value read is a widget, a builder or a handler.
+- `args.a.p...` MUST read the argument `a` (requirement 4), then the parts after it; `data.p...` the data; `state.p...` the state of requirement 10; a loop reference the item of its loop; a builder argument reference the argument its builder was expanded with; `event.p...` the event arguments of requirement 14. Parts read as in `craft_functions` (requirement 1): absent for a missing key, an index outside the list, or a part of the wrong kind, also when the value read is a widget, a builder or a handler.
 - Literals, lists, maps, `absent`, symbol references and function calls MUST evaluate as `craft_functions` and `craft_template_registry` specify.
 - A function argument MUST be a value: an argument that holds a widget, a builder or a handler MUST fail with `invalidValue`.
 - This feature does not define theme and media references: `craft_media_context` defines the media references (with the runtime's media context, its requirement 5), and no feature defines theme references yet. An engine that does not evaluate a reference of either kind MUST fail with `notEvaluated`.
@@ -95,9 +97,9 @@ The canonical JSON form of an expansion has these nodes:
 
 Handlers evaluate to handler nodes, resolved when they are expanded:
 
-- `event E {M}` MUST give an event node with `M` evaluated.
-- `set state.p... = V` MUST give a setter node naming the stateful instance of requirement 10 (its path and template), the parts, and `V` evaluated. Without a stateful instance it MUST fail with `noState`.
-- `call H {M}` MUST give a handler application node with `H` and `M` evaluated (a missing `handler` is absent, missing `arguments` the empty map). A call named `call` with an argument other than `handler` and `arguments` MUST fail with `invalidArgument`, and one whose arguments are not a map with `invalidValue`.
+- `event E {M}` MUST give an event node with `M` evaluated, or left for firing (requirement 14).
+- `set state.p... = V` MUST give a setter node naming the stateful instance of requirement 10 (its path and template), the parts, and `V` evaluated, or left for firing. Without a stateful instance it MUST fail with `noState`, whether or not `V` is left for firing.
+- `call H {M}` MUST give a handler application node with `H` evaluated and `M` evaluated or left for firing (a missing `handler` is absent, missing `arguments` the empty map). A call named `call` with an argument other than `handler` and `arguments` MUST fail with `invalidArgument`, and one whose arguments are not a map with `invalidValue`.
 - The values of `M`, of an event's arguments and of `V` MUST be values; `H` may hold values and handlers. A widget or builder in any of them, or a handler in the first three, MUST fail with `invalidValue`.
 - A **host handler** is a handler that the host passes in the root's arguments, with an identifier; it is a value of the expansion like any other and gives a host handler node.
 - A value is **runnable** when it is an event, a setter or a host handler, a handler application whose handler is runnable, or a list with a runnable element. An engine MUST tell whether a value is runnable; an adapter typically disables a control whose handler is not.
@@ -110,15 +112,15 @@ The host fires a value of an expansion, with **event arguments**: a map of value
 - Firing a handler application `H {M}` MUST fire `H` with the event arguments merged with `M`, which wins.
 - Firing a host handler MUST emit to the host the handler's identifier with the event arguments.
 - Firing a list MUST fire each element in order with the same event arguments. Firing anything else MUST do nothing.
-- Firing a setter MUST set the state of its instance at its parts to its value: each part MUST name existing state (a key that the map has, an index inside the list), and the last part's entry is replaced with a copy of the value. When the instance is no longer kept (requirement 10) or the parts do not name existing state, the setter MUST fail with `unknownState`; when the value is absent, with `absentValue`. A failed setter changes nothing, and the rest of the firing goes on.
-- A setter sets the value computed when it was expanded, so setters fired together do not see each other's changes.
-- Firing MUST give the emitted events in order, the setter failures in order, and whether some state was set. Expansions made before MUST NOT change.
+- Firing a setter MUST set the state of its instance at its parts to its value (for a value left for firing, the value it evaluates to, requirement 14): each part MUST name existing state (a key that the map has, an index inside the list), and the last part's entry is replaced with a copy of the value. When the instance is no longer kept (requirement 10) or the parts do not name existing state, the setter MUST fail with `unknownState`; when the value is absent, with `absentValue`. A failed setter changes nothing, and the rest of the firing goes on.
+- A setter whose value was computed at expansion sets that value, so setters fired together do not see each other's changes, and firing a setter of an earlier expansion again sets the same value again. A value left for firing reads the state as it was when the firing began (requirement 14), so setters fired together do not see each other's changes either.
+- Firing MUST give the emitted events in order, the failures of setters and of payloads (requirement 14) in order, and whether some state was set. Expansions made before MUST NOT change.
 
 ### **10. Local state**
 
 - A template declaration with initial state that is expanded at a path `P` MUST have an **instance** identified by `P` and the template's name, even when its root then fails. The first time, its state MUST be a copy of the declaration's initial state; afterwards the instance keeps its state.
 - When the library declaring the template is registered again (even with the same source), the instance MUST start again from the initial state. The runtime MUST drop the instance as soon as the host says that the registrations changed (requirement 13), not at the next expansion, so that a handler of an earlier expansion that sets its state fails with `unknownState` instead of setting state that the next expansion would throw away.
-- `state` references MUST read the **nearest stateful instance**: in a template's root, the template's own instance when it has initial state, and otherwise the nearest stateful instance of the scope of its call; in an argument, that of the scope of the call. Without one, they MUST read absent (and a setter fails, requirement 8).
+- `state` references MUST read the instance of the template whose body holds them: in a template's root, and in the builders written in it, the template's own instance when it has initial state; in an argument of a call, which is evaluated in the scope of the call, the instance of the template whose body writes the call. A template without initial state has no instance: its `state` references MUST read absent and its setters MUST fail with `noState` (requirement 8), wherever it is expanded, also inside a stateful template. A template gives another one access to its state only through arguments (such as a setter, or `state.p` as a value).
 - After each expansion of the root, the runtime MUST keep the instances expanded in it and those whose path starts with the path of one of its builder nodes, and MUST drop every other instance, so a template that leaves the expansion starts from its initial state when it comes back.
 - Updates of the arguments and the data, and registrations other than that of the template's library, MUST keep the state.
 
@@ -142,7 +144,7 @@ Because an instance is identified by its path and template:
 | `notAWidget`                                           | the root, a template's root or a builder's output gives no widget                                            |
 | `recursiveWidget`                                      | a template is called inside its own expansion                                                                |
 | `invalidValue`                                         | a widget, builder or handler where a value is required, or a node the text format never produces where it is |
-| `noState`                                              | a setter without a stateful instance                                                                         |
+| `noState`                                              | a setter in a template without initial state                                                                 |
 | `depthExceeded`, `stringTooLong`                       | a node evaluated too deep, or a value beyond the limits (`craft_limits`)                                     |
 
 - A failure while evaluating a primitive's arguments MUST make that primitive's position an error node; a failure while evaluating a template's root, or a root that gives no widget, the template's position; for a builder's output, the output's position. The kind MUST be that of the first failure in evaluation order (arguments in the order the call writes them, then as `craft_functions`, requirement 6, orders them). Nodes elsewhere are not affected: an unknown call inside a primitive's arguments fails that primitive, and its parent and siblings expand as usual.
@@ -157,6 +159,20 @@ Because an instance is identified by its path and template:
 
 - A host MUST be able to replace the root's arguments and the data. The next expansion MUST use the new values and the current registrations of the registry.
 - A runtime MUST notify the host when an expansion may have changed: after a change of the arguments or the data, after a firing that set state, and when the host says that the registrations changed (`craft_media_context` adds a change of the media context). A host learns of changes of the registrations from the registry's notifications (`craft_template_registry`, requirement 10).
+
+### **14. Event arguments**
+
+A handler's **payload** is a setter's value `V`, an event handler's arguments `M` (`event E {M}`) and a handler application's arguments `M` (`call H {M}`; not `H`).
+
+- A payload that holds an event argument reference (`craft_text_format`, requirement 7) at any depth MUST be **left for firing**: it is not evaluated at expansion, its node has `{"$": "fireTime"}` in its place (requirement 2), and it is evaluated each time the handler fires. Whether a payload is left for firing depends only on how it is written: a reference in a switch case that is never selected counts. Every other payload MUST be evaluated at expansion (requirement 8).
+- When the expansion gives a node with a payload left for firing, it MUST read the template arguments that the payload references (`args.a...` the argument `a`, `args` alone every argument), evaluating those not read before as requirement 4 says. A failure to evaluate one MUST NOT fail the expansion; it fails each firing whose payload reads that argument.
+- Firing MUST evaluate the payload in the scope where it is written, at the depth at which the expansion would have evaluated it (`craft_limits`, requirement 7), with:
+  - `event.p...` reading the **event arguments** that the handler is fired with: for a handler applied by `call`, the event arguments merged with the call's arguments (requirement 9);
+  - `state.p...` reading the state of its instance (requirement 10) as it was when the firing began, also for a handler of an earlier expansion, so that firing such a handler again before the next expansion sees what earlier firings set;
+  - template arguments, the data, the media context, loop variables and builder arguments as they were at the expansion that gave the node.
+- The evaluated payload MUST follow the rules of requirement 8 (every value a value, `call`'s arguments a map) and is then used as requirement 9 says: an event's arguments merged under the event arguments, a call's over them, a setter's value set.
+- When evaluating a payload fails, its handler MUST fail with a firing error of the kind that the expansion would have reported (`unknownFunction`, `invalidArgument`, `functionFailed`, `notEvaluated`, `invalidValue`, `noState`, `depthExceeded` or `stringTooLong`): a setter changes nothing, an event handler emits nothing and a handler application fires nothing; the rest of the firing goes on. A payload that runs out of the firing's steps instead stops the whole firing with `stepsExceeded` (`craft_limits`, requirement 9). A setter whose instance is no longer kept MUST fail with `unknownState` before its value is evaluated, and one whose evaluated value is absent with `absentValue`.
+- An event argument reference evaluated outside a payload left for firing, which the text format never produces, MUST fail with `invalidValue`.
 
 ---
 
@@ -175,11 +191,26 @@ widget Panel { open: false } = Column(children: [
 
 Expanded as `Panel` with data `{title: "Help", body: "..."}` and the host handler `opened` as `onOpen`, the tree is a `core::Column` whose first child is a `core::Button` with `onPressed: {$: call, handler: [{$: setState, state: {at: [], widget: "main::Panel"}, parts: [open], value: true}, {$: hostHandler, id: opened}], args: {label: "Help"}}`. Firing it with `{}` sets `open` and emits `{hostHandler: opened, args: {label: "Help"}}`; the next expansion has the `Text` too. A new `data.title` changes the label and keeps `open`.
 
+A template keeps what a field types in its own state, and adds up steps that arrive before the next expansion:
+
+```craft
+import core;
+
+widget Search { q: "", n: 0 } = Column(children: [
+  TextInput(value: state.q, onChanged: set state.q = event.value),
+  Stepper(onStep: set state.n = add(a: state.n, b: event.step)),
+  Button(onPressed: call args.onSearch { query: state.q }),
+]);
+```
+
+The setters' values read `event`, so the expansion holds them as `{$: setState, ..., value: {$: fireTime}}`. Firing `onChanged` with `{value: "ab"}` sets `q` to `"ab"`. Firing `onStep` three times with `{step: 1}` before the next expansion (taps faster than frames) gives `n = 3`, because each firing reads `state.n` when it fires. The `call`'s arguments read no event, so they are computed at expansion, from the state at that expansion.
+
 Compared with RFW 2.0.0's runtime:
 
 - The runtime produces a framework-independent tree; the adapter builds widgets from it. RFW resolves arguments lazily as each widget builds, with subscriptions to the data; this runtime expands the whole tree again after each change.
 - RFW lets a host pass widgets in arguments as local widget builders; here a host widget is an identifier that the expansion carries to the adapter.
-- Handler values are resolved when expanded, as in RFW. Handler lists keep host handlers, and a setter with an absent value is skipped and reported rather than stored.
+- Handler values are resolved when expanded, as in RFW, except payloads that read the event, for which RFW has no syntax (an RFW handler sees event arguments only as arguments merged into an event). Handler lists keep host handlers, and a setter with an absent value is skipped and reported rather than stored.
+- In RFW, `state` in a widget without state reads and sets the state of the nearest stateful widget it is built in. Here a template without initial state has no state, so adding state to a wrapper never changes what a template inside it reads or sets; state crosses templates only through arguments.
 - Switch keys compare with the equality of `craft_functions` rather than Dart's equality, and state is identified by path and template rather than by the host framework's element tree. Keys that keep the state of reordered items are not part of this feature.
 - Template state is kept across data updates and reset when the template's library is registered again.
 - An unresolved widget, an unknown function or a failed function gives an error node and an error report instead of an exception. The report names the template whose body holds the failing node and, when the library was parsed with source positions, the line and column of that node, so an author finds the cause even when the error node is far from it (a widget argument fails inside the template that places it).
@@ -210,19 +241,20 @@ The shared cases are in `conformance/craft/craft_runtime.yaml`. Each case is tag
 - **Switches**: first matching key, default, no match, `1` and `1.0`, lists, default written first; unselected values and later keys not evaluated; a root switch, including a case that gives no widget and no case; a widget as input and as a key.
 - **Handlers**: event arguments and a setter's value resolved at expansion; a call with and without a handler; a handler list with a host handler; widgets, builders and handlers where values are required, with controls; a call named `call` with an extra argument or arguments that are not a map; a setter without a stateful instance; runnable values.
 - **Firing**: event arguments merged; a call's arguments merged over the event arguments and into an event's; a list in order with host handlers; setters fired together; nested parts, missing keys, indexes out of range, a part through a non-container and an absent value; a setter whose instance is gone; firing values that are not handlers.
-- **Local state**: a counter; separate instances; a stateless template using the nearest stateful one, and none; two instances at one path; a template passing a call of itself through sharing its instance; a failed template's instance; state across data, argument and registry updates and reset on reload; state dropped and started again; state by position.
+- **Local state**: a counter; separate instances; a stateless template reading absent and failing to set inside a stateful one, and the stateful one passing its state and a setter of it through arguments (the control); a stateful wrapper not changing whose state a setter passed down sets, and a setter in a stateless list failing with `noState` under a stateless and a stateful wrapper alike; two instances at one path; a template passing a call of itself through sharing its instance; a failed template's instance; state across data, argument and registry updates and reset on reload; state dropped and started again; state by position.
 - **Widget builders**: outputs for two keys, reading the argument and the captured scope; an output that is not a widget; state in an output, kept, fired and dropped with the builder.
 - **Errors**: errors of each `craft_functions` kind at the innermost primitive, with the parent and siblings intact; an unknown widget failing its parent; the first error in argument order; errors in a template's root and in an argument read; recursion through templates, a self-call and a template passed to itself; a self-call and recursion through templates in a builder's output; the template and line of failures in a template's root, in an argument written by the caller, in a builder, of a builder output that gives no widget, of a self-call, of recursion, of a root that is no widget, and of a list nested too deep (which has no position, the primitive call around it giving the line); no template for a root that names no widget.
 - **Updates**: data and argument updates; a registry change.
+- **Event arguments**: a text field storing what is typed in local state, with the setter runnable; firings of a handler of an earlier expansion adding up, with a setter computed at expansion as the control; setters fired together reading the state as the firing began; `call` and event arguments reading the event, with their merges; a setter applied through `call` reading the applied arguments; arguments and data as at the expansion; an argument read at expansion although nothing else reads it (a caller's state changed before the firing); an argument that fails failing only the firings that read it; a setter value failing when fired (`functionFailed`, `invalidValue`, `unknownFunction`, `absentValue`) with the rest of the firing going on; failed `call` and event arguments firing nothing; a setter of a dropped instance failing with `unknownState` before evaluating.
 
-The engine's unit tests additionally cover what the YAML cannot express: theme references; loops outside lists, loop and builder argument references without their loop or builder, and a setter without parts (built with the library model); a loop as a loop's output built with the library model; no position for a library parsed without positions or decoded from the binary format, nor for a failure in such a library that calls a template of a library with positions; columns counted in code points; the messages for a self-call, a function argument that is no value, an event argument and a switch input that are no value, and the template and position in the text of a report; host input that is not a value, host handlers and host widgets in data, builder keys; the same library object registered again, and the registry's generation of a library name; an instance dropped when the host says that the registrations changed, before the next expansion, so that an earlier handler sets nothing; notifications; and expansions that keep what they read after a firing.
+The engine's unit tests additionally cover what the YAML cannot express: theme references; loops outside lists, loop and builder argument references without their loop or builder, and a setter without parts (built with the library model); a loop as a loop's output built with the library model; no position for a library parsed without positions or decoded from the binary format, nor for a failure in such a library that calls a template of a library with positions; columns counted in code points; the messages for a self-call, a function argument that is no value, an event argument and a switch input that are no value, and the template and position in the text of a report; host input that is not a value, host handlers and host widgets in data, builder keys; the same library object registered again, and the registry's generation of a library name; an instance dropped when the host says that the registrations changed, before the next expansion, so that an earlier handler sets nothing; notifications; and expansions that keep what they read after a firing; an event argument reference outside a payload, also read through an argument (built with the library model); a payload left for firing evaluated only when fired, with a notification, and the message of a payload that fails.
 
 ---
 
 ## **Implementation Steps**
 
 1. Define the expansion nodes, handler nodes and their canonical form.
-2. Implement the evaluation of every node in a scope (library, declaration, arguments evaluated on first read, loop variables, builder arguments, nearest stateful instance) and the placement of widget calls at their paths, with error nodes at the innermost widget.
-3. Implement stateful instances keyed by path and template, and firing.
+2. Implement the evaluation of every node in a scope (library, declaration, arguments evaluated on first read, loop variables, builder arguments, the declaring template's instance) and the placement of widget calls at their paths, with error nodes at the innermost widget.
+3. Implement stateful instances keyed by path and template, and firing, evaluating payloads that read the event when they fire.
 4. Implement builder expansion, updates and notifications.
 5. Run the conformance cases.

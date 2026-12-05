@@ -116,6 +116,47 @@ void main() {
       );
     });
 
+    test('an event reference outside a payload is an invalid value', () {
+      expect(
+        _errorKind(_boxOf(const EventArgReference(<Object>['value'])).expand()),
+        'invalidValue',
+      );
+    });
+
+    test('an event reference read through an argument is outside it', () {
+      // The text format rejects event.value outside a payload; built with the
+      // model, the argument is evaluated where it is written, at expansion.
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(
+          RemoteWidgetLibrary(
+            const <Import>[Import(coreLibrary)],
+            <WidgetDeclaration>[
+              WidgetDeclaration(
+                'F',
+                const <String, Object?>{'v': 0},
+                ConstructorCall('Box', <String, Object?>{
+                  'value': const SetStateHandler(
+                    StateReference(<Object>['v']),
+                    ArgsReference(<Object>['x']),
+                  ),
+                }),
+              ),
+              const WidgetDeclaration(
+                'root',
+                null,
+                ConstructorCall('F', <String, Object?>{
+                  'x': EventArgReference(<Object>['value']),
+                }),
+              ),
+            ],
+          ),
+        ),
+        library: _main,
+        widget: 'root',
+      );
+      expect(_errorKind(runtime.expand()), 'invalidValue');
+    });
+
     test('a setter without parts names no existing state', () {
       final CraftRuntime runtime = _boxOf(
         const SetStateHandler(StateReference(<Object>[]), 1),
@@ -318,6 +359,74 @@ void main() {
       expect((runtime.expand().root as WidgetNode).arguments['value'], <Object>[
         1,
       ]);
+    });
+
+    test('a payload that reads event is evaluated only when fired', () {
+      int calls = 0;
+      final TemplateRegistry registry =
+          _registry(
+            parseLibraryFile('''
+              import core;
+              import count;
+              widget root { q: "" } = Box(
+                value: state.q,
+                onChanged: set state.q = count::tick(value: event.value),
+              );
+            '''),
+          )..setHostFunctions(
+            const LibraryName(<String>['count']),
+            <String, LocalFunction>{
+              'tick': LocalFunction(
+                arguments: const <String, FunctionArgType>{
+                  'value': FunctionArgType.string,
+                },
+                implementation: (DynamicMap arguments) {
+                  calls += 1;
+                  return arguments['value'];
+                },
+              ),
+            },
+          );
+      final CraftRuntime runtime = CraftRuntime(
+        registry,
+        library: _main,
+        widget: 'root',
+      );
+      int notified = 0;
+      runtime.addListener(() => notified += 1);
+      final Expansion before = runtime.expand();
+      final WidgetNode box = before.root as WidgetNode;
+      expect(calls, 0);
+      expect(box.arguments['onChanged'], isA<SetStateValue>());
+      expect(
+        (box.arguments['onChanged']! as SetStateValue).value,
+        isA<FireTimeValue>(),
+      );
+      final FireResult result = runtime.fire(
+        box.arguments['onChanged']!,
+        <String, Object?>{'value': 'abc'},
+      );
+      expect(result.errors, isEmpty);
+      expect(result.stateChanged, isTrue);
+      expect(calls, 1);
+      expect(notified, 1);
+      expect(box.arguments['value'], '', reason: 'expansions do not change');
+      expect((runtime.expand().root as WidgetNode).arguments['value'], 'abc');
+    });
+
+    test('a failed payload says what failed', () {
+      final CraftRuntime runtime = _parsed('''
+        import core;
+        widget root { q: "" } = Box(onChanged: set state.q = nope(v: event.value));
+      ''');
+      final WidgetNode box = runtime.expand().root as WidgetNode;
+      final FireResult result = runtime.fire(
+        box.arguments['onChanged']!,
+        <String, Object?>{'value': 1},
+      );
+      expect(result.errors.single.kind, FireErrorKind.unknownFunction);
+      expect(result.errors.single.message, contains('nope'));
+      expect(result.stateChanged, isFalse);
     });
 
     test('errors carry a message for authors', () {

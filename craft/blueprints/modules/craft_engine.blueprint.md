@@ -38,7 +38,7 @@ A host can use the text format during development and ship the binary format.
 
 ## 3. Libraries
 
-A **library** is the unit the formats encode. It has a list of imports and a list of widget declarations. A declaration has a name, an optional initial state and a root value. Values are literals (booleans, integers, doubles, strings, lists, maps), calls to other widgets, references (to arguments, data, state, loop variables, builder arguments, the theme, the media context or a host symbol's metadata), loops, switches, event handlers and state setters.
+A **library** is the unit the formats encode. It has a list of imports and a list of widget declarations. A declaration has a name, an optional initial state and a root value. Values are literals (booleans, integers, doubles, strings, lists, maps), calls to other widgets, references (to arguments, data, state, loop variables, builder arguments, the theme, the media context, a host symbol's metadata or, in a handler, the arguments of the event that fires it), loops, switches, event handlers and state setters.
 
 The engine started as a fork of [Remote Flutter Widgets](https://pub.dev/packages/rfw) (RFW) 2.0.0, which is kept unmodified in `third_party/rfw/`. Where a feature blueprint says "as in RFW", RFW's documented behavior is the specification.
 
