@@ -37,6 +37,8 @@ const Set<String> jsSkippedCases = <String>{
   'craft/craft_functions.yaml#min_and_max',
   'craft/craft_functions.yaml#concat_number_formatting',
   'craft/craft_functions.yaml#or_else',
+  'craft/craft_functions.yaml#to_number_whole_doubles',
+  'craft/craft_functions.yaml#to_number_negative_zero',
 };
 
 const bool _jsNumbers = identical(1, 1.0);

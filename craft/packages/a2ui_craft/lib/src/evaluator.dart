@@ -15,6 +15,7 @@
 import 'functions.dart';
 import 'limits.dart';
 import 'media_context.dart';
+import 'metered_function.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
 
@@ -45,6 +46,11 @@ enum EvaluationErrorKind {
 
   /// A value read or computed holds a string longer than `maxStringBytes`.
   stringTooLong,
+
+  /// The functions of one evaluation counted more than `maxSteps` steps
+  /// (only functions such as `regex` count steps here; see the
+  /// `craft_functions` blueprint, requirement 6).
+  stepsExceeded,
 }
 
 /// The evaluation error for the failure of a value limit.
@@ -204,6 +210,19 @@ class _Evaluation {
   /// The depth of the node being evaluated.
   int _depth = 0;
 
+  /// The steps that functions counted (see [EvaluationErrorKind.stepsExceeded]).
+  int _steps = 0;
+
+  void _charge(int steps) {
+    _steps += steps;
+    if (_steps > evaluator.limits.maxSteps) {
+      throw EvaluationException(
+        EvaluationErrorKind.stepsExceeded,
+        'The functions took more than ${evaluator.limits.maxSteps} steps.',
+      );
+    }
+  }
+
   Object eval(Object? node) {
     _depth += 1;
     if (_depth > evaluator.limits.maxDepth) {
@@ -302,10 +321,16 @@ class _Evaluation {
     }
     final LocalFunction function = evaluator.functions[key]!;
     checkCallArguments(call, function.arguments.keys.toSet());
-    return invokeFunction(key, function, <String, Object>{
-      for (final MapEntry<String, Object?> e in call.arguments.entries)
-        e.key: eval(e.value),
-    }, evaluator.limits);
+    return invokeFunction(
+      key,
+      function,
+      <String, Object>{
+        for (final MapEntry<String, Object?> e in call.arguments.entries)
+          e.key: eval(e.value),
+      },
+      evaluator.limits,
+      charge: _charge,
+    );
   }
 }
 
@@ -334,18 +359,35 @@ void checkCallArguments(ConstructorCall call, Set<String> parameters) {
 /// something that is not a value, and of kind
 /// [EvaluationErrorKind.depthExceeded] or [EvaluationErrorKind.stringTooLong]
 /// when its result exceeds [limits].
+///
+/// A standard function that counts steps (such as `regex`) counts them with
+/// [charge], which throws when the budget runs out; without [charge] it
+/// counts nothing.
 Object invokeFunction(
   String key,
   LocalFunction function,
   Map<String, Object> values,
-  CraftLimits limits,
-) {
+  CraftLimits limits, {
+  void Function(int steps)? charge,
+}) {
   final DynamicMap arguments = <String, Object?>{};
   for (final MapEntry<String, FunctionArgType> parameter
       in function.arguments.entries) {
     final Object value = values[parameter.key] ?? missing;
     if (value is! Missing && !parameter.value.accepts(value)) return missing;
     arguments[parameter.key] = value;
+  }
+  if (function is MeteredFunction) {
+    // Its exceptions are its result, and the budget's must end the evaluation.
+    final Object? result = function(
+      arguments,
+      MeteredFunctionContext(limits, charge ?? (int steps) {}),
+    );
+    try {
+      return limitedValue(result, limits);
+    } on CraftLimitException catch (failure) {
+      throw limitEvaluationError(failure);
+    }
   }
   try {
     return limitedValue(function.implementation(arguments), limits);

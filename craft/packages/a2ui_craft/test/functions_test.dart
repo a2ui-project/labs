@@ -129,6 +129,18 @@ void main() {
         'listWithout',
         'isSet',
         'orElse',
+        'split',
+        'join',
+        'replace',
+        'regex',
+        'regexFind',
+        'regexCapture',
+        'regexReplace',
+        'toInt',
+        'toNumber',
+        'dateToDays',
+        'daysToDate',
+        'daysBetween',
       });
     });
 

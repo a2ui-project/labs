@@ -317,6 +317,36 @@
   blueprintAnchor: blueprints/features/craft_functions.blueprint.md#13-optional-values
   claimedBy:
     - dart-craft
+- id: F-CRAFT-FUNC-14
+  title: "Functions: splitting, joining and replacing"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#14-splitting-joining-and-replacing
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#14-splitting-joining-and-replacing
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-FUNC-15
+  title: "Functions: regex dialect"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#15-regex-dialect
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#15-regex-dialect
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-FUNC-16
+  title: "Functions: regex functions"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#16-regex-functions
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#16-regex-functions
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-FUNC-17
+  title: "Functions: numbers from strings"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#17-numbers-from-strings
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#17-numbers-from-strings
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-FUNC-18
+  title: "Functions: dates"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#18-dates
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#18-dates
+  claimedBy:
+    - dart-craft
 - id: F-CRAFT-REG-01
   title: "Template Registry: registration"
   specAnchor: blueprints/features/craft_template_registry.blueprint.md#1-registration
