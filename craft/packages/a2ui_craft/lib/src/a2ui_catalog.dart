@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'evaluator.dart';
+import 'name_map.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
 import 'template_registry.dart';
@@ -95,11 +96,14 @@ class TemplateInterface {
       if (checkable) _commonType('Checkable'),
       <String, Object?>{
         'type': 'object',
-        'properties': <String, Object?>{
-          'component': <String, Object?>{'const': component},
-          for (final MapEntry<String, ArgKind> p in properties.entries)
-            p.key: _commonType(p.value.commonType),
-        },
+        'properties': NameMap<String, Object?>()
+          ..['component'] = <String, Object?>{'const': component}
+          ..addAll(
+            NameMap.mapped<String, ArgKind, Object?>(
+              properties,
+              (ArgKind kind) => _commonType(kind.commonType),
+            ),
+          ),
         'required': <Object?>['component'],
       },
     ],
@@ -169,75 +173,135 @@ Map<String, TemplateInterface> templateInterfaces(
   LibraryName library,
 ) {
   final _ArgUses uses = _ArgUses(registry);
-  return <String, TemplateInterface>{
+  final Map<String, ResolvedName> components = <String, ResolvedName>{
     for (final String name in registry.offeredComponents(library))
       if (registry.resolver.resolveCatalogComponent(library, name)
           case final ResolvedName resolved when !resolved.isPrimitive)
-        name: _interface(uses.of(resolved)),
+        name: resolved,
+  };
+  components.values.forEach(uses.add);
+  uses.solve();
+  return <String, TemplateInterface>{
+    for (final MapEntry<String, ResolvedName> c in components.entries)
+      c.key: _interface(uses.kinds(c.value)),
   };
 }
 
 TemplateInterface _interface(Map<String, ArgKind> kinds) {
+  // Built once, so that the interface takes time in proportion to the
+  // arguments (see the `craft_limits` blueprint, requirement 10).
+  final NameMap<String, bool> setters = NameMap<String, bool>();
+  for (final MapEntry<String, ArgKind> p in kinds.entries) {
+    if (p.value.isValue && !_excluded(p.key)) setters[setterName(p.key)] = true;
+  }
   bool isSetter(String arg) =>
-      kinds[arg] == ArgKind.action &&
-      kinds.entries.any(
-        (MapEntry<String, ArgKind> p) =>
-            p.value.isValue && setterName(p.key) == arg && !_excluded(p.key),
-      );
-  return TemplateInterface(<String, ArgKind>{
-    for (final MapEntry<String, ArgKind> a in kinds.entries)
-      if (!_excluded(a.key) && !isSetter(a.key)) a.key: a.value,
-  }, checkable: kinds.keys.any(checkResultArgs.contains));
+      kinds[arg] == ArgKind.action && setters.containsKey(arg);
+  final NameMap<String, ArgKind> properties = NameMap<String, ArgKind>();
+  eachWithHash(kinds, (String arg, ArgKind kind, int hash) {
+    if (!_excluded(arg) && !isSetter(arg)) {
+      properties.putWithHash(arg, hash, kind);
+    }
+  });
+  return TemplateInterface(
+    properties,
+    checkable: kinds.keys.any(checkResultArgs.contains),
+  );
 }
 
 bool _excluded(String arg) =>
     reservedArgs.contains(arg) || checkResultArgs.contains(arg);
 
-/// The kinds of the arguments that template declarations read.
+/// The uses of the arguments that template declarations read: each
+/// declaration is walked once into a graph whose nodes hold sets of uses
+/// (bit `k` for the [ArgKind] of index `k`, [ArgKind.value] being no use)
+/// and whose edges say which sets include which others; the least sets
+/// that satisfy the edges are found by propagation, so call cycles cost no
+/// more than other calls.
 class _ArgUses {
   _ArgUses(this.registry);
 
   final TemplateRegistry registry;
-  final Map<FullyQualifiedWidgetName, Map<String, ArgKind>> _done =
-      <FullyQualifiedWidgetName, Map<String, ArgKind>>{};
-  final Set<FullyQualifiedWidgetName> _active = <FullyQualifiedWidgetName>{};
 
-  /// How many calls to a template under analysis were met; a result that
-  /// met one depends on the chain it was computed in, so it is not kept.
-  int _cycles = 0;
+  /// The arguments each walked declaration reads, in the order of their
+  /// first use, with the node holding the uses of each.
+  final Map<FullyQualifiedWidgetName, Map<String, int>> _read =
+      <FullyQualifiedWidgetName, Map<String, int>>{};
 
-  /// The kind of each argument that [template] reads, in the order of its
-  /// first use.
-  Map<String, ArgKind> of(ResolvedName template) {
-    final FullyQualifiedWidgetName name = template.fullName;
-    if (_done[name] case final Map<String, ArgKind> done) return done;
-    _active.add(name);
-    final int cycles = _cycles;
-    final Map<String, List<ArgKind>> uses = <String, List<ArgKind>>{};
-    _Walk(
-      this,
-      template.library,
-      template.declaration!.name,
-      uses,
-    ).visit(template.declaration!.root, ArgKind.child);
-    _active.remove(name);
-    final Map<String, ArgKind> kinds = <String, ArgKind>{
-      for (final MapEntry<String, List<ArgKind>> u in uses.entries)
-        u.key: _join(u.value),
-    };
-    if (_cycles == cycles) _done[name] = kinds;
-    return kinds;
+  /// The node holding the uses of each argument of each template.
+  final Map<FullyQualifiedWidgetName, Map<String, int>> _argNodes =
+      <FullyQualifiedWidgetName, Map<String, int>>{};
+
+  final List<ResolvedName> _toWalk = <ResolvedName>[];
+  final List<int> _uses = <int>[];
+  final List<List<(int, _Transform)>> _edges = <List<(int, _Transform)>>[];
+  final Map<int, int> _seeds = <int, int>{};
+
+  /// A node whose uses are always [mask].
+  int seed(int mask) => _seeds[mask] ??= newNode(mask);
+
+  int newNode([int mask = 0]) {
+    _uses.add(mask);
+    _edges.add(<(int, _Transform)>[]);
+    return _uses.length - 1;
   }
 
-  /// The kind of a value passed as [arg] to [template]: the kind [template]
-  /// gives [arg], or [ArgKind.value] when it does not read it or is being
-  /// analyzed.
-  ArgKind templateArg(ResolvedName template, String arg) {
-    if (_active.contains(template.fullName)) {
-      _cycles += 1;
-      return ArgKind.value;
+  /// The uses of [to] include those of [from] passed through [transform].
+  void include(int to, int from, _Transform transform) =>
+      _edges[from].add((to, transform));
+
+  /// The node of the uses of [arg] of [template], which is walked too.
+  int argNode(ResolvedName template, String arg) {
+    add(template);
+    return (_argNodes[template.fullName] ??= NameMap<String, int>())[arg] ??=
+        newNode();
+  }
+
+  /// Walks [template] (once).
+  void add(ResolvedName template) {
+    if (_read.containsKey(template.fullName)) return;
+    _read[template.fullName] = NameMap<String, int>();
+    _toWalk.add(template);
+  }
+
+  /// Walks every declaration added or called, then propagates the uses.
+  void solve() {
+    while (_toWalk.isNotEmpty) {
+      final ResolvedName template = _toWalk.removeLast();
+      _Walk(this, template).visit(
+        template.declaration!.root,
+        _position(seed(1 << ArgKind.child.index), _Transform.identity),
+      );
     }
-    return of(template)[arg] ?? ArgKind.value;
+    final List<int> work = <int>[
+      for (int n = 0; n < _uses.length; n += 1)
+        if (_uses[n] != 0) n,
+    ];
+    while (work.isNotEmpty) {
+      final int from = work.removeLast();
+      for (final (int to, _Transform t) in _edges[from]) {
+        final int joined = _uses[to] | t.apply(_uses[from]);
+        if (joined != _uses[to]) {
+          _uses[to] = joined;
+          work.add(to);
+        }
+      }
+    }
+  }
+
+  /// The kind of each argument that [template] reads, in the order of its
+  /// first use; [solve] must have run.
+  Map<String, ArgKind> kinds(ResolvedName template) {
+    final Map<String, int> nodes =
+        _argNodes[template.fullName] ?? const <String, int>{};
+    final NameMap<String, ArgKind> kinds = NameMap<String, ArgKind>();
+    eachWithHash(_read[template.fullName]!, (String arg, int _, int hash) {
+      kinds.putWithHash(
+        arg,
+        hash,
+        _join(_uses[lookupWithHash(nodes, arg, hash)!]),
+      );
+    });
+    return kinds;
   }
 
   /// The kind that the metadata of [primitive] gives [arg] under `args`.
@@ -261,43 +325,142 @@ class _ArgUses {
       };
 
   /// The first of action, children and child among [uses]; otherwise the
-  /// value type that all typed uses agree on, or [ArgKind.value].
-  static ArgKind _join(List<ArgKind> uses) {
+  /// value kind of the only typed use, or [ArgKind.value].
+  static ArgKind _join(int uses) {
     for (final ArgKind k in <ArgKind>[
       ArgKind.action,
       ArgKind.children,
       ArgKind.child,
     ]) {
-      if (uses.contains(k)) return k;
+      if (uses & (1 << k.index) != 0) return k;
     }
-    final Set<ArgKind> typed = uses.toSet()..remove(ArgKind.value);
-    return typed.length == 1 ? typed.single : ArgKind.value;
+    for (final ArgKind k in <ArgKind>[
+      ArgKind.string,
+      ArgKind.number,
+      ArgKind.boolean,
+    ]) {
+      if (uses == 1 << k.index) return k;
+    }
+    return ArgKind.value;
   }
 }
 
+/// How the kinds of a position become those of a position inside it: the
+/// kind each use kind maps to, or null for none.
+final class _Transform {
+  const _Transform._(this._to);
+
+  final List<ArgKind?> _to;
+
+  static const _Transform identity = _Transform._(<ArgKind?>[
+    ArgKind.action,
+    ArgKind.children,
+    ArgKind.child,
+    ArgKind.string,
+    ArgKind.number,
+    ArgKind.boolean,
+  ]);
+
+  /// The elements of a list: of children, a child; of actions, an action.
+  static const _Transform _element = _Transform._(<ArgKind?>[
+    ArgKind.action,
+    ArgKind.child,
+    null,
+    null,
+    null,
+    null,
+  ]);
+
+  /// A whole list looped over into elements: of a child, children; of an
+  /// action, actions.
+  static const _Transform _listForm = _Transform._(<ArgKind?>[
+    ArgKind.action,
+    null,
+    ArgKind.children,
+    null,
+    null,
+    null,
+  ]);
+
+  static final Map<String, _Transform> _all = <String, _Transform>{
+    identity._to.join(','): identity,
+  };
+
+  /// This, then [next]; transforms are interned, so they compare by
+  /// identity.
+  _Transform then(_Transform next) {
+    final List<ArgKind?> to = <ArgKind?>[
+      for (final ArgKind? k in _to) k == null ? null : next._to[k.index],
+    ];
+    return _all[to.join(',')] ??= _Transform._(to);
+  }
+
+  _Transform get element => then(_element);
+  _Transform get listForm => then(_listForm);
+
+  int apply(int uses) {
+    int out = 0;
+    for (int k = 0; k < _to.length; k += 1) {
+      if (uses & (1 << k) != 0 && _to[k] != null) out |= 1 << _to[k]!.index;
+    }
+    return out;
+  }
+}
+
+/// A position: the use kinds of [node], passed through [transform]. Null
+/// stands for a value position, which gives no use.
+typedef _Position = ({int node, _Transform transform});
+
+_Position _position(int node, _Transform transform) =>
+    (node: node, transform: transform);
+
 /// One walk over a declaration's root, recording each argument reference
-/// with the kind of the position it is in.
+/// as an edge from the node of its position to the node of the argument.
 class _Walk {
-  _Walk(this.uses, this.library, this.declaration, this.found);
+  _Walk(this.uses, this.template) : read = uses._read[template.fullName]!;
 
   final _ArgUses uses;
-  final LibraryName library;
-  final String declaration;
-  final Map<String, List<ArgKind>> found;
+  final ResolvedName template;
+  final Map<String, int> read;
 
-  void _record(String arg, ArgKind kind) =>
-      (found[arg] ??= <ArgKind>[]).add(kind);
+  void _record(String arg, _Position? position, [_Transform? then]) {
+    final int node = read[arg] ??= uses.argNode(template, arg);
+    if (position == null) return;
+    final _Transform t = then == null
+        ? position.transform
+        : position.transform.then(then);
+    uses.include(node, position.node, t);
+  }
 
-  void visit(Object? node, ArgKind position) {
+  /// The lists, maps and nodes visited at each transform of a node of
+  /// their own, which holds the uses of every position they are placed
+  /// in, and those visited in value positions. A `let` binding's value can
+  /// be at many places, so each is visited once per transform.
+  final Map<Object, Map<_Transform, int>> _placed =
+      Map<Object, Map<_Transform, int>>.identity();
+  final Set<Object> _inValues = Set<Object>.identity();
+
+  void visit(Object? node, _Position? position) {
+    if (node is List || node is Map || node is BlobNode) {
+      if (position == null) {
+        if (!_inValues.add(node!)) return;
+      } else {
+        final Map<_Transform, int> placed = _placed[node!] ??=
+            Map<_Transform, int>.identity();
+        final int? at = placed[position.transform];
+        final int here = at ?? (placed[position.transform] = uses.newNode());
+        uses.include(here, position.node, _Transform.identity);
+        if (at != null) return;
+        position = _position(here, position.transform);
+      }
+    }
     switch (node) {
       case ArgsReference(parts: [final String arg, ...final List<Object> rest]):
-        _record(arg, rest.isEmpty ? position : ArgKind.value);
+        _record(arg, rest.isEmpty ? position : null);
       case List<Object?>():
-        final ArgKind element = switch (position) {
-          ArgKind.children => ArgKind.child,
-          ArgKind.action => ArgKind.action,
-          _ => ArgKind.value,
-        };
+        final _Position? element = position == null
+            ? null
+            : _position(position.node, position.transform.element);
         for (final Object? e in node) {
           if (e is Loop) {
             _loop(e, element);
@@ -307,44 +470,45 @@ class _Walk {
         }
       case Map<String, Object?>():
         for (final Object? v in node.values) {
-          visit(v, ArgKind.value);
+          visit(v, null);
         }
       case ConstructorCall():
         _call(node);
       case Switch():
-        visit(node.input, ArgKind.value);
+        visit(node.input, null);
         for (final MapEntry<Object?, Object> c in node.outputs.entries) {
-          visit(c.key, ArgKind.value);
+          visit(c.key, null);
           visit(c.value, position);
         }
       case Loop():
-        visit(node.input, ArgKind.value);
-        visit(node.output, ArgKind.value);
+        visit(node.input, null);
+        visit(node.output, null);
       case WidgetBuilderDeclaration():
-        visit(node.widget, ArgKind.child);
+        visit(node.widget, _constant(ArgKind.child));
       case EventHandler():
-        visit(node.eventArguments, ArgKind.value);
+        visit(node.eventArguments, null);
       case SetStateHandler():
-        visit(node.value, ArgKind.value);
+        visit(node.value, null);
     }
   }
+
+  /// A position of [kind]; null for [ArgKind.value].
+  _Position? _constant(ArgKind kind) => kind == ArgKind.value
+      ? null
+      : _position(uses.seed(1 << kind.index), _Transform.identity);
 
   /// A loop that is a list element at [element]: `...for x in args.a: x`
   /// gives `a` the list form of [element]; anything else is visited, and an
   /// output that is a loop is an element at [element] too.
-  void _loop(Loop loop, ArgKind element) {
+  void _loop(Loop loop, _Position? element) {
     if ((loop.input, loop.output) case (
       ArgsReference(parts: [final String arg]),
       LoopReference(loop: 0, parts: []),
     )) {
-      _record(arg, switch (element) {
-        ArgKind.child => ArgKind.children,
-        ArgKind.action => ArgKind.action,
-        _ => ArgKind.value,
-      });
+      _record(arg, element, _Transform._listForm);
       return;
     }
-    visit(loop.input, ArgKind.value);
+    visit(loop.input, null);
     if (loop.output case final Loop inner) {
       _loop(inner, element);
     } else {
@@ -355,16 +519,21 @@ class _Walk {
   void _call(ConstructorCall call) {
     final CallKind kind = uses.registry.classify(
       call.name,
-      library: library,
-      declaration: declaration,
+      library: template.library,
+      declaration: template.declaration!.name,
     );
     for (final MapEntry<String, Object?> a in call.arguments.entries) {
       visit(a.value, switch (kind) {
         WidgetCall(widget: final ResolvedName w) when w.isPrimitive =>
-          uses.primitiveArg(w, a.key),
-        WidgetCall(widget: final ResolvedName w) => uses.templateArg(w, a.key),
-        HandlerApplication() when a.key == 'handler' => ArgKind.action,
-        _ => ArgKind.value,
+          _constant(uses.primitiveArg(w, a.key)),
+        WidgetCall(widget: final ResolvedName w) => _position(
+          uses.argNode(w, a.key),
+          _Transform.identity,
+        ),
+        HandlerApplication() when a.key == 'handler' => _constant(
+          ArgKind.action,
+        ),
+        _ => null,
       });
     }
   }

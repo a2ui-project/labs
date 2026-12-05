@@ -46,6 +46,30 @@ void main() {
     });
   });
 
+  test('numbers that no int64 holds encode as doubles', () {
+    // Found by the decoder fuzz test: compiled to JavaScript, where these
+    // are also ints, encoding them threw, wrapped them or lost the sign.
+    final Uint8List blob = encodeDataBlob(<String, Object?>{
+      'a': double.infinity,
+      'b': double.negativeInfinity,
+      'c': 1e300,
+      'd': -9223372036854775808.0 * 2,
+      'e': -0.0,
+    });
+    final Object decoded = decodeDataBlob(blob);
+    expect(
+      (decoded as Map<String, Object?>)['e'],
+      isA<double>().having((double e) => e.isNegative, 'isNegative', isTrue),
+    );
+    expect(decoded, <String, Object?>{
+      'a': double.infinity,
+      'b': double.negativeInfinity,
+      'c': 1e300,
+      'd': -9223372036854775808.0 * 2,
+      'e': -0.0,
+    });
+  });
+
   group('decoded switch cases use the exact case equality', () {
     Switch decodeSwitch(String cases) {
       final Uint8List blob = encodeLibraryBlob(

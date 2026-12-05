@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'name_map.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
 import 'rfw/text.dart' show isExcludedFromQualifiedNames;
@@ -140,14 +141,28 @@ bool isNumber(Object? value) =>
 /// [missing], lists and maps are copied. Throws a [FormatException] if
 /// [value] contains anything else than booleans, numbers, strings, lists,
 /// maps whose keys are all strings, null and [missing].
+/// [map], whose keys are strings, as a value map ([NameMap]) of [convert] of
+/// each value.
+Map<String, Object> stringKeyedValue(
+  Map<Object?, Object?> map,
+  Object Function(Object? value) convert,
+) {
+  if (map is NameMap<String, Object?>) {
+    return NameMap.mapped<String, Object?, Object>(map, convert);
+  }
+  final NameMap<String, Object> result = NameMap<String, Object>();
+  map.forEach((Object? k, Object? v) => result[k! as String] = convert(v));
+  return result;
+}
+
 Object toValue(Object? value) => switch (value) {
   null || Missing() => missing,
   bool() || int() || double() || String() => value,
   List<Object?>() => <Object>[for (final Object? e in value) toValue(e)],
-  Map<Object?, Object?>() when isStringKeyed(value) => <String, Object>{
-    for (final MapEntry<Object?, Object?> e in value.entries)
-      e.key as String: toValue(e.value),
-  },
+  Map<Object?, Object?>() when isStringKeyed(value) => stringKeyedValue(
+    value,
+    toValue,
+  ),
   _ => throw FormatException('Not a value: ${value.runtimeType}'),
 };
 

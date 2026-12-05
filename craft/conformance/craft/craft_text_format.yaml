@@ -724,6 +724,41 @@
               d:
                 $: int
                 value: 16
+- name: integers_beyond_64_bits_are_rejected
+  action: parse_library
+  features: [F-CRAFT-TEXT-01]
+  description:
+    "An integer literal outside the 64-bit signed range, decimal or hexadecimal, is rejected at its
+    line instead of being rounded or wrapped: 2^63, -2^63 - 1, 0x8000000000000000 and 10^20.
+    integers_at_the_64_bit_limits is the control."
+  sources:
+    - "widget root = Box(\n  a: 9223372036854775808);"
+    - "widget root = Box(\n  a: -9223372036854775809);"
+    - "widget root = Box(\n  a: 0x8000000000000000);"
+    - "widget root = Box(\n  a: 100000000000000000000);"
+  expect:
+    error:
+      line: 2
+- name: integers_at_the_64_bit_limits
+  action: parse_library
+  features: [F-CRAFT-TEXT-01]
+  description:
+    "Control case for integers_beyond_64_bits_are_rejected: the largest and smallest 64-bit
+    integers, decimal and hexadecimal, parse."
+  source: |
+    widget root = Box(a: 9223372036854775807, b: -9223372036854775808, c: 0x7FFFFFFFFFFFFFFF);
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: root
+          root:
+            $: call
+            name: Box
+            args:
+              a: {$: int, value: 9223372036854775807}
+              b: {$: int, value: -9223372036854775808}
+              c: {$: int, value: 9223372036854775807}
 - name: nested_loops_count_from_the_innermost
   action: parse_library
   features: [F-CRAFT-TEXT-05]

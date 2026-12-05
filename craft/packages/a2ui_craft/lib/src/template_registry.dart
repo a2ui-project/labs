@@ -115,8 +115,9 @@ class TemplateRegistry {
   /// The registry keeps copies of [library] and [dependencies] as they are
   /// now (see [templateLibrary]). Throws an
   /// [ArgumentError], leaving the registry unchanged, when they do not fit
-  /// [library] (see [LibraryDependencies.checkedCopy]), and a
-  /// [CraftLimitException] when [library] exceeds [limits].
+  /// [library] (see [LibraryDependencies.checkedCopy]) or when [library]
+  /// calls a name that no source can write (see [checkLibraryLimits]), and
+  /// a [CraftLimitException] when [library] exceeds [limits].
   void setTemplateLibrary(
     LibraryName name,
     RemoteWidgetLibrary library, {
@@ -364,6 +365,7 @@ class TemplateRegistry {
   static Object _read(Object? root, Iterable<Object> parts) {
     Object? current = root;
     for (final Object part in parts) {
+      if (current == null) break;
       current = switch ((current, part)) {
         (final Map<String, Object> map, final String key) => map[key],
         (final List<Object> list, final int index)
