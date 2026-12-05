@@ -60,8 +60,13 @@ double? decodePositiveLength(Object? value) => switch (decodeLength(value)) {
 
 /// A size: a length, `"fill"` or `"hug"`.
 Extent? decodeExtent(Object? value) => switch (value) {
-  'fill' => const Fill(),
-  'hug' => const Hug(),
+  // The type test first: dart2wasm 3.14 traps when string constants are
+  // matched against a number.
+  final String keyword => switch (keyword) {
+    'fill' => const Fill(),
+    'hug' => const Hug(),
+    _ => null,
+  },
   _ => switch (decodeLength(value)) {
     final double pixels => Fixed(pixels),
     null => null,

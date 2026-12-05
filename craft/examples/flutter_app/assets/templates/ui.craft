@@ -16,10 +16,11 @@
 // `ui::Card` and so on. Only exported declarations are visible to them.
 import core;
 
+// A card has no background of its own: the host's surface shows through, so
+// text in the host's colors stays readable in light and dark themes.
 export widget Card = Box(
   width: "fill",
   padding: 16,
-  color: "#FFFFFFFF",
   border: {width: 1, color: "#FFDADCE0"},
   cornerRadius: 12,
   child: args.child,
@@ -34,7 +35,12 @@ export widget Badge = Box(
 
 export widget SectionTitle = Column(gap: 2, children: [
   Text(text: args.title, variant: "title", level: 2),
-  ...if isSet(value: args.subtitle): Text(text: args.subtitle, variant: "caption", color: "#FF5F6368"),
+  ...if isSet(value: args.subtitle): Text(text: args.subtitle, variant: "caption"),
 ]);
 
-export widget FieldError = Text(text: args.text, variant: "caption", color: "#FFB3261E");
+// No one red is readable on both light and dark backgrounds, so an error is
+// in the host's text color, marked by a red icon.
+export widget FieldError = Row(gap: 4, crossAxisAlignment: "center", children: [
+  Icon(name: "error", size: 16, color: "#FFD93025"),
+  Text(text: args.text, variant: "caption"),
+]);

@@ -25,7 +25,7 @@ import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
 
 import 'harness_io.dart';
-import 'js_skips.dart';
+import 'web_skips.dart';
 
 /// A decoded conformance case.
 typedef ConformanceTestCase = Map<String, Object?>;
@@ -145,7 +145,7 @@ void runConformanceSuite(String suite, Map<String, ConformanceAction> actions) {
     );
     int finished = 0;
     bool failed = false;
-    final String? skip = jsSkip('$suite#$name');
+    final String? skip = webSkip('$suite#$name');
     for (final (int index, ConformanceTestCase run) in runs.indexed) {
       test(runs.length > 1 ? '$name #$index' : name, skip: skip, () {
         try {

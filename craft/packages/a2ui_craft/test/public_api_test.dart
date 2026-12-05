@@ -50,7 +50,15 @@ void main() {
     expect(imports.single.name, coreLibrary);
     expect(node.source, isNull);
     expect(value, missing);
-    expect(identical(declaration, widgets.single), isTrue);
-    expect(identical(resolved, widgets.single), isTrue);
+    // The registry expands and resolves its own copy of the library, and
+    // gives back a copy of that.
+    final RemoteWidgetLibrary registered = registry.templateLibrary(
+      const LibraryName(<String>['main']),
+    )!;
+    expect(registered.widgets.single.name, widgets.single.name);
+    expect(identical(declaration, resolved), isTrue);
+    expect(identical(declaration, widgets.single), isFalse);
+    expect(identical(declaration, registered.widgets.single), isFalse);
+    expect('${registered.widgets.single}', '$declaration');
   });
 }

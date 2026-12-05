@@ -69,12 +69,11 @@ yet.
   updates the components on screen, but a catalog keeps the components and
   schemas it had when it was made: a new component or property needs a new
   catalog and `MessageProcessor`.
-- **Re-rendering is whole-component.** Each change expands the component's
-  template again. Large templates (hundreds of fields or thousands of list
-  items) can be slow on low-end devices.
-- **Field labels are for assistive technology.** The `label` of `TextInput`,
-  `Select` and `DatePicker` isn't drawn; templates show a `Text` above the
-  field. `Select` shows its options as they are, so values double as labels.
+- **Re-rendering is per template call.** A change expands again only the
+  template calls whose inputs changed, and Flutter rebuilds only what
+  changed. In a template that is expanded again, every node except its
+  template calls is evaluated again, so a large template is cheaper to
+  update when split into smaller ones.
 - **Numbers on the web.** Under dart2js, integers are exact only up to 2⁵³.
 
 ## The upcoming Node API change (a2ui#4484)

@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dependencies.dart';
 import 'evaluator.dart';
 import 'functions.dart';
+import 'library_copy.dart';
 import 'limits.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
@@ -111,7 +112,8 @@ class TemplateRegistry {
   /// Registers the template library [library] as [name], replacing any
   /// library of that name, with its declared [dependencies].
   ///
-  /// The registry keeps a copy of [dependencies] as they are now. Throws an
+  /// The registry keeps copies of [library] and [dependencies] as they are
+  /// now (see [templateLibrary]). Throws an
   /// [ArgumentError], leaving the registry unchanged, when they do not fit
   /// [library] (see [LibraryDependencies.checkedCopy]), and a
   /// [CraftLimitException] when [library] exceeds [limits].
@@ -122,11 +124,28 @@ class TemplateRegistry {
   }) {
     checkLibraryLimits(library, limits);
     final LibraryDependencies copy = dependencies.checkedCopy(name, library);
-    _libraries[name] = library;
+    _libraries[name] = frozenLibraryCopy(library);
     _dependencies[name] = copy;
     _bumpGeneration(name);
     _invalidate();
   }
+
+  /// The template library registered as [name]: a new copy of the
+  /// registry's, which can't be changed either, so that not even
+  /// [BlobNode.associateSource] on its nodes moves the positions the registry
+  /// reports; null when no template library is registered as [name].
+  RemoteWidgetLibrary? templateLibrary(LibraryName name) =>
+      switch (_libraries[name]) {
+        final RemoteWidgetLibrary library => frozenLibraryCopy(library),
+        _ => null,
+      };
+
+  /// The names of the registered template libraries, in the order they were
+  /// first registered.
+  Iterable<LibraryName> get templateLibraryNames => <LibraryName>[
+    for (final MapEntry<LibraryName, WidgetLibrary> e in _libraries.entries)
+      if (e.value is RemoteWidgetLibrary) e.key,
+  ];
 
   /// Registers the primitives of [library] as [name], replacing any library
   /// of that name. The registry keeps a copy of the primitive names and their

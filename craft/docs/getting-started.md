@@ -97,9 +97,8 @@ export widget Greeting { waves: 0 } = Column(gap: 8, children: [
   local state, which `set state.waves = ...` changes.
 - `args.setName` is supplied by A2UI when the agent binds `name` to its data
   model: typing writes the new text there.
-- `label: "Name"` names the field for assistive technology only; the
-  building blocks don't draw field labels yet, so show one with a `Text` when
-  you need it.
+- `label: "Name"` is shown above the field and names it for assistive
+  technology.
 
 The app reads the file from its assets, so list the folder in
 `pubspec.yaml` (with the agent's messages of step 4, which let you try the
@@ -166,7 +165,10 @@ MessageProcessor<ComponentImplementation> createProcessor(
 ```
 
 - Register the libraries before you make the catalog: its components and
-  their schemas are those the registry offers when `templateCatalog` runs.
+  their schemas are those the registry offers when `templateCatalog` runs. A
+  catalog that would have no components (made too early, or for a library
+  name that isn't registered) fails an assertion in debug builds and is
+  reported to `FlutterError.onError`; pass `onEmpty` to handle it yourself.
 - `functions` are the functions that the agent's dynamic values and `@checks`
   on these components may call; here, those of A2UI's basic catalog.
 - The basic catalog sits next to the template catalog, so a surface can mix

@@ -33,7 +33,10 @@ Widget buildDatePicker(BuildContext context, BlockArgs args) {
   return onMaterial(
     context,
     fieldBox(
-      Builder(
+      label: label,
+      enabled: enabled,
+      field: (FocusNode focusNode, Key key) => Builder(
+        key: key,
         builder: (BuildContext context) {
           final String shown = value == null
               ? ''
@@ -60,6 +63,7 @@ Widget buildDatePicker(BuildContext context, BlockArgs args) {
             label: label,
             value: shown,
             child: InkWell(
+              focusNode: focusNode,
               onTap: enabled ? pick : null,
               child: ExcludeSemantics(
                 child: InputDecorator(

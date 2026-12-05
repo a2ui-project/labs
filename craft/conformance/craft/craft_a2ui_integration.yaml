@@ -47,6 +47,10 @@
 #         {"$ref": "common_types.json#/$defs/DynamicString"});
 #       checkable: the components whose schema has the Checkable mixin
 #         (checked whenever `properties` is given; default none).
+#       empty: why the catalog has no components (requirement 1), the first
+#         that holds of no_template_libraries, not_a_template_library,
+#         no_exported_components and no_available_components; null when it
+#         has components.
 #     With `properties`, the components listed must be exactly the catalog's.
 # - action: map_props   checks the arguments that the props of a component
 #   node give (requirement 5), and what firing the template's handlers does
@@ -166,6 +170,7 @@
       export widget Gone = Text(text: args.t);
   expect:
     properties: {}
+    empty: no_available_components
 - name: a_primitive_library_has_no_template_components
   action: derive_catalog_schema
   features: [F-CRAFT-A2UI-01]
@@ -177,6 +182,71 @@
       export widget Unused = Box();
   expect:
     properties: {}
+    empty: not_a_template_library
+- name: an_empty_catalog_before_any_template_library
+  action: derive_catalog_schema
+  features: [F-CRAFT-A2UI-01]
+  description: "With only primitive libraries registered, a catalog reports that no template library is registered at all."
+  libraries: {}
+  expect:
+    properties: {}
+    empty: no_template_libraries
+- name: an_empty_catalog_for_an_unregistered_name
+  action: derive_catalog_schema
+  features: [F-CRAFT-A2UI-01]
+  description: "A catalog for a name under which nothing is registered, while another template library is, reports that its library is not a template library."
+  catalog: mian
+  libraries:
+    main: |
+      import core;
+      export widget Card = Text(text: args.t);
+  expect:
+    properties: {}
+    empty: not_a_template_library
+- name: an_empty_catalog_without_exported_declarations
+  action: derive_catalog_schema
+  features: [F-CRAFT-A2UI-01]
+  description: "A template library whose declarations are all private reports that it exports none, even if they are available."
+  libraries:
+    main: |
+      import core;
+      widget Card = Text(text: args.t);
+  expect:
+    properties: {}
+    empty: no_exported_components
+- name: an_empty_catalog_whose_components_are_unavailable
+  action: derive_catalog_schema
+  features: [F-CRAFT-A2UI-01]
+  description: "A template library that is available but whose every exported component has an unmet requirement reports that none is available."
+  libraries:
+    main: |
+      import core;
+      export widget Map = Text(text: args.t);
+      widget Helper = Text(text: "x");
+  dependencies:
+    main:
+      components:
+        Map: [{widget: "core::Map"}]
+  expect:
+    properties: {}
+    empty: no_available_components
+- name: a_catalog_with_one_available_component_is_not_empty
+  action: derive_catalog_schema
+  features: [F-CRAFT-A2UI-01]
+  description: "Control: one available component among unavailable ones is enough; the catalog reports nothing."
+  libraries:
+    main: |
+      import core;
+      export widget Map = Text(text: args.t);
+      export widget Card = Text(text: args.t);
+  dependencies:
+    main:
+      components:
+        Map: [{widget: "core::Map"}]
+  expect:
+    properties:
+      Card: {t: DynamicString}
+    empty: null
 
 # argument kinds
 

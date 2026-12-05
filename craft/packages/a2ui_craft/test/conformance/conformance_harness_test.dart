@@ -23,7 +23,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import 'conformance_harness.dart';
-import 'js_skips.dart';
+import 'web_skips.dart';
 import 'parse_cases.dart';
 import 'suite_registry.dart';
 
@@ -59,13 +59,17 @@ void main() {
     }
   });
 
-  test('every case skipped on JavaScript exists', () {
+  test('every case skipped on the web exists; Wasm skips say why', () {
     final Set<String> cases = <String>{
       for (final String suite in craftSuites.keys)
         for (final ConformanceTestCase c in loadConformanceSuite(suite))
           '$suite#${c['name']}',
     };
     expect(jsSkippedCases.difference(cases), isEmpty);
+    expect(wasmSkippedCases.keys.toSet().difference(cases), isEmpty);
+    for (final MapEntry<String, String> skip in wasmSkippedCases.entries) {
+      expect(skip.value.trim(), isNotEmpty, reason: skip.key);
+    }
   });
 
   test('a valid case passes', () {

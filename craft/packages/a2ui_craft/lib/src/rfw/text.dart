@@ -946,7 +946,8 @@ Iterable<_Token> _tokenize(String file) sync* {
   var start = 0;
   var index = 0;
   var line = 1;
-  var column = 0;
+  var column = 1;
+  var lineStart = true;
   final buffer = <int>[];
   final buffer2 = <int>[];
   _TokenizerMode mode = _TokenizerMode.main;
@@ -960,9 +961,16 @@ Iterable<_Token> _tokenize(String file) sync* {
           (current == 0x0A && (index == 0 || characters[index - 1] != 0x0D))) {
         // CR LF is one line break; its LF does not start another line.
         line += 1;
-        column = 0;
+        column = 1;
+        lineStart = true;
       } else if (current != 0x0A) {
-        column += 1;
+        // A line break, and the line's first character after it, are at
+        // column 1 (where RFW reports a line break at column 0).
+        if (lineStart) {
+          lineStart = false;
+        } else {
+          column += 1;
+        }
       }
     }
     index += 1;
