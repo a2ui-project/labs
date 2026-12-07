@@ -17,8 +17,6 @@
 // adapter parts of a sample render, and nothing else, with the sample text
 // unchanged.
 
-import 'dart:io';
-
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:a2ui_craft_flutter/a2ui_craft_flutter.dart';
@@ -27,271 +25,9 @@ import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-String _example(String file) =>
-    File('../../examples/ui_adapter/$file').readAsStringSync();
+import 'ui_adapter_fixtures.dart';
 
 const String _catalogId = 'https://example.com/login/catalog.json';
-const LibraryName _ui = LibraryName(<String>['ui']);
-const LibraryName _eosc = LibraryName(<String>['eosc']);
-const LibraryName _foundation = LibraryName(<String>['foundation']);
-
-String? _string(PrimitiveArguments args, String name) => switch (args[name]) {
-  Missing() => null,
-  final Object value => '$value',
-};
-
-/// A stand-in for the core building blocks, with their names and argument
-/// kinds, rendered with plain widgets.
-final PrimitiveWidgetLibrary _core = PrimitiveWidgetLibrary(
-  <String, PrimitiveWidget>{
-    'Box': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => DecoratedBox(
-        decoration: BoxDecoration(
-          border: args.value<num>('border') == null
-              ? null
-              : Border.all(color: const Color(0xFF888888)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: args.child('child'),
-        ),
-      ),
-      meta: const <String, Object?>{
-        'args': <String, Object?>{
-          'child': 'widget',
-          'color': 'string',
-          'border': 'value',
-          'cornerRadius': 'number',
-          'opacity': 'number',
-          'padding': 'value',
-        },
-      },
-    ),
-    for (final (String name, Axis axis) in <(String, Axis)>[
-      ('Column', Axis.vertical),
-      ('Row', Axis.horizontal),
-    ])
-      name: PrimitiveWidget(
-        (BuildContext context, PrimitiveArguments args) => Flex(
-          direction: axis,
-          mainAxisSize: MainAxisSize.min,
-          children: args.children('children'),
-        ),
-        meta: const <String, Object?>{
-          'args': <String, Object?>{
-            'children': 'widgets',
-            'gap': 'number',
-            'mainAxisAlignment': 'string',
-            'crossAxisAlignment': 'string',
-          },
-        },
-      ),
-    'Text': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) =>
-          Text(_string(args, 'text') ?? ''),
-      meta: const <String, Object?>{
-        'args': <String, Object?>{
-          'text': 'string',
-          'variant': 'string',
-          'color': 'string',
-        },
-      },
-    ),
-    'Button': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => GestureDetector(
-        onTap: args.handler('onPressed'),
-        child: args.child('child'),
-      ),
-      meta: const <String, Object?>{
-        'args': <String, Object?>{
-          'child': 'widget',
-          'onPressed': 'handler',
-          'variant': 'string',
-          'label': 'string',
-        },
-      },
-    ),
-    'TextInput': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => _Field(
-        label: _string(args, 'label'),
-        value: _string(args, 'value') ?? '',
-        onChanged: args.valueHandler('onChanged'),
-      ),
-      meta: const <String, Object?>{
-        'args': <String, Object?>{
-          'value': 'string',
-          'onChanged': 'handler',
-          'label': 'string',
-          'placeholder': 'string',
-          'type': 'string',
-          'maxLength': 'number',
-          'invalid': 'boolean',
-        },
-      },
-    ),
-  },
-);
-
-/// A host's own components with the Foundation Catalog v0.2 interface,
-/// rendered with Material widgets.
-final PrimitiveWidgetLibrary _foundationWidgets = PrimitiveWidgetLibrary(
-  <String, PrimitiveWidget>{
-    'Card': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (_string(args, 'title') case final String title)
-                ListTile(title: Text(title)),
-              ...args.children('children'),
-            ],
-          ),
-        ),
-      ),
-      meta: const <String, Object?>{
-        'args': <String, Object?>{
-          'title': 'string',
-          'subtitle': 'string',
-          'variant': 'string',
-          'disabled': 'boolean',
-          'children': 'widgets',
-        },
-      },
-    ),
-    'Button': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) {
-        final VoidCallback? onPressed = args.value<bool>('disabled') == true
-            ? null
-            : args.handler('action');
-        final Widget label = Text(_string(args, 'label') ?? '');
-        return switch (_string(args, 'variant')) {
-          'ghost' => TextButton(onPressed: onPressed, child: label),
-          'outline' => OutlinedButton(onPressed: onPressed, child: label),
-          _ => FilledButton(onPressed: onPressed, child: label),
-        };
-      },
-      meta: const <String, Object?>{
-        'args': <String, Object?>{
-          'label': 'string',
-          'variant': 'string',
-          'disabled': 'boolean',
-          'action': 'handler',
-        },
-      },
-    ),
-    'TextField': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => _Field(
-        label: _string(args, 'label'),
-        helper: _string(args, 'helperText'),
-        value: _string(args, 'value') ?? '',
-        onChanged: args.valueHandler('setValue'),
-      ),
-      meta: const <String, Object?>{
-        'args': <String, Object?>{
-          'label': 'string',
-          'value': 'string',
-          'setValue': 'handler',
-          'placeholder': 'string',
-          'type': 'string',
-          'maxLength': 'number',
-          'helperText': 'string',
-          'errorText': 'string',
-          'disabled': 'boolean',
-          'action': 'handler',
-        },
-      },
-    ),
-    'Text': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => Text(
-        _string(args, 'text') ?? '',
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
-      meta: const <String, Object?>{
-        'args': <String, Object?>{
-          'text': 'string',
-          'textStyle': 'string',
-          'textColor': 'string',
-        },
-      },
-    ),
-    for (final (String name, Axis axis) in <(String, Axis)>[
-      ('Column', Axis.vertical),
-      ('Row', Axis.horizontal),
-    ])
-      name: PrimitiveWidget(
-        (BuildContext context, PrimitiveArguments args) => switch (axis) {
-          Axis.vertical => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 8,
-            children: args.children('children'),
-          ),
-          Axis.horizontal => Wrap(
-            spacing: 8,
-            children: args.children('children'),
-          ),
-        },
-        meta: const <String, Object?>{
-          'args': <String, Object?>{
-            'children': 'widgets',
-            'gap': 'number',
-            'justify': 'string',
-            'align': 'string',
-          },
-        },
-      ),
-  },
-);
-
-/// A text field that shows its value and reports edits.
-class _Field extends StatefulWidget {
-  const _Field({
-    required this.label,
-    required this.value,
-    required this.onChanged,
-    this.helper,
-  });
-
-  final String? label;
-  final String? helper;
-  final String value;
-  final ValueChanged<Object?>? onChanged;
-
-  @override
-  State<_Field> createState() => _FieldState();
-}
-
-class _FieldState extends State<_Field> {
-  late final TextEditingController _controller = TextEditingController(
-    text: widget.value,
-  );
-
-  @override
-  void didUpdateWidget(_Field oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_controller.text != widget.value) _controller.text = widget.value;
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => TextField(
-    controller: _controller,
-    decoration: InputDecoration(
-      labelText: widget.label,
-      helperText: widget.helper,
-    ),
-    enabled: widget.onChanged != null,
-    onChanged: widget.onChanged,
-  );
-}
 
 /// A sample of craft/examples/ui_adapter: its file, its component and the
 /// properties an agent gives it.
@@ -347,10 +83,10 @@ const LibraryName _sampleLibrary = LibraryName(<String>['sample']);
 class _Harness {
   _Harness(this.sample, String uiFile) {
     registry
-      ..setPrimitiveLibrary(coreLibrary, _core)
-      ..setPrimitiveLibrary(_foundation, _foundationWidgets)
-      ..setTemplateLibrary(_eosc, parseLibraryFile(_example('eosc.craft')))
-      ..setTemplateLibrary(_ui, parseLibraryFile(_example(uiFile)))
+      ..setPrimitiveLibrary(coreLibrary, core)
+      ..setPrimitiveLibrary(foundationLibrary, foundationWidgets)
+      ..setTemplateLibrary(eoscLibrary, parseLibraryFile(example('eosc.craft')))
+      ..setTemplateLibrary(uiLibrary, parseLibraryFile(example(uiFile)))
       ..setTemplateLibrary(_sampleLibrary, parseLibraryFile(source));
     processor = MessageProcessor<ComponentImplementation>(
       catalogs: <CatalogImplementation>[
@@ -359,8 +95,8 @@ class _Harness {
           registry: registry,
           library: _sampleLibrary,
           primitives: <LibraryName, PrimitiveWidgetLibrary>{
-            coreLibrary: _core,
-            _foundation: _foundationWidgets,
+            coreLibrary: core,
+            foundationLibrary: foundationWidgets,
           },
           onError: (String id, Object error) => templateErrors.add(error),
         ),
@@ -373,7 +109,7 @@ class _Harness {
   }
 
   final _Sample sample;
-  late final String source = _example(sample.file);
+  late final String source = example(sample.file);
   final TemplateRegistry registry = TemplateRegistry();
   late final MessageProcessor<ComponentImplementation> processor;
   final List<String> actions = <String>[];
@@ -504,8 +240,8 @@ void main() {
 
     // Registering ui again re-renders the surface on screen.
     h.registry.setTemplateLibrary(
-      _ui,
-      parseLibraryFile(_example(toFoundation)),
+      uiLibrary,
+      parseLibraryFile(example(toFoundation)),
     );
     await tester.pump();
     expect(find.byType(Card), findsOneWidget);
@@ -532,7 +268,7 @@ void main() {
     properties = <String, Map<String, String>>{
       for (final MapEntry<String, TemplateInterface> c in templateInterfaces(
         _Harness(_uiOnly, toEosc).registry,
-        _ui,
+        uiLibrary,
       ).entries)
         c.key: <String, String>{
           for (final MapEntry<String, ArgKind> p in c.value.properties.entries)
