@@ -1,0 +1,63 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "chart_card",
+      "sendDataModel": true,
+      "components": [
+        {
+          "id": "main_chart",
+          "component": "Chart",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/charts/catalog.json",
+          "variant": "horizontal-bar",
+          "series": {
+            "@path": "/series"
+          },
+          "labels": {
+            "@path": "/labels"
+          },
+          "title": {
+            "@path": "/title"
+          },
+          "xAxisLabel": {
+            "@path": "/xAxisLabel"
+          },
+          "yAxisLabel": {
+            "@path": "/yAxisLabel"
+          },
+          "height": 190,
+          "showLegend": false,
+          "showGrid": true
+        },
+        {
+          "id": "root",
+          "component": "Card",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "main_chart"
+        }
+      ],
+      "dataModel": {
+        "xAxisLabel": "",
+        "yAxisLabel": "",
+        "title": "Renders by archetype",
+        "labels": [
+          "Template",
+          "Worksheet",
+          "Chart",
+          "Novel"
+        ],
+        "series": [
+          {
+            "name": "Calls",
+            "values": [
+              794,
+              216,
+              49,
+              25
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

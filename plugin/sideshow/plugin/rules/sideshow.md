@@ -1,6 +1,6 @@
 ---
 trigger: always_on
-description: 'Route multi-question alignment, tradeoff comparisons, confirmation gates, item triage, live progress, rubrics, PR stacks, status grids, and high-signal quantitative charts to the sideshow skill and A2UI surfaces with a graceful cross-harness fallback.'
+description: "Route multi-question alignment, tradeoff comparisons, confirmation gates, item triage, live progress, rubrics, PR stacks, status grids, and high-signal quantitative charts to the sideshow skill and A2UI surfaces with a graceful cross-harness fallback."
 ---
 
 # sideshow Rule
@@ -9,7 +9,8 @@ Read and use the `sideshow` skill (`render_sideshow`) instead of plain prose or 
 
 - Ask the user 2 or more questions at once, collect a batch of short decisions with per-item `options` (`decision_batch`), or verify a batch of inferred assumptions (`assumption_ledger`).
 - Compare architectural options with blast-radius consequences (`consequence_cards` or `ChoiceCards`), compare 3 or more options on 3 or more criteria (`comparison_matrix`), or tune API or schema parameters (`contract_workbench`).
-- Improvise a custom A2UI Express surface (`dsl` without `template`, calling `sideshow_instructions` first) whenever a decision splits across orthogonal design axes, previews candidate layouts in `Tabs`, tunes thresholds with `Slider` and `CheckBox`, or steps through >4 deep forks with `Stepper`.
+- Compose multi-concern surfaces with `sections: [{id?, block, data?}]` (combining `kpi_strip`, `diff_list`, `code_snippet`, `log_panel`, `tree_panel`, `chart_section`, `decision_group`, `status_grid`, `transition_tabs`, `wave_dag`) or improvise custom A2UI Express (`dsl` without `template`, calling `sideshow_instructions` first) whenever a turn combines two concerns, splits across orthogonal axes, previews candidate layouts in `Tabs`, tunes thresholds with `Slider`, or inspects diffs/logs/trees (`CodeDiff`, `CodeBlock`, `LogViewer`, `TreeView`, `KeyValueList`, `FilterBar`).
+- Use the new developer templates (`patch_review`, `ci_failure_triage`, `pipeline_monitor`, `release_checklist`, `eval_comparison`, inline `chart_card`) for recurring engineering workflows instead of walls of Markdown.
 - Gate a consequential action such as a PR action or branch deletion (`confirm_gate`).
 - Present 3 or more items to triage, sequence into waves, walk through state transitions, or track live across phases (`triage_matrix`, `wave_sequencer`, `state_walkthrough`, `progress_board`).
 - Present a table of PRs or CLs with states and CI status (`stack_board`).

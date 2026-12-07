@@ -1,0 +1,6 @@
+$/title = "### Release v0.3.0"
+$/steps = [{label: "Preflight"}, {label: "Dry-run"}, {label: "Publish"}]
+$/current = 1
+$/packages = [{pkg: "@sideshow/renderer", version: "0.3.0", status: {text: "Ready", tone: "success"}}]
+$/changelogDiff = "@@ -1 +1,2 @@\n+### 0.3.0\n+- Added CodeDiff"
+$/confirmed = true
