@@ -538,14 +538,22 @@ void main() {
     await tester.enterText(find.byType(TextField), 'draft');
     await tester.pump();
     expect(surface.dataModel.get('/note'), 'draft');
+    bool focused() =>
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<TextField>() !=
+        null;
+    expect(focused(), isTrue);
+    bool? focusKept;
 
     for (int i = 0; i < 10; i++) {
       registry.setTemplateLibrary(uiLibrary, i.isEven ? toFoundation : toEosc);
       await tester.pump();
+      focusKept ??= focused();
       expect(find.byType(Card), i.isEven ? findsOneWidget : findsNothing);
       expect(find.text('core part'), findsOneWidget);
     }
-    final bool stateKept = find.text('n=2').evaluate().isNotEmpty;
+    // The template's own state survives: only its imports changed.
+    expect(find.text('n=2'), findsOneWidget);
     for (int i = 0; i < 10; i++) {
       registry.setTemplateLibrary(uiLibrary, i.isEven ? toFoundation : toEosc);
     }
@@ -563,7 +571,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(registry.listeners, 0);
     _report(
-      'swap: state kept across swaps of ui: $stateKept; '
+      'swap: template state kept; focus kept after the first swap: $focusKept; '
       'listeners while shown $listening, after 20 swaps ${registry.listeners}',
     );
   });
@@ -695,6 +703,12 @@ export widget CoreOnly = core::Text(text: "core only");
           'app': 'import ui;\nexport widget X = ui::Text(text: "x", bogus: 1);',
         },
         false,
+      ),
+      'an unqualified ui name': (
+        <String, String>{
+          'app': 'import ui;\nexport widget X = Card(title: "t");',
+        },
+        true,
       ),
       'ui and eosc importing each other': (
         <String, String>{
