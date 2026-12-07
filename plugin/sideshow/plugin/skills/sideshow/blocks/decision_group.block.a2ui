@@ -1,0 +1,16 @@
+// @sideshow kind=block id=decision_group export=decision_root
+// @summary Consequence-aware decision with Q badge, ChoiceCards, and collapsible file trace.
+// @data /prompt /badge /tone /options[] {value,label,description,badge,tone,quiet} /choice /traceTitle /trace
+
+$/prompt = ""
+$/badge = ""
+$/tone = "warning"
+$/options = []
+$/choice = []
+$/traceTitle = ""
+$/trace = ""
+
+dec_head = Row([Text($/prompt, "body", 1), Badge($/badge, $/tone)], "spaceBetween", "center")
+dec_cards = ChoiceCards($/options, $/choice)
+dec_trace = Collapsible($/traceTitle, Text($/trace, "caption"))
+decision_root = Column([dec_head, dec_cards, dec_trace])

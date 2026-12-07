@@ -40,6 +40,12 @@ import {
   CHOICE_CARDS_DIRECTIONS,
   CHOICE_CARDS_VARIANTS,
 } from './a2ui-choice-cards.js';
+import {A2uiCodeDiffElement} from './a2ui-code-diff.js';
+import {A2uiCodeBlockElement} from './a2ui-code-block.js';
+import {A2uiLogViewerElement} from './a2ui-log-viewer.js';
+import {A2uiTreeViewElement} from './a2ui-tree-view.js';
+import {A2uiKeyValueListElement} from './a2ui-key-value-list.js';
+import {A2uiFilterBarElement} from './a2ui-filter-bar.js';
 
 /** Canonical catalog URI for the A2UI v1.0 Sideshow Component Catalog. */
 export const SIDESHOW_CATALOG_ID =
@@ -552,12 +558,60 @@ export const A2uiChoiceCards: WebComponentImplementation<typeof ChoiceCardsApi.s
   element: A2uiChoiceCardsElement,
 };
 
+/** Web Component implementation pairing `A2uiCodeDiffElement` (`<a2ui-code-diff>`) with `CodeDiffApi`. */
+export const A2uiCodeDiff: WebComponentImplementation<typeof CodeDiffApi.schema> = {
+  ...CodeDiffApi,
+  tagName: A2uiCodeDiffElement.tagName,
+  element: A2uiCodeDiffElement,
+};
+
+/** Web Component implementation pairing `A2uiCodeBlockElement` (`<a2ui-code-block>`) with `CodeBlockApi`. */
+export const A2uiCodeBlock: WebComponentImplementation<typeof CodeBlockApi.schema> = {
+  ...CodeBlockApi,
+  tagName: A2uiCodeBlockElement.tagName,
+  element: A2uiCodeBlockElement,
+};
+
+/** Web Component implementation pairing `A2uiLogViewerElement` (`<a2ui-log-viewer>`) with `LogViewerApi`. */
+export const A2uiLogViewer: WebComponentImplementation<typeof LogViewerApi.schema> = {
+  ...LogViewerApi,
+  tagName: A2uiLogViewerElement.tagName,
+  element: A2uiLogViewerElement,
+};
+
+/** Web Component implementation pairing `A2uiTreeViewElement` (`<a2ui-tree-view>`) with `TreeViewApi`. */
+export const A2uiTreeView: WebComponentImplementation<typeof TreeViewApi.schema> = {
+  ...TreeViewApi,
+  tagName: A2uiTreeViewElement.tagName,
+  element: A2uiTreeViewElement,
+};
+
+/** Web Component implementation pairing `A2uiKeyValueListElement` (`<a2ui-key-value-list>`) with `KeyValueListApi`. */
+export const A2uiKeyValueList: WebComponentImplementation<typeof KeyValueListApi.schema> = {
+  ...KeyValueListApi,
+  tagName: A2uiKeyValueListElement.tagName,
+  element: A2uiKeyValueListElement,
+};
+
+/** Web Component implementation pairing `A2uiFilterBarElement` (`<a2ui-filter-bar>`) with `FilterBarApi`. */
+export const A2uiFilterBar: WebComponentImplementation<typeof FilterBarApi.schema> = {
+  ...FilterBarApi,
+  tagName: A2uiFilterBarElement.tagName,
+  element: A2uiFilterBarElement,
+};
+
 registerUniversalElement(A2uiBadge);
 registerUniversalElement(A2uiProgressBar);
 registerUniversalElement(A2uiCollapsible);
 registerUniversalElement(A2uiTable);
 registerUniversalElement(A2uiStepper);
 registerUniversalElement(A2uiChoiceCards);
+registerUniversalElement(A2uiCodeDiff);
+registerUniversalElement(A2uiCodeBlock);
+registerUniversalElement(A2uiLogViewer);
+registerUniversalElement(A2uiTreeView);
+registerUniversalElement(A2uiKeyValueList);
+registerUniversalElement(A2uiFilterBar);
 
 /**
  * Client-side A2UI v1.0 Sideshow Catalog.
@@ -565,7 +619,20 @@ registerUniversalElement(A2uiChoiceCards);
 export const sideshowCatalog = new Catalog(
   SIDESHOW_CATALOG_ID,
   '1.0',
-  [A2uiBadge, A2uiProgressBar, A2uiCollapsible, A2uiTable, A2uiStepper, A2uiChoiceCards],
+  [
+    A2uiBadge,
+    A2uiProgressBar,
+    A2uiCollapsible,
+    A2uiTable,
+    A2uiStepper,
+    A2uiChoiceCards,
+    A2uiCodeDiff,
+    A2uiCodeBlock,
+    A2uiLogViewer,
+    A2uiTreeView,
+    A2uiKeyValueList,
+    A2uiFilterBar,
+  ],
   [],
 );
 

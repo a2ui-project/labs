@@ -84,10 +84,20 @@ export function createTemplateRegistryFromEnv(dataDir: string): TemplateRegistry
   const pluginTemplates =
     envValue('SIDESHOW_TEMPLATES_DIR') ??
     path.resolve(bundleDir(), '..', '..', 'skills', 'sideshow', 'templates');
-  return new TemplateRegistry([
-    {dir: path.join(dataDir, 'templates'), source: 'user'},
-    {dir: pluginTemplates, source: 'plugin'},
-  ]);
+  const pluginBlocks =
+    envValue('SIDESHOW_BLOCKS_DIR') ??
+    path.resolve(bundleDir(), '..', '..', 'skills', 'sideshow', 'blocks');
+  return new TemplateRegistry(
+    [
+      {dir: path.join(dataDir, 'templates'), source: 'user'},
+      {dir: pluginTemplates, source: 'plugin'},
+    ],
+    undefined,
+    [
+      {dir: path.join(dataDir, 'blocks'), source: 'user'},
+      {dir: pluginBlocks, source: 'plugin'},
+    ],
+  );
 }
 
 /**

@@ -31,6 +31,11 @@ import {
 } from '../express-worker.js';
 import {checkTemplateData, type TemplateRegistry} from '../template-registry.js';
 import {
+  composeSections,
+  type RenderFooter,
+  type RenderSection,
+} from '../section-composer.js';
+import {
   checkChoicePresets,
   formatPresetErrors,
   formatWrappedNote,
@@ -152,6 +157,26 @@ export const renderA2uiSchema = {
     .string()
     .optional()
     .describe('JSON-serialized data model assignments. Alias for `data`.'),
+  sections: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        block: z.string(),
+        data: z.union([z.record(z.unknown()), z.string()]).optional(),
+      }),
+    )
+    .optional()
+    .describe('Ordered composable block entries inflated and namespaced into one surface.'),
+  title: z.string().optional().describe('Optional top-level Markdown heading for `sections`.'),
+  subtitle: z.string().optional().describe('Optional caption under `title` for `sections`.'),
+  footer: z
+    .object({
+      noteLabel: z.string().optional(),
+      submitLabel: z.string().optional(),
+      actionName: z.string().optional(),
+    })
+    .optional()
+    .describe('Optional shared notes + submit footer for `sections`.'),
 };
 
 /** Factory that returns the `ConversationState` instance for a given `conversationId`. */
@@ -170,6 +195,10 @@ export interface RenderA2uiArgs {
   data?: Record<string, unknown> | string;
   dataModel?: Record<string, unknown> | string;
   dataModelJSON?: string;
+  sections?: RenderSection[];
+  title?: string;
+  subtitle?: string;
+  footer?: RenderFooter;
 }
 
 /** Optional Express compiler and template registry collaborators for `handleRenderA2ui`. */
@@ -285,11 +314,64 @@ function isToolError(value: Record<string, unknown> | ToolResult): value is Tool
 export async function resolveMessages(
   args: RenderA2uiArgs,
   deps: RenderA2uiDeps,
-): Promise<{messages: unknown[]; authored: 'messages' | 'dsl' | 'template'} | ToolResult> {
+): Promise<
+  {messages: unknown[]; authored: 'messages' | 'dsl' | 'template' | 'sections'; notice?: string} | ToolResult
+> {
   const rawData = args.data ?? args.dataModel ?? args.dataModelJSON;
+  const hasRawData = rawData !== undefined && rawData !== null && rawData !== '';
+  const hasSections = Array.isArray(args.sections);
+  const hasMessages = args.messages !== undefined;
+  const callerDsl = typeof args.dsl === 'string' ? args.dsl.trim() : '';
+  const hasTemplate = typeof args.template === 'string' && args.template.length > 0;
+
+  if (hasSections) {
+    if (hasTemplate || hasMessages || hasRawData) {
+      return errorResult(
+        'Do not combine `sections` with `template`, `messages`, or top-level `data`/`dataModel`/`dataModelJSON`; pass per-section `data` inside each entry.',
+      );
+    }
+    if (!deps.templates) {
+      return errorResult('Block composition is not configured on this server; pass `dsl` instead.');
+    }
+    if (!deps.worker) {
+      return errorResult(
+        'Express compilation is not configured on this server (no Python worker); pass raw `messages` instead.',
+      );
+    }
+    const surfaceId = args.surfaceId || 'main';
+    if (!isValidId(surfaceId)) {
+      return errorResult(`Invalid surfaceId '${surfaceId}'. ID must match ^[A-Za-z0-9_-]{1,128}$.`);
+    }
+    let source: string;
+    try {
+      source = composeSections(surfaceId, args.sections!, deps.templates, {
+        title: args.title,
+        subtitle: args.subtitle,
+        footer: args.footer,
+        callerDsl: callerDsl || undefined,
+      });
+    } catch (err: any) {
+      return errorResult(String(err?.message || err));
+    }
+    try {
+      const compiled = await deps.worker.compile(source, surfaceId);
+      return {messages: compiled, authored: 'sections'};
+    } catch (err: any) {
+      if (err instanceof ExpressWorkerError) {
+        return errorResult(formatCompileError(err, source));
+      }
+      if (err instanceof ExpressWorkerUnavailableError) {
+        return errorResult(
+          `Express compiler unavailable: ${err.message}. Pass raw \`messages\` instead, or reinstall the plugin (scripts/install.sh) to repair the Python worker.`,
+        );
+      }
+      return errorResult(`Express compilation failed: ${err?.message || err}`);
+    }
+  }
+
   let dataDsl = '';
   let parsedData: Record<string, unknown> | undefined;
-  if (rawData !== undefined && rawData !== null && rawData !== '') {
+  if (hasRawData) {
     const parsed = parseDataRecord(rawData);
     if (isToolError(parsed)) return parsed;
     parsedData = parsed;
@@ -300,11 +382,8 @@ export async function resolveMessages(
     dataDsl = formatted;
   }
 
-  const hasMessages = args.messages !== undefined;
-  const callerDsl = typeof args.dsl === 'string' ? args.dsl.trim() : '';
   const effectiveDsl = dataDsl ? (callerDsl ? `${dataDsl}\n${callerDsl}` : dataDsl) : callerDsl;
   const hasDsl = effectiveDsl.length > 0;
-  const hasTemplate = typeof args.template === 'string' && args.template.length > 0;
 
   if (hasMessages && (hasDsl || hasTemplate)) {
     return errorResult('Pass either `messages` or `dsl`/`template`/`data`, not both.');
@@ -359,7 +438,8 @@ export async function resolveMessages(
 
   try {
     const compiled = await deps.worker.compile(source, surfaceId);
-    return {messages: compiled, authored: hasTemplate ? 'template' : 'dsl'};
+    const notice = hasTemplate ? deps.templates?.deprecationNotice(args.template as string) : undefined;
+    return {messages: compiled, authored: hasTemplate ? 'template' : 'dsl', notice};
   } catch (err: any) {
     if (err instanceof ExpressWorkerError) {
       return errorResult(formatCompileError(err, source));
@@ -635,13 +715,15 @@ export async function handleRenderA2ui(
     const surfacesText =
       surfaceIdList.length > 0 ? `surface(s) [${surfaceIdList.join(', ')}]` : 'surfaces';
 
+    const extraNote = [wrappedNote, resolved.notice].filter(Boolean).join('\n') || undefined;
+
     return {
       content: [
         {
           type: 'text' as const,
           text: withNote(
             `Rendered inline A2UI card with ${parsedMessages.length} message(s) to ${surfacesText}.\n<agent-embed src="file://${embedPath}"></agent-embed>`,
-            wrappedNote,
+            extraNote,
           ),
         },
       ],
@@ -713,13 +795,14 @@ export async function handleRenderA2ui(
 
   const authoredNote =
     resolved.authored === 'messages' ? '' : ` (compiled from Express ${resolved.authored})`;
+  const extraNote = [wrappedNote, resolved.notice].filter(Boolean).join('\n') || undefined;
   return {
     content: [
       {
         type: 'text' as const,
         text: withNote(
           `Rendered ${parsedMessages.length} message(s) to ${surfacesText} in Sideshow${authoredNote}.\n${visibilityNote}`,
-          wrappedNote,
+          extraNote,
         ),
       },
     ],

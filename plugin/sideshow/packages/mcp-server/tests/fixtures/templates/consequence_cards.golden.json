@@ -202,6 +202,23 @@
         }
       ],
       "dataModel": {
+        "choiceOptions": [
+          {
+            "value": "a",
+            "label": "Option A",
+            "badge": "Recommended",
+            "tone": "success"
+          },
+          {
+            "value": "b",
+            "label": "Option B"
+          },
+          {
+            "value": "defer",
+            "label": "Defer",
+            "quiet": true
+          }
+        ],
         "notes": "",
         "submitLabel": "Submit Alignment",
         "question": "**Context**: `OrderRepository` writes only to `legacy_orders`. Which cutover strategy should we use for `orders_v2`?",

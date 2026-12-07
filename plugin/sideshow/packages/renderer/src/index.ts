@@ -104,6 +104,7 @@ export {
   TABLE_COLUMN_KINDS,
   normalizeTableColumns,
   normalizeTableRows,
+  filterTableRows,
   sortTableRows,
   tableSortValue,
   type TableColumn,
@@ -174,9 +175,41 @@ export {
   A2uiTable,
   A2uiStepper,
   A2uiChoiceCards,
+  A2uiCodeDiff,
+  A2uiCodeBlock,
+  A2uiLogViewer,
+  A2uiTreeView,
+  A2uiKeyValueList,
+  A2uiFilterBar,
   sideshowCatalog,
   sideshowSchemaCatalog,
 } from './sideshow-catalog.js';
+export {
+  A2uiCodeDiffElement,
+  parseUnifiedDiff,
+  type DiffLine,
+  type DiffHunk,
+  type CodeDiffResolvedProps,
+} from './a2ui-code-diff.js';
+export {
+  A2uiCodeBlockElement,
+  copyTextWithFallback,
+  type CodeBlockResolvedProps,
+} from './a2ui-code-block.js';
+export {
+  A2uiLogViewerElement,
+  filterLogEntries,
+  type LogEntry,
+  type LogViewerResolvedProps,
+} from './a2ui-log-viewer.js';
+export {A2uiTreeViewElement, type TreeNode, type TreeViewResolvedProps} from './a2ui-tree-view.js';
+export {
+  A2uiKeyValueListElement,
+  clampKeyValueColumns,
+  type KeyValueItem,
+  type KeyValueListResolvedProps,
+} from './a2ui-key-value-list.js';
+export {A2uiFilterBarElement, type FilterBarResolvedProps} from './a2ui-filter-bar.js';
 export {
   type ChartVariant,
   type ChartScatterPoint,
