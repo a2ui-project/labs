@@ -1,0 +1,70 @@
+// Copyright 2024 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// A subset of the Expressive Open Source Catalog (EOSC) draft as templates
+// over the core building blocks: Card, TextField and Button keep EOSC's
+// property names; Text, Column and Row are not in the draft and follow core's.
+// Props that core can't render yet are left out (see README.md).
+import core;
+
+export widget Card = core::Box(
+  color: orElse(value: args.color, otherwise: switch args.variant {
+    "muted": "#FFE6E0E9", "outline": absent, default: "#FFF7F2FA",
+  }),
+  border: switch args.variant { "muted": absent, "elevated": absent, default: 1 },
+  cornerRadius: orElse(value: args.radius, otherwise: 12),
+  opacity: switch args.disabled { true: 0.38, default: absent },
+  padding: 16,
+  child: core::Column(crossAxisAlignment: "stretch", gap: 8, children: [
+    ...if isSet(value: args.title): core::Text(text: args.title, variant: "title"),
+    ...if isSet(value: args.subtitle): core::Text(text: args.subtitle, variant: "caption"),
+    ...for c in args.children: c,
+  ]),
+);
+
+// Two-way bound: `value` and its setter `setValue`; each edit also runs
+// `action`. An error replaces the helper text.
+export widget TextField = core::Column(crossAxisAlignment: "stretch", gap: 4, children: [
+  core::TextInput(
+    label: args.label,
+    value: args.value,
+    onChanged: switch args.disabled { true: absent, default: [args.setValue, args.action] },
+    placeholder: args.placeholder,
+    type: switch args.obscure { true: "password", default: args.type },
+    maxLength: args.maxLength,
+    invalid: isSet(value: args.errorText),
+  ),
+  ...if isSet(value: args.errorText):
+    core::Text(text: args.errorText, variant: "caption", color: "#FFB3261E"),
+  ...if and(a: isSet(value: args.helperText), b: not(value: isSet(value: args.errorText))):
+    core::Text(text: args.helperText, variant: "caption"),
+]);
+
+// configuration: filled (default), tonal, outlined or text.
+export widget Button = core::Button(
+  variant: switch args.configuration {
+    "tonal": "tonal", "outlined": "outlined", "text": "text", default: "filled",
+  },
+  label: args.labelText,
+  onPressed: switch args.disabled { true: absent, default: args.action },
+  child: core::Text(text: args.labelText),
+);
+
+export widget Text = core::Text(text: args.text, variant: args.variant, color: args.color);
+
+export widget Column = core::Column(gap: args.gap, mainAxisAlignment: args.mainAxisAlignment,
+  crossAxisAlignment: args.crossAxisAlignment, children: args.children);
+
+export widget Row = core::Row(gap: args.gap, mainAxisAlignment: args.mainAxisAlignment,
+  crossAxisAlignment: args.crossAxisAlignment, children: args.children);
