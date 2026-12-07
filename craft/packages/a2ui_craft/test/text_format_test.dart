@@ -16,6 +16,7 @@
 // conformance cases can: error messages and parsed nodes.
 
 import 'package:a2ui_craft/a2ui_craft.dart';
+import 'package:a2ui_craft/model.dart';
 import 'package:test/test.dart';
 
 Matcher _rejected(String message) => throwsA(
