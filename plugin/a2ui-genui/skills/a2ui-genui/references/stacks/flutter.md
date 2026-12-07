@@ -70,10 +70,10 @@ component is a `ComponentImplementation` that wraps an existing app widget.
 The guide writes `Catalog<ComponentImplementation, FunctionImplementation>`:
 `CatalogImplementation` is the `a2ui_flutter` name for that type.
 
-Declare a property that can show data as
-`Schema.fromMap({r'$ref': r'common_types.json#/$defs/DynamicString'})` (or
-`DynamicNumber`, `DynamicBoolean`, `DynamicStringList`). Do not use the
-`CommonSchemasV1.dynamicString` of the guide's Flutter tab (see Traps). A
+Declare a property that can show data as the installed README does, such as
+`CommonSchemasV1.dynamicString`. If its trap check of Traps finds `(static)`,
+use `Schema.fromMap({r'$ref': r'common_types.json#/$defs/DynamicString'})` (or
+`DynamicNumber`, `DynamicBoolean`, `DynamicStringList`) instead. A
 `description` next to the `$ref` shows in the prompt.
 
 ## Session

@@ -13,10 +13,12 @@
 // limitations under the License.
 
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import {markdown, metrics} from '../evals/report.mjs';
 import {agents, runConditions, skillVersion, trialPrompt} from '../evals/run-trial.mjs';
 
@@ -104,4 +106,22 @@ test('only the key check gets the key', t => {
       ['flows_pass_three_runs', 1],
     ],
   );
+});
+
+test('a missing agent CLI stops the runner before it clones the app', t => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'run-trial-'));
+  t.after(() => fs.rmSync(out, {recursive: true}));
+  const run = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL('../evals/run-trial.mjs', import.meta.url)),
+      fileURLToPath(new URL('../evals/compass.json', import.meta.url)),
+      'claude',
+      out,
+    ],
+    {encoding: 'utf8', env: {GEMINI_API_KEY: 'test-key-value', PATH: ''}},
+  );
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /ENOENT/);
+  assert.ok(!fs.existsSync(path.join(out, 'clone')));
 });

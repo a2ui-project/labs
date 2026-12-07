@@ -1,6 +1,6 @@
 ---
 name: a2ui-genui
-description: Add A2UI generative UI to an existing app. Use when the user asks to "add generative UI to this app", "add A2UI to my app" or "make this app agentic with A2UI". It detects the app's stack, proposes three flows from the app's own screens and data, each with a placement (in a conversation, in a side panel, or on the home screen), wires the official A2UI SDKs and a Gemini model client with the user's own key, and leaves a test for each flow that replays a recorded model reply. It does not explain what A2UI is or when to use it. The a2ui skill covers that.
+description: Add A2UI generative UI to an existing app, where the app itself calls the model with each user's own Gemini key. Use when the user asks to "add generative UI to this app", "add A2UI to my app" or "make this app agentic with A2UI". It detects the app's stack, proposes three flows from the app's own screens and data, each with a placement (in a conversation, in a side panel, or on the home screen), wires the official A2UI SDKs and a Gemini model client, and leaves a test for each flow that replays a recorded model reply. Do not use it to explain what A2UI is, to decide when to use it or which renderer, or to build a server-side agent: the a2ui skill covers those.
 license: Apache-2.0
 compatibility: Needs git and the toolchain of the app's stack. Tests need no network and no key.
 metadata:
