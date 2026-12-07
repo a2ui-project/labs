@@ -116,8 +116,9 @@ Future<void> openPanel(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
 }
 
+// The sheet is a local history entry of the route, so back closes it.
 Future<void> closePanel(WidgetTester tester) async {
-  await tester.tapAt(const Offset(10, 10));
+  await tester.binding.handlePopRoute();
   await tester.pump();
   await tester.pump(const Duration(seconds: 1));
 }
@@ -376,8 +377,9 @@ void main() {
   });
 
   testWidgets('J: in the full app, the panel opens as a sheet from the list '
-      'screen, and a selection change through the data gives one new '
-      'request', (tester) async {
+      'screen, and a tap on the list behind it gives one new request', (
+    tester,
+  ) async {
     final client = FakeClient([homeReply('home-1'), sidebarSome, sidebarNone]);
     final ChatSession session = await pumpApp(tester, client);
     await tester.tap(find.text('Tasks'));
@@ -387,9 +389,9 @@ void main() {
     expect(client.requests, hasLength(2));
     expect(client.requests[1].single.text, sidebarRequest('some', 'sidebar-1'));
 
-    // The modal sheet blocks taps on the list behind it.
-    store.selected.value = {};
+    await tester.tap(find.text('Water plants'));
     await tester.pump();
+    expect(store.selected.value, isEmpty);
     expect(surfaceText(panel(), 'Select items to see actions'), findsOne);
     expect(client.requests, hasLength(3));
     expect(session.errors, isEmpty);
@@ -601,5 +603,86 @@ void main() {
     expect(session.processor.model.getSurface('sidebar-1'), isNull);
     expect(session.busy, isFalse);
     expect(session.errors, isEmpty);
+  });
+
+  testWidgets('Q: a press on a chat surface while a standing reply is held '
+      'goes back with the history of the conversation', (tester) async {
+    final hold = Completer<void>();
+    final client = FakeClient(
+      [
+        [
+          'Here.\n<a2ui>\nsurface("chat-1")\nroot = Card(b)\nb = Button(bt, '
+              '"primary", Event("go", {}))\nbt = Text("Go")\n</a2ui>',
+        ],
+        sidebarSome,
+        ['Done.'],
+      ],
+      holds: {1: hold.future},
+    );
+    final ChatSession session = newSession(client);
+    await session.send('hi');
+    final surface = session.entries
+        .firstWhere((e) => e.kind == ChatEntryKind.surface)
+        .surface!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: A2uiSurface(surface: surface)),
+      ),
+    );
+    session.show('sidebar', 'k', (id) => sidebarRequest('some', id));
+    await tester.pump();
+    await tester.tap(find.text('Go'));
+    await tester.pump();
+    hold.complete();
+    await tester.pump();
+    await tester.pump();
+
+    expect(client.requests, hasLength(3));
+    expect(client.requests[2].first.text, 'hi');
+    expect(session.entries.map((e) => '${e.kind.name}:${e.text}').skip(3), [
+      'sent:action go',
+      'model:Done.',
+    ]);
+  });
+
+  testWidgets('R: an error in an answer for an old context key does not go '
+      'out with the generation for the new key', (tester) async {
+    final hold = Completer<void>();
+    final client = FakeClient(
+      [
+        ['<a2ui>\nsurface("sidebar-1")\nroot = Bogus("x")\n</a2ui>'],
+        sidebarNone,
+        ['ok'],
+      ],
+      holds: {0: hold.future},
+    );
+    final ChatSession session = newSession(client);
+    session.show('sidebar', 'a', (id) => sidebarRequest('some', id));
+    await tester.pump();
+    session.show('sidebar', 'b', (id) => sidebarRequest('none', id));
+    hold.complete();
+    await tester.pump();
+    await tester.pump();
+
+    expect(client.requests, hasLength(2));
+    expect(client.requests[1].single.text, sidebarRequest('none', 'sidebar-2'));
+    expect(session.slot('sidebar').surface?.id, 'sidebar-2');
+  });
+
+  testWidgets('S: a deleted surface with a wrong id can come again, and '
+      'each error turn asks for the right id', (tester) async {
+    const wrong = ['<a2ui>\nroot = Card(Text("Wrong id"))\n</a2ui>'];
+    final client = FakeClient([wrong, wrong, wrong]);
+    final ChatSession session = newSession(client);
+    session.show('sidebar', 'k', (id) => sidebarRequest('some', id));
+    for (int i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+
+    expect(client.requests, hasLength(3));
+    for (final List<ChatTurn> request in client.requests.skip(1)) {
+      expect(request.last.text, contains('Draw into the surface'));
+    }
+    expect(session.errors, isNot(contains(contains('INTEGRITY'))));
   });
 }

@@ -127,6 +127,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // The date is the context key, so a new date starts one generation.
   void _showToday() {
+    if (!mounted) return;
     final String today = widget.now().toIso8601String().substring(0, 10);
     widget.session.setData('home', '/today', today);
     if (widget.apiKey.value == null) return;
@@ -225,11 +226,11 @@ class ListScreen extends StatelessWidget {
           builder: (context, pins, _) => Text('Pins: $pins'),
         ),
         TextButton(
-          // On a phone the panel is a sheet over the current screen.
-          onPressed: () => showModalBottomSheet<void>(
-            context: context,
-            builder: (_) =>
-                Sidebar(session: session, store: store, apiKey: apiKey),
+          // Not a modal sheet: its barrier would block taps on the list, so
+          // the panel could not follow the selection.
+          onPressed: () => Scaffold.of(context).showBottomSheet(
+            (_) => Sidebar(session: session, store: store, apiKey: apiKey),
+            showDragHandle: true,
           ),
           child: const Text('Assistant'),
         ),

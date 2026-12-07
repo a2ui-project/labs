@@ -27,7 +27,11 @@ export function Assistant({session}: {session: ChatSession<ReactCatalogComponent
     <main>
       <ol aria-label="Conversation">
         {entries.map((entry, i) => (
-          <li key={i} data-kind={entry.kind} data-surface-id={entry.surface?.id}>
+          <li
+            key={entry.surface ? `surface:${entry.surface.id}` : i}
+            data-kind={entry.kind}
+            data-surface-id={entry.surface?.id}
+          >
             {entry.surface ? (
               <A2uiSurface surface={entry.surface} />
             ) : entry.kind === 'sent' ? (

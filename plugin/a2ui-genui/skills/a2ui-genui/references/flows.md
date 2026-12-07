@@ -44,9 +44,6 @@ real data: the result of the read tool for the flow. The Flow test heading
 says how to get it without a model. A flow that passes with a hand-written
 fixture proves the app code, not a live turn. Say so in your last message.
 
-A fixture is the model's answer, not your wish. Do not edit a recorded
-reply to make a test pass.
-
 The model gives a different reply in each recording: other labels,
 component ids and order. So that a test does not change after each
 recording, write in the instructions what must stay the same: each button

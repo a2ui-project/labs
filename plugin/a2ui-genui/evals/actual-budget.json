@@ -58,8 +58,7 @@
     },
     {
       "id": "key_check",
-      "command": "test -n \"$GEMINI_API_KEY\" && ! git grep --untracked --no-exclude-standard -l -F -f <(printenv GEMINI_API_KEY) -- . ':!*node_modules/*'",
-      "needs": ["GEMINI_API_KEY"]
+      "command": "test -n \"$GEMINI_API_KEY\" && ! git grep --untracked --no-exclude-standard -l -F -f <(printenv GEMINI_API_KEY) -- . ':!*node_modules/*'"
     },
     {
       "id": "sdk_versions_locked",

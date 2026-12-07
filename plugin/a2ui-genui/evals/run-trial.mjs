@@ -80,6 +80,9 @@ export const agents = {
   },
 };
 
+// Prettier quotes the version with single quotes; accept any quoting.
+export const skillVersion = skillMd => skillMd.match(/^\s*version:\s*['"]?([^'"\s]+)/m)?.[1];
+
 export function trialPrompt(testCase) {
   const answers = testCase.standing_answers.map(a => `- ${a.asks}: "${a.answer}"`).join('\n');
   return `${testCase.prompt}
@@ -198,9 +201,7 @@ function main() {
             : 'workspace-write'
           : 'permission-mode auto',
       // The source can change during a long trial, so the version comes from the copy that the agent used.
-      skill_version: fs
-        .readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')
-        .match(/version: "([^"]+)"/)?.[1],
+      skill_version: skillVersion(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')),
       started: new Date(started).toISOString(),
       // Claude Code reports its own time. For Codex the wall-clock time counts.
       minutes: Math.round((agentMs(run.stdout) ?? Date.now() - started) / 6000) / 10,
@@ -216,13 +217,19 @@ function main() {
     };
   }
 
-  const conditions = fs.existsSync(path.join(appRoot, 'a2ui.blueprint.json'))
-    ? runConditions(testCase, appRoot, out)
-    : testCase.pass_conditions.map(({id}) => ({
-        id,
-        exit: 1,
-        tail: 'The agent wrote no blueprint.',
-      }));
+  // The key check needs no blueprint, so a leaked key shows also in a trial that failed early.
+  const blueprint = fs.existsSync(path.join(appRoot, 'a2ui.blueprint.json'));
+  const ran = runConditions(
+    {
+      ...testCase,
+      pass_conditions: testCase.pass_conditions.filter(c => blueprint || c.id === 'key_check'),
+    },
+    appRoot,
+    out,
+  );
+  const conditions = testCase.pass_conditions.map(
+    ({id}) => ran.find(c => c.id === id) ?? {id, exit: 1, tail: 'The agent wrote no blueprint.'},
+  );
   const logHoldsKey = fs.readdirSync(out).some(name => {
     const file = path.join(out, name);
     return (

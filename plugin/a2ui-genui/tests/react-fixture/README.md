@@ -22,6 +22,7 @@ Node 20.11 or later. The tests use port 4189.
 | `recorded-turn.spec.ts` | The conversation: surface, action, read tool, rejected block |
 | `standing.spec.ts`      | The side panel and the home region                           |
 | `host-action.spec.ts`   | One press, one write. Failed writes and held replies.        |
+| `gemini-client.spec.ts` | Tool errors and the tool round cap of the model client       |
 | `replay.spec.ts`        | The record and replay method                                 |
 | `sdk-traps.spec.ts`     | SDK behavior that the stack file warns about                 |
 | `key-leak.spec.ts`      | A failed run leaves no copy of the key in `test-results/`    |

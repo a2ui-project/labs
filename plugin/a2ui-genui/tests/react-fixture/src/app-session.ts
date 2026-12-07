@@ -27,8 +27,11 @@ const client = new GeminiClient(storedKey);
 const onAction = (action: ActionPayload) => {
   if (action.name === 'pin') return pins.set(pins.get() + 1);
   if (action.name !== 'subscribe') return;
-  if (action.context.email === 'fail@example.com') throw new Error('The write failed.');
-  subscribers.add(String(action.context.email));
+  const email = action.context.email;
+  if (typeof email !== 'string' || !/^[^@\s]+@[^@\s]+$/.test(email))
+    throw new Error('No valid email address.');
+  if (email === 'fail@example.com') throw new Error('The write failed.');
+  subscribers.add(email);
 };
 // One session for the whole app, outside the React tree, so a remount makes no request.
 export const session = new ChatSession({client, instructions: appInstructions, catalogs, onAction});

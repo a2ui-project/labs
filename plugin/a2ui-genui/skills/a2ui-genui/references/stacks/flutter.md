@@ -43,10 +43,6 @@ with one `flutter pub add` in the app root. Give a version that the user
 named as `a2ui_flutter:0.2.0`. Write each version of the lock file in
 `sdk_versions` of the blueprint.
 
-Tested with: `a2ui_flutter` 0.2.0, `a2ui_core` 0.6.0, `a2ui_agent` 0.2.0,
-`json_schema_builder` 0.1.7 and `dartantic_ai` 3.4.2. These are not required
-versions.
-
 Add `url_launcher` only if the app does not have it and a surface must open
 links. In a pub workspace, `flutter pub add` resolves the whole workspace
 again, and the workspace lock file can change for other members too.
@@ -125,10 +121,12 @@ entries and `send` in a subclass. The core does these things:
    the answer is complete and its context key is current, show its surface.
    Then remove the old surface with `processor.model.deleteSurface(id)`, not
    with a message. Remove the surfaces of a cut-off answer, or of an answer
-   for an old key, the same way. The old surface stays. A stream that ends
-   inside a block does not throw: `close()` returns an `ErrorPart` with an
-   `A2uiParseError`. For a standing answer, that is a cut-off answer: show
-   the error state, and send no error turn.
+   for an old key, the same way, and drop its unsent error turns. The old
+   surface stays. A stream that ends inside a block does not throw: `close()`
+   returns an `ErrorPart` with an `A2uiParseError`. For a standing answer,
+   that is a cut-off answer: show the error state, and send no error turn.
+   Also apply a `DeleteSurfaceMessage` to the `RendererState` of
+   `createState()`.
 7. Wrong id. If the answer created a surface under another id, remove it,
    never show it, and send one error turn that repeats the instruction.
 8. Host data. `surface.dataModel.set(path, value)` writes a host value, with
@@ -139,7 +137,8 @@ entries and `send` in a subclass. The core does these things:
    a function from surface id to request. The call does nothing when the
    key is the same.
 10. Actions and errors go back as the next user turn of the target that
-    shows the surface, with the messages of the SDK. After 2 error turns in
+    shows the surface, with the messages of the SDK: map each surface id
+    to its target, also during a standing turn. After 2 error turns in
     a row, send no more. A standing target then shows its error state.
     Retry starts a new generation.
 11. Queue. One queue runs one turn at a time for all targets.

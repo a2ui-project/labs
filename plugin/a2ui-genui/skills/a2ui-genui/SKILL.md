@@ -171,9 +171,9 @@ Do this for each flow of the blueprint, in order:
    `references/flows.md` says. Then run the key check.
 4. Write the flow's test, with the cases of the Test heading of the
    placement file.
-5. Run the flow's `test_command` three times in a row, in the app root,
-   exactly as the blueprint has it. The flow passes only when all three
-   runs exit 0.
+5. `cd` to the app root. Run the flow's `test_command` there three times
+   in a row, exactly as the blueprint has it. If the app's rules need
+   another folder, start it with `cd <folder> &&`. All must exit 0.
 6. If a run fails, that is one round: add 1 to `rounds_used`, find the
    cause, fix it, and do item 5 again. After the fifth failed round, set
    the status to `failed`, write the cause in one sentence in `cause`, and

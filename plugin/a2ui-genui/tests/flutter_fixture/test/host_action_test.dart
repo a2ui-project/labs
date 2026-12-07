@@ -94,6 +94,7 @@ void main() {
     expect(errorsOf(session), [
       'The action failed: Bad state: The write failed.',
     ]);
+    expect(session.entries.where((e) => e.kind == ChatEntryKind.sent), isEmpty);
     expect((session.client as FakeClient).requests, hasLength(1));
   });
 

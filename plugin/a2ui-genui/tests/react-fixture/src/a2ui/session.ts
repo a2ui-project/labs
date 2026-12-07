@@ -135,6 +135,7 @@ export class GenerationSession<T extends ComponentApi> {
   private queue: Promise<void> = Promise.resolve();
   private queued = 0;
   private running?: Target<T>;
+  private readonly owners = new Map<string, Target<T>>();
   private disposed = false;
   private readonly reported = new Set<string>();
   private readonly answerErrors = new WeakMap<StreamedAnswer<T>, number>();
@@ -238,11 +239,13 @@ export class GenerationSession<T extends ComponentApi> {
     const request = target.request!(surfaceId);
     target.error = undefined;
     target.errorTurns = 0;
+    target.unsent = [];
     void this.enqueue(target, async () => {
       // A generation queued for a key that is no longer shown never starts.
       if (target.key !== key) return;
       target.surfaceId = surfaceId;
       target.turns = [];
+      target.unsent = [];
       await this.runTurn(target, request);
     });
   }
@@ -384,6 +387,8 @@ export class GenerationSession<T extends ComponentApi> {
     } catch (error) {
       failure = error;
     }
+    for (const part of answer.parts)
+      if (part.type === 'surface') this.owners.set(part.surface.id, target);
     if (!target.standing) this.showParts(answer.parts);
     const errors = answer.parts.filter(part => part.type === 'error');
     for (const part of errors.slice(this.answerErrors.get(answer) ?? 0))
@@ -397,15 +402,16 @@ export class GenerationSession<T extends ComponentApi> {
 
   // The target whose surface it is; a surface of the answer being read belongs to its target.
   private owner(surfaceId?: string): Target<T> {
-    for (const target of this.targets.values())
-      if (surfaceId && target.surface?.id === surfaceId) return target;
-    return this.running ?? this.target('reply', false);
+    return (
+      (surfaceId ? this.owners.get(surfaceId) : undefined) ??
+      this.running ??
+      this.target('reply', false)
+    );
   }
 
   private sendAction(action: ActionPayload): void {
     const target = this.owner(action.surfaceId);
     target.errorTurns = 0;
-    const turn = this.clientTurn(target, [{version: '1.0', action}]);
     void this.enqueue(target, async () => {
       try {
         await this.onAction?.(action);
@@ -413,7 +419,7 @@ export class GenerationSession<T extends ComponentApi> {
         this.fail(target, `The action failed: ${error}`);
         return;
       }
-      await this.runTurn(target, turn);
+      await this.runTurn(target, this.clientTurn(target, [{version: '1.0', action}]));
     });
   }
 

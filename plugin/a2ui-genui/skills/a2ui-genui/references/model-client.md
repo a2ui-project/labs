@@ -84,7 +84,9 @@ Request heading of the placement file says.
 - Return small results. Limit the rows, and return only the fields that a
   surface can show.
 - Resolve tool calls inside `generate`. Only text leaves the model client.
-  Answer a call to an unknown tool with an error result, not a throw.
+  Answer an unknown tool, or a tool that throws, with an error result.
+  Stop after a fixed number of tool rounds, such as 8: a reply with only
+  tool calls has no text, so the reply timeout does not stop it.
 
 ## Writes belong to the host
 

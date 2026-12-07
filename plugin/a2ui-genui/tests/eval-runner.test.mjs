@@ -14,9 +14,11 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {markdown, metrics} from '../evals/report.mjs';
-import {agents, trialPrompt} from '../evals/run-trial.mjs';
+import {agents, runConditions, skillVersion, trialPrompt} from '../evals/run-trial.mjs';
 
 const trial = (agent, c, started, pass) => ({
   agent,
@@ -51,16 +53,55 @@ test('pass@1 counts each trial, and pass^3 needs the first three trials to pass'
   assert.equal(rows.find(r => r.skill_version === '9.9.9').trials, 1);
 });
 
-test('the trial prompt holds the case prompt and each standing answer, and no agent command holds the key', () => {
+test('the trial prompt holds the case prompt and each standing answer, and no agent command holds the key', t => {
   const testCase = JSON.parse(
     fs.readFileSync(new URL('../evals/compass.json', import.meta.url), 'utf8'),
   );
   const prompt = trialPrompt(testCase);
   assert.ok(prompt.startsWith(testCase.prompt));
   for (const {answer} of testCase.standing_answers) assert.ok(prompt.includes(answer));
+  const key = process.env.GEMINI_API_KEY;
+  t.after(() =>
+    key === undefined ? delete process.env.GEMINI_API_KEY : (process.env.GEMINI_API_KEY = key),
+  );
   process.env.GEMINI_API_KEY = 'test-key-value';
   for (const agent of Object.values(agents)) {
     const [, args] = agent.command(prompt, '/out');
     assert.ok(!args.join(' ').includes('test-key-value'));
   }
+});
+
+test('the skill version is read from SKILL.md with any quoting', () => {
+  const skillMd = fs.readFileSync(
+    new URL('../skills/a2ui-genui/SKILL.md', import.meta.url),
+    'utf8',
+  );
+  assert.match(skillVersion(skillMd), /^\d+\.\d+\.\d+$/);
+  for (const line of ["version: '1.2.3'", 'version: "1.2.3"', 'version: 1.2.3'])
+    assert.equal(skillVersion(`---\nmetadata:\n  ${line}\n---\n`), '1.2.3');
+});
+
+test('only the key check gets the key', t => {
+  const key = process.env.GEMINI_API_KEY;
+  t.after(() =>
+    key === undefined ? delete process.env.GEMINI_API_KEY : (process.env.GEMINI_API_KEY = key),
+  );
+  process.env.GEMINI_API_KEY = 'test-key-value';
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'run-conditions-'));
+  t.after(() => fs.rmSync(out, {recursive: true}));
+  const command = 'test "$GEMINI_API_KEY" = test-key-value';
+  const testCase = {
+    shell: 'bash',
+    pass_conditions: [
+      {id: 'key_check', command},
+      {id: 'flows_pass_three_runs', command},
+    ],
+  };
+  assert.deepEqual(
+    runConditions(testCase, out, out).map(({id, exit}) => [id, exit]),
+    [
+      ['key_check', 0],
+      ['flows_pass_three_runs', 1],
+    ],
+  );
 });

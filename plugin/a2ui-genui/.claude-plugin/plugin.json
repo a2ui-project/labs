@@ -8,6 +8,6 @@
   },
   "license": "Apache-2.0",
   "repository": "https://github.com/a2ui-project/labs",
-  "homepage": "https://github.com/a2ui-project/labs/tree/main/plugin",
+  "homepage": "https://github.com/a2ui-project/labs/tree/main/plugin/a2ui-genui",
   "keywords": ["a2ui", "generative-ui", "react", "flutter"]
 }

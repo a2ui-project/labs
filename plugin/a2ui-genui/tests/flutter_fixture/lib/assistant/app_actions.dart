@@ -19,5 +19,9 @@ import '../tasks.dart';
 void Function(A2uiRendererAction) appActions(TaskStore store) => (action) {
   if (action.name == 'pin') store.pins.value++;
   if (action.name != 'addTask') return;
-  store.tasks.add(Task(action.context['title'] as String));
+  final Object? title = action.context['title'];
+  if (title is! String || title.trim().isEmpty) {
+    throw ArgumentError('No task title.');
+  }
+  store.tasks.add(Task(title.trim()));
 };

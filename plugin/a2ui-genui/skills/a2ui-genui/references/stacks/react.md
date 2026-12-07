@@ -59,10 +59,6 @@ with no version, and `zod@3`. Use the commands of the Detect table. Put the
 packages in the block of `package.json` that holds the app's `react`. Write
 each installed version, as the lock file has it, in `sdk_versions`.
 
-Tested with: `@a2ui/agent` 0.1.0, `@a2ui/web_core` 0.15.0, `@a2ui/react`
-0.15.0, `zod` 3.25.76, `@google/genai` 3.0.0 and `@playwright/test` 1.65.0
-(also 1.61.1). These are not required versions.
-
 Then run `npx playwright install chromium-headless-shell` once on each
 machine, and in CI before the flow test. It downloads the browser that the
 installed `@playwright/test` needs, and installs no package.
@@ -142,7 +138,7 @@ and in `@a2ui/web_core/v1_0`. The session must do these things:
    context key that is no longer current. The old surface then stays. An
    answer is cut off when its stream fails, or when `isInBlock` of the
    `StreamedAnswer` is true at the end of the stream. Then show the error
-   state, and send no error turn.
+   state, and send no error turn. Drop its unsent error turns.
 8. Another id: if a standing answer creates a surface under another id,
    remove it. Send one error turn that repeats the instruction. Make it with
    `mapErrorToRendererMessage` from an `Error` whose text is
@@ -153,7 +149,8 @@ and in `@a2ui/web_core/v1_0`. The session must do these things:
    `/today`. Keep the values of each target, and write them into each new
    surface again.
 10. Actions and errors go back as the next user turn of the target that
-    shows the surface. Each rejected block and each renderer error is one
+    shows the surface: map each surface id to its target, also during a
+    standing turn. Each rejected block and each renderer error is one
     error turn. The turn is JSON: `{"a2ui": {"messages": [...]}}`, with
     `"metadata": {"a2uiRendererDataModel": ...}` when
     `renderer.getRendererDataModel()` returns a value. The messages are the
@@ -216,13 +213,16 @@ In each placement:
 - Map the host theme: set the `--a2ui-color-*` and `--a2ui-*` CSS variables on
   the container to the host's design tokens. The full list is in
   `node_modules/@a2ui/web_core/src/universal/basic_catalog/styles/default.js`.
+- The styles set `color-scheme: light dark` on the page root. A host with
+  no dark theme sets `color-scheme: light` on its root.
 - Read the session with `useSyncExternalStore(session.subscribe, ...)`, and
   render a surface with `<A2uiSurface surface={surface} />` of `@a2ui/react`.
 - T4: load the code that imports the SDKs with `import()`.
 - After a write, the app's screen that shows that data must show the new
   state, for example through the app's own data hooks.
 - Markdown is optional: see "Markdown in `Text`" in the `@a2ui/react`
-  README. Do not import `@a2ui/markdown-it` (T1).
+  README. Do not import `@a2ui/markdown-it` (T1). Put one
+  `MarkdownComponentContext.Provider` above every `A2uiSurface`, or none.
 
 `inline`: the container is the conversation, in the app's own panel, dialog
 or drawer component.
@@ -244,9 +244,9 @@ or drawer component.
 
 `home`: the container is a region at the top of the first screen, such as
 `<section aria-label="Today">`, with the role `region`. In an effect, and
-again on `visibilitychange`, read the date with `new Date()`, write it to
-`/today`, and start the generation with the date as the context key. Show
-the normal content and the error state as `sidebar` does.
+again on `visibilitychange`, read the local date (not `toISOString()`), write
+it to `/today`, and start the generation with the date as the context key.
+Show the normal content and the error state as `sidebar` does.
 
 ## Key
 

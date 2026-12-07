@@ -60,6 +60,17 @@ test('a failed write shows as an error and does not go to the model', async ({pa
   await expect(page.locator('li[data-kind="error"]')).toHaveText([
     'The action failed: Error: The write failed.',
   ]);
+  await expect(page.locator('li[data-kind="sent"]')).toHaveCount(0);
+  await expect(page.getByRole('list', {name: 'Subscribers'}).getByRole('listitem')).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+});
+
+test('an action context that is not an email address writes nothing', async ({page}) => {
+  const requests = await press(page, 'not-an-address');
+
+  await expect(page.locator('li[data-kind="error"]')).toHaveText([
+    'The action failed: Error: No valid email address.',
+  ]);
   await expect(page.getByRole('list', {name: 'Subscribers'}).getByRole('listitem')).toHaveCount(0);
   expect(requests).toHaveLength(2);
 });
@@ -83,4 +94,43 @@ test('a reply that sends nothing ends as an error, and the session is no longer 
     ['user', 'Hello'],
     ['error', 'The request failed: Error: The model sent nothing for 0.05 s.'],
   ]);
+});
+
+test('a press on a chat surface while a standing reply is held goes back with the conversation history', async () => {
+  const requests: string[][] = [];
+  let release!: () => void;
+  const held = new Promise<void>(resolve => (release = resolve));
+  const client: ChatClient = {
+    async *generate(_system, turns) {
+      requests.push(turns.map(turn => turn.text));
+      if (requests.length === 1)
+        yield 'Hi.\n<a2ui>\nsurface("chat-1")\nroot = Card(Text("chat"))\n</a2ui>';
+      else if (requests.length === 2) {
+        await held;
+        yield '<a2ui>\nsurface("home-1")\nroot = Card(Text("home"))\n</a2ui>';
+      } else yield 'Done.';
+    },
+  };
+  const session = new ChatSession({client, instructions: '', catalogs: [basicCatalog]});
+  await session.send('hi');
+  session.show('home', 'k', id => `home request ${id}`);
+  await expect.poll(() => requests.length).toBe(2);
+  // What the renderer calls on a press in the surface chat-1.
+  (session as unknown as {sendAction(action: object): void}).sendAction({
+    name: 'go',
+    surfaceId: 'chat-1',
+    sourceComponentId: 'b',
+    timestamp: '',
+    context: {},
+  });
+  release();
+
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests[2][0]).toBe('hi');
+  await expect
+    .poll(() => session.entries.slice(3).map(entry => [entry.kind, entry.text]))
+    .toEqual([
+      ['sent', 'action go'],
+      ['model', 'Done.'],
+    ]);
 });

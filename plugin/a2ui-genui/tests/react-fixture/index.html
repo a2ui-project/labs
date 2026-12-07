@@ -19,6 +19,12 @@
   <head>
     <meta charset="utf-8" />
     <title>a2ui-genui React fixture</title>
+    <!-- The app has no dark theme; injectBasicCatalogStyles sets light dark on the root. -->
+    <style>
+      :root {
+        color-scheme: light;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

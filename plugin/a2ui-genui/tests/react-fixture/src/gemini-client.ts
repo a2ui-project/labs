@@ -18,6 +18,7 @@ import type {ChatClient, ChatTurn} from './a2ui/session';
 import {readTools} from './tools';
 
 export const modelName = 'gemini-3.6-flash';
+const maxToolRounds = 8;
 
 export class GeminiClient implements ChatClient {
   constructor(
@@ -34,7 +35,10 @@ export class GeminiClient implements ChatClient {
       parts: [{text: turn.text}],
     }));
     const declarations = Object.values(readTools).map(tool => tool.declaration);
-    for (;;) {
+    // A cap, because a model that only calls tools never yields, so the session cannot stop it.
+    for (let round = 0; ; round++) {
+      if (round === maxToolRounds)
+        throw new Error(`The model called tools ${maxToolRounds} times in a row.`);
       const parts: Part[] = [];
       for (let attempt = 0; ; attempt++) {
         let yielded = false;
@@ -73,9 +77,12 @@ export class GeminiClient implements ChatClient {
         parts: await Promise.all(
           calls.map(async ({functionCall}) => {
             const name = functionCall!.name!;
-            const response = Object.hasOwn(readTools, name)
-              ? {result: await readTools[name].run(functionCall!.args ?? {})}
-              : {error: `No tool is named ${name}.`};
+            if (!Object.hasOwn(readTools, name))
+              return {functionResponse: {name, response: {error: `No tool is named ${name}.`}}};
+            const response = await readTools[name].run(functionCall!.args ?? {}).then(
+              result => ({result}),
+              (error: unknown) => ({error: String(error)}),
+            );
             return {functionResponse: {name, response}};
           }),
         ),

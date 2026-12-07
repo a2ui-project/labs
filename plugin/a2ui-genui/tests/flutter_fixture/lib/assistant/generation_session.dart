@@ -160,6 +160,7 @@ class GenerationSession extends ChangeNotifier {
   late final Target _conversation = _target('reply', standing: false);
   Target? _running;
   final List<SurfaceModel<ComponentImplementation>> _created = [];
+  final Map<String, Target> _owners = {};
   Future<void> _queue = Future.value();
   int _queued = 0;
   StreamIterator<String>? _reading;
@@ -325,6 +326,11 @@ class GenerationSession extends ChangeNotifier {
     }
   }
 
+  void _delete(String id) {
+    processor.model.deleteSurface(id);
+    _state.apply([DeleteSurfaceMessage(version: _version, surfaceId: id)]);
+  }
+
   void _settle(Target target, {required bool current}) {
     final String expected = target._surfaceId!;
     for (final SurfaceModel<ComponentImplementation> surface in List.of(
@@ -336,11 +342,11 @@ class GenerationSession extends ChangeNotifier {
         // Host values win over the values that the model wrote.
         target._data.forEach(surface.dataModel.set);
         notify();
-        if (old != null) processor.model.deleteSurface(old.id);
+        if (old != null) _delete(old.id);
         continue;
       }
       // A cut-off answer, or one for an old key, leaves the old surface.
-      processor.model.deleteSurface(surface.id);
+      _delete(surface.id);
       if (current) {
         // Two generations must never share a surface id, so a surface under
         // another id is not shown and goes back to the model.
@@ -357,6 +363,7 @@ class GenerationSession extends ChangeNotifier {
       }
     }
     _created.clear();
+    if (!current) target._unsent.clear();
   }
 
   /// Shows the text and processes the messages that [read] gets from
@@ -408,7 +415,7 @@ class GenerationSession extends ChangeNotifier {
     surface.onError.subscribe(
       (error) => _report(_owner(error.surfaceId), error),
     );
-    final Target target = _running ?? _conversation;
+    final Target target = _owners[surface.id] = _running ?? _conversation;
     if (target.standing) {
       _created.add(surface);
     } else {
@@ -420,18 +427,12 @@ class GenerationSession extends ChangeNotifier {
   /// The target whose surface [surfaceId] is; a surface of the answer being
   /// read belongs to its target.
   Target _owner(String? surfaceId) {
-    for (final Target target in _targets.values) {
-      if (surfaceId != null && target.surface?.id == surfaceId) return target;
-    }
-    return _running ?? _conversation;
+    return _owners[surfaceId] ?? _running ?? _conversation;
   }
 
   void _sendAction(A2uiRendererAction action) {
     final Target target = _owner(action.surfaceId);
     target._errorTurns = 0;
-    final String turn = _clientTurn(target, [
-      ActionMessage(version: _version, action: action),
-    ]);
     unawaited(
       _enqueue(target, () async {
         try {
@@ -440,7 +441,12 @@ class GenerationSession extends ChangeNotifier {
           _fail(target, 'The action failed: $error');
           return;
         }
-        await _runTurn(target, turn);
+        await _runTurn(
+          target,
+          _clientTurn(target, [
+            ActionMessage(version: _version, action: action),
+          ]),
+        );
       }),
     );
   }

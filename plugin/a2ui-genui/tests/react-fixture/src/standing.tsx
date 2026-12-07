@@ -30,6 +30,7 @@ function Standing(props: {
   const As = props.as;
   return (
     <As aria-label={props.label} aria-busy={slot.busy}>
+      {slot.busy && <progress aria-label="Generating" />}
       {slot.surface ? <A2uiSurface key={slot.surface.id} surface={slot.surface} /> : props.children}
       {!storedKey() && <KeyLink />}
       {slot.error && (
@@ -41,7 +42,8 @@ function Standing(props: {
   );
 }
 
-const date = () => new Date().toISOString().slice(0, 10);
+// en-CA formats the local date as YYYY-MM-DD; toISOString would give the UTC date.
+const date = () => new Date().toLocaleDateString('en-CA');
 
 export function Home() {
   const count = useSyncExternalStore(selection.subscribe, selection.get).length;
@@ -72,7 +74,7 @@ function Sidebar({count}: {count: number}) {
   }, [count, shape]);
   return (
     <Standing name="sidebar" label="Assistant panel" as="aside">
-      <p>The assistant is getting ready.</p>
+      <p>{storedKey() ? 'The assistant is getting ready.' : 'The assistant needs a key.'}</p>
     </Standing>
   );
 }

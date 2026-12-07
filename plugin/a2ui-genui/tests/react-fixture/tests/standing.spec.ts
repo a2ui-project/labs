@@ -361,7 +361,7 @@ test('no key: each container shows its normal content and one key control, and n
   await page.getByRole('link', {name: 'List'}).click();
   await item(page, 'Alpha').check();
   await toggle(page).click();
-  await expect(panel(page).getByText('The assistant is getting ready.')).toBeVisible();
+  await expect(panel(page).getByText('The assistant needs a key.')).toBeVisible();
   await expect(keyLink(panel(page))).toHaveCount(1);
   await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
 
@@ -424,4 +424,49 @@ test('sidebar: a queued generation for an old context key never starts', async (
   expect(lastText(requests[1])).toContain('Selection: some.');
   expect(lastText(requests[1])).toContain('surface("sidebar-3")');
   expect(errors).toEqual([]);
+});
+
+test('standing: an error in an answer for an old context key does not go out with the new generation', async () => {
+  const requests: string[][] = [];
+  let streaming!: () => void;
+  const started = new Promise<void>(resolve => (streaming = resolve));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => (release = resolve));
+  const client: ChatClient = {
+    async *generate(_system, turns) {
+      requests.push(turns.map(turn => turn.text));
+      if (requests.length > 1) {
+        yield `<a2ui>\nsurface("home-${requests.length}")\nroot = Card(Text("new"))\n</a2ui>`;
+        return;
+      }
+      yield 'Old.\n';
+      streaming();
+      await held;
+      yield '<a2ui>\nsurface("bad")\nroot = Card(Nope("x"))\n</a2ui>\n<a2ui>\nsurface("home-1")\nroot = Card(Text("old"))\n</a2ui>';
+    },
+  };
+  const session = new GenerationSession({client, instructions: '', catalogs: [basicCatalog]});
+  session.show('home', 'a', id => `request a ${id}`);
+  await started;
+  session.show('home', 'b', id => `request b ${id}`);
+  release();
+
+  await expect.poll(() => session.slot('home').busy).toBe(false);
+  expect(requests).toEqual([['request a home-1'], ['request b home-2']]);
+  expect(session.slot('home').surface?.id).toBe('home-2');
+});
+
+test('with the system in dark mode, the page of an app with no dark theme stays light', async ({
+  page,
+}) => {
+  await page.emulateMedia({colorScheme: 'dark'});
+  await open(page, '#home');
+  await expect(home(page)).toBeVisible();
+  const state = await page.evaluate(() => ({
+    injected: document.adoptedStyleSheets.some(sheet =>
+      [...sheet.cssRules].some(rule => rule.cssText.includes('light-dark(')),
+    ),
+    color: getComputedStyle(document.body).color,
+  }));
+  expect(state).toEqual({injected: true, color: 'rgb(0, 0, 0)'});
 });

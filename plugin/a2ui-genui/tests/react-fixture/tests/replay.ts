@@ -27,10 +27,6 @@ const event = (part: object): ModelEvent => ({
   candidates: [{content: {role: 'model', parts: [part]}}],
 });
 export const textResponse = (chunks: string[]): ModelEvent[] => chunks.map(text => event({text}));
-export const toolCallResponse = (name: string, args: object = {}): ModelEvent[] => [
-  event({functionCall: {name, args}}),
-];
-
 interface ModelPart {
   text?: string;
   functionResponse?: {name: string; response: {result: unknown}};
