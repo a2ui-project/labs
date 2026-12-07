@@ -47,6 +47,28 @@ describe('CodeDiff and CodeBlock Web Components', () => {
     ]);
   });
 
+  it('preserves --- / +++ lines inside hunks and skips git diff headers and no-newline markers', () => {
+    const patch = [
+      'diff --git a/query.sql b/query.sql',
+      'index 1111111..2222222 100644',
+      '--- a/query.sql',
+      '+++ b/query.sql',
+      '@@ -1,2 +1,2 @@',
+      '--- old comment',
+      '+++ new marker',
+      '\\ No newline at end of file',
+      ' SELECT 1;',
+    ].join('\n');
+    const hunks = parseUnifiedDiff(patch);
+    expect(hunks).toHaveLength(1);
+    expect(hunks[0].header).toBe('@@ -1,2 +1,2 @@');
+    expect(hunks[0].lines).toEqual([
+      {kind: 'del', oldLine: 1, text: '-- old comment'},
+      {kind: 'add', newLine: 1, text: '++ new marker'},
+      {kind: 'context', oldLine: 2, newLine: 2, text: 'SELECT 1;'},
+    ]);
+  });
+
   it('renders <a2ui-code-diff> with shadow styles, hunks > unified precedence, and empty state', async () => {
     const processor = createProcessor();
     processor.processMessages([
@@ -89,7 +111,61 @@ describe('CodeDiff and CodeBlock Web Components', () => {
     expect(diffs[0].shadowRoot!.adoptedStyleSheets.length).toBeGreaterThan(0);
     expect(diffs[0].shadowRoot!.textContent).toContain('from_hunks');
     expect(diffs[0].shadowRoot!.textContent).not.toContain('old');
+    expect(diffs[0].shadowRoot!.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
     expect(diffs[1].shadowRoot!.textContent).toContain('No diff changes to display.');
+  });
+
+  it('renders <a2ui-code-diff> split view and tolerates null hunks', async () => {
+    const processor = createProcessor();
+    processor.processMessages([
+      {version: '1.0', createSurface: {surfaceId: 'split-surf'}},
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'split-surf',
+          components: [
+            {
+              id: 'root',
+              component: 'CodeDiff',
+              catalogId: SIDESHOW_CATALOG_ID,
+              path: 'a.ts',
+              view: 'split',
+              hunks: {'@path': '/hunks'},
+            },
+          ],
+        },
+      },
+      {
+        version: '1.0',
+        updateDataModel: {
+          surfaceId: 'split-surf',
+          path: '/',
+          value: {
+            hunks: [
+              null,
+              {
+                header: '@@ -1 +1 @@',
+                lines: [
+                  {kind: 'del', oldLine: 1, text: 'before'},
+                  {kind: 'add', newLine: 1, text: 'after'},
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ] as any);
+
+    view.processor = processor;
+    view.surfaceId = 'split-surf';
+    await view.updateComplete;
+    await new Promise(r => setTimeout(r, 20));
+
+    const diff = view.shadowRoot!.querySelector('a2ui-code-diff')!;
+    expect(diff.shadowRoot!.querySelector('.diff-box')?.getAttribute('data-view')).toBe('split');
+    expect(diff.shadowRoot!.querySelectorAll('.diff-split-row')).toHaveLength(1);
+    expect(diff.shadowRoot!.textContent).toContain('before');
+    expect(diff.shadowRoot!.textContent).toContain('after');
   });
 
   it('renders <a2ui-code-block> with line numbers, truncation cap, and clipboard fallback', async () => {

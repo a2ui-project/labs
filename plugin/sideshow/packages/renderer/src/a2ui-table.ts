@@ -134,12 +134,17 @@ export function filterTableRows(
         const cell = row[col.key];
         if (isRecord(cell) && typeof cell.tone === 'string') {
           rowTones.add(normalizeStatusTone(cell.tone));
+        } else if (col.kind === 'badge' && cell !== undefined && cell !== null) {
+          rowTones.add('neutral');
         }
       }
       if (typeof row.tone === 'string') {
         rowTones.add(normalizeStatusTone(row.tone));
       }
-      if (rowTones.size > 0 && !Array.from(rowTones).some(t => toneSet.has(t))) {
+      if (rowTones.size === 0) {
+        rowTones.add('neutral');
+      }
+      if (!Array.from(rowTones).some(t => toneSet.has(t))) {
         return false;
       }
     }

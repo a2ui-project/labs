@@ -51,11 +51,12 @@ export function filterLogEntries(
   const q = query.trim().toLowerCase();
   const toneSet = tones.length > 0 ? new Set(tones.map(normalizeStatusTone)) : undefined;
   return entries.filter(entry => {
+    if (!entry || typeof entry !== 'object') return false;
     if (toneSet && !toneSet.has(normalizeStatusTone(entry.tone))) {
       return false;
     }
     if (!q) return true;
-    const hay = `${entry.timestamp ?? ''} ${entry.level ?? ''} ${entry.message} ${entry.detail ?? ''}`.toLowerCase();
+    const hay = `${entry.timestamp ?? ''} ${entry.level ?? ''} ${entry.message ?? ''} ${entry.detail ?? ''}`.toLowerCase();
     return hay.includes(q);
   });
 }
@@ -209,12 +210,14 @@ export class A2uiLogViewerElement extends A2uiLitElement<any, LogViewerResolvedP
   override render() {
     const props = this.controller?.props ?? {};
     const rawEntries = Array.isArray(props.entries) ? props.entries : [];
-    const effectiveQuery =
-      typeof props.filterQuery === 'string' && props.filterQuery.length > 0
-        ? props.filterQuery
-        : this.localQuery;
+    const externalQuery = typeof props.filterQuery === 'string' ? props.filterQuery : '';
     const tones = Array.isArray(props.filterTones) ? props.filterTones : [];
-    const filtered = filterLogEntries(rawEntries, effectiveQuery, tones);
+    const indexedEntries = rawEntries.map((entry, index) => ({entry, index}));
+    const filtered = indexedEntries.filter(({entry}) => {
+      if (filterLogEntries([entry], externalQuery, tones).length === 0) return false;
+      if (this.localQuery && filterLogEntries([entry], this.localQuery, []).length === 0) return false;
+      return true;
+    });
     const visible = filtered.slice(0, MAX_RENDERED_ENTRIES);
     const truncated = filtered.length - visible.length;
     const maxHeight = typeof props.maxHeight === 'number' && props.maxHeight > 0 ? props.maxHeight : 320;
@@ -241,9 +244,9 @@ export class A2uiLogViewerElement extends A2uiLitElement<any, LogViewerResolvedP
         <div class="log-scroll" style="max-height: ${maxHeight}px">
           ${visible.length === 0
             ? html`<div class="empty">${props.emptyText || 'No matching log entries.'}</div>`
-            : visible.map((entry, idx) => {
+            : visible.map(({entry, index}) => {
                 const tone = normalizeStatusTone(entry.tone);
-                const open = this.expandedIdx.has(idx);
+                const open = this.expandedIdx.has(index);
                 return html`
                   <div class="log-row">
                     <div class="log-main">
@@ -253,7 +256,7 @@ export class A2uiLogViewerElement extends A2uiLitElement<any, LogViewerResolvedP
                         : nothing}
                       <span class="msg">${entry.message}</span>
                       ${entry.detail
-                        ? html`<button type="button" class="toggle-btn" @click=${() => this.toggleDetail(idx)}>
+                        ? html`<button type="button" class="toggle-btn" @click=${() => this.toggleDetail(index)}>
                             ${open ? 'Hide' : 'Details'}
                           </button>`
                         : nothing}

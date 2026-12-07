@@ -67,13 +67,28 @@ export function parseUnifiedDiff(unified: string): DiffHunk[] {
       hunks.push(current);
       continue;
     }
-    if (rawLine.startsWith('--- ') || rawLine.startsWith('+++ ') || rawLine.startsWith('diff ')) {
-      continue;
-    }
     if (!current) {
-      if (!rawLine) continue;
+      if (
+        !rawLine ||
+        rawLine.startsWith('--- ') ||
+        rawLine.startsWith('+++ ') ||
+        rawLine.startsWith('diff ') ||
+        rawLine.startsWith('index ') ||
+        rawLine.startsWith('new file mode ') ||
+        rawLine.startsWith('deleted file mode ') ||
+        rawLine.startsWith('old mode ') ||
+        rawLine.startsWith('new mode ') ||
+        rawLine.startsWith('similarity index ') ||
+        rawLine.startsWith('rename from ') ||
+        rawLine.startsWith('rename to ')
+      ) {
+        continue;
+      }
       current = {header: '@@ -1 +1 @@', lines: []};
       hunks.push(current);
+    }
+    if (rawLine.startsWith('\\ ')) {
+      continue;
     }
     if (rawLine.startsWith('+')) {
       current.lines.push({kind: 'add', newLine: newNum++, text: rawLine.slice(1)});
@@ -178,6 +193,25 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
       text-align: center;
     }
 
+    .diff-split-row {
+      display: grid;
+      grid-template-columns: 38px minmax(0, 1fr) 38px minmax(0, 1fr);
+      gap: 6px;
+      padding: 0 8px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .split-cell[data-kind='add'] {
+      background: var(--a2ui-tone-success-bg, rgba(34, 197, 94, 0.14));
+      color: var(--a2ui-tone-success-fg, inherit);
+    }
+
+    .split-cell[data-kind='del'] {
+      background: var(--a2ui-tone-danger-bg, rgba(239, 68, 68, 0.14));
+      color: var(--a2ui-tone-danger-fg, inherit);
+    }
+
     .empty,
     .truncation {
       padding: 8px 10px;
@@ -222,18 +256,53 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
     void this.controller?.props?.action?.();
   }
 
+  private pairSplitLines(
+    lines: DiffLine[],
+  ): Array<{left?: DiffLine; right?: DiffLine}> {
+    const rows: Array<{left?: DiffLine; right?: DiffLine}> = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line || typeof line !== 'object') {
+        i++;
+        continue;
+      }
+      if (line.kind === 'context') {
+        rows.push({left: line, right: line});
+        i++;
+        continue;
+      }
+      const dels: DiffLine[] = [];
+      const adds: DiffLine[] = [];
+      while (i < lines.length && lines[i]?.kind === 'del') {
+        dels.push(lines[i]!);
+        i++;
+      }
+      while (i < lines.length && lines[i]?.kind === 'add') {
+        adds.push(lines[i]!);
+        i++;
+      }
+      const count = Math.max(dels.length, adds.length);
+      for (let k = 0; k < count; k++) {
+        rows.push({left: dels[k], right: adds[k]});
+      }
+    }
+    return rows;
+  }
+
   override render() {
     const props = this.controller?.props ?? {};
     const hunks = this.resolveHunks();
     const maxHeight = typeof props.maxHeight === 'number' && props.maxHeight > 0 ? props.maxHeight : 360;
-    const selectable = typeof props.setSelectedHunks === 'function' || Array.isArray(props.selectedHunks);
+    const isSplit = props.view === 'split';
+    const selectable = Array.isArray(props.selectedHunks);
     const selected = new Set(Array.isArray(props.selectedHunks) ? props.selectedHunks : []);
 
     let remaining = MAX_RENDERED_LINES;
     let truncated = 0;
 
     return html`
-      <div class="diff-box" role="region" aria-label=${props.accessibility?.label || props.path || 'Code diff'}>
+      <div class="diff-box" data-view=${isSplit ? 'split' : 'unified'} role="region" aria-label=${props.accessibility?.label || props.path || 'Code diff'}>
         <div class="diff-header">
           <span>${props.path || '(unnamed file)'}</span>
           ${props.language ? html`<span class="diff-lang">${props.language}</span>` : nothing}
@@ -243,8 +312,12 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
           : html`
               <div class="diff-scroll" style="max-height: ${maxHeight}px">
                 ${hunks.map(hunk => {
-                  const visibleLines = hunk.lines.slice(0, Math.max(0, remaining));
-                  truncated += hunk.lines.length - visibleLines.length;
+                  if (!hunk || typeof hunk !== 'object') return nothing;
+                  const allLines = Array.isArray(hunk.lines)
+                    ? hunk.lines.filter((l): l is DiffLine => Boolean(l && typeof l === 'object'))
+                    : [];
+                  const visibleLines = allLines.slice(0, Math.max(0, remaining));
+                  truncated += allLines.length - visibleLines.length;
                   remaining = Math.max(0, remaining - visibleLines.length);
                   return html`
                     <div class="hunk-header">
@@ -257,16 +330,27 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
                         : nothing}
                       <span>${hunk.header}</span>
                     </div>
-                    ${visibleLines.map(
-                      line => html`
-                        <div class="diff-line" data-kind=${line.kind}>
-                          <span class="ln">${line.oldLine ?? ''}</span>
-                          <span class="ln">${line.newLine ?? ''}</span>
-                          <span class="sigil">${line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}</span>
-                          <span class="code">${line.text}</span>
-                        </div>
-                      `,
-                    )}
+                    ${isSplit
+                      ? this.pairSplitLines(visibleLines).map(
+                          row => html`
+                            <div class="diff-split-row">
+                              <span class="ln">${row.left?.oldLine ?? ''}</span>
+                              <span class="code split-cell" data-kind=${row.left?.kind ?? 'empty'}>${row.left?.text ?? ''}</span>
+                              <span class="ln">${row.right?.newLine ?? ''}</span>
+                              <span class="code split-cell" data-kind=${row.right?.kind ?? 'empty'}>${row.right?.text ?? ''}</span>
+                            </div>
+                          `,
+                        )
+                      : visibleLines.map(
+                          line => html`
+                            <div class="diff-line" data-kind=${line.kind}>
+                              <span class="ln">${line.oldLine ?? ''}</span>
+                              <span class="ln">${line.newLine ?? ''}</span>
+                              <span class="sigil">${line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}</span>
+                              <span class="code">${line.text}</span>
+                            </div>
+                          `,
+                        )}
                   `;
                 })}
                 ${truncated > 0

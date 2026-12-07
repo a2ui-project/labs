@@ -17,7 +17,13 @@
 import {html, css, nothing, type PropertyValues, type TemplateResult} from 'lit';
 import {A2uiLitElement} from '@a2ui/web_core/universal';
 import {createStyledShadowRoot} from './styled-shadow-root.js';
-import {applyHostWeight, normalizeStatusTone, syncRowItemMarker, type StatusTone} from './a2ui-badge.js';
+import {
+  applyHostWeight,
+  normalizeStatusTone,
+  syncRowItemMarker,
+  type StatusTone,
+} from './a2ui-badge.js';
+import {resolveIconSvgPath} from './icon-paths.js';
 
 /** Recursive node rendered by `A2uiTreeViewElement`. */
 export interface TreeNode {
@@ -50,6 +56,11 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
   static tagName = 'a2ui-tree-view';
 
   private localExpanded = new Set<string>();
+  private localSelected = new Set<string>();
+  private lastPropExpanded?: readonly string[];
+  private lastPropSelected?: readonly string[];
+  private hasLocalExpanded = false;
+  private hasLocalSelected = false;
 
   protected override createRenderRoot(): HTMLElement | DocumentFragment {
     return createStyledShadowRoot(this);
@@ -131,6 +142,14 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
       color: var(--a2ui-tone-success-fg, #15803d);
     }
 
+    .node-icon {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+      fill: currentColor;
+      opacity: 0.75;
+    }
+
     .children {
       padding-left: 18px;
     }
@@ -143,10 +162,27 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
   }
 
   private getExpandedSet(): Set<string> {
-    if (Array.isArray(this.controller?.props?.expanded)) {
-      return new Set(this.controller?.props.expanded);
+    const prop = this.controller?.props?.expanded;
+    if (prop !== this.lastPropExpanded) {
+      this.lastPropExpanded = prop;
+      this.hasLocalExpanded = false;
     }
-    return this.localExpanded;
+    if (this.hasLocalExpanded) {
+      return this.localExpanded;
+    }
+    return Array.isArray(prop) ? new Set(prop) : this.localExpanded;
+  }
+
+  private getSelectedSet(): Set<string> {
+    const prop = this.controller?.props?.selected;
+    if (prop !== this.lastPropSelected) {
+      this.lastPropSelected = prop;
+      this.hasLocalSelected = false;
+    }
+    if (this.hasLocalSelected) {
+      return this.localSelected;
+    }
+    return Array.isArray(prop) ? new Set(prop) : this.localSelected;
   }
 
   private toggleExpand(id: string): void {
@@ -157,19 +193,31 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
       current.add(id);
     }
     this.localExpanded = current;
+    this.hasLocalExpanded = true;
     this.controller?.props?.setExpanded?.(Array.from(current));
     this.requestUpdate();
   }
 
   private toggleSelect(id: string): void {
-    const current = new Set(Array.isArray(this.controller?.props?.selected) ? this.controller?.props.selected : []);
+    const current = new Set(this.getSelectedSet());
     if (current.has(id)) {
       current.delete(id);
     } else {
       current.add(id);
     }
+    this.localSelected = current;
+    this.hasLocalSelected = true;
     this.controller?.props?.setSelected?.(Array.from(current));
     this.requestUpdate();
+  }
+
+  private renderIcon(name?: string): TemplateResult | typeof nothing {
+    if (!name) return nothing;
+    const svgPath = resolveIconSvgPath(name);
+    if (!svgPath) return nothing;
+    return html`<svg class="node-icon" data-icon=${name} viewBox="0 0 24 24" aria-hidden="true">
+      <path d=${svgPath}></path>
+    </svg>`;
   }
 
   private renderTreeNode(
@@ -179,7 +227,8 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
     expanded: Set<string>,
     selected: Set<string>,
     ancestors: Set<string>,
-  ): TemplateResult {
+  ): TemplateResult | typeof nothing {
+    if (!node || typeof node !== 'object') return nothing;
     const hasChildren = Array.isArray(node.children) && node.children.length > 0;
     const hitLimit = hasChildren && (depth >= maxDepth || ancestors.has(node.id));
     const isOpen = hasChildren && !hitLimit && expanded.has(node.id);
@@ -201,6 +250,7 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
                 @change=${() => this.toggleSelect(node.id)}
               />`
             : nothing}
+          ${this.renderIcon(node.icon)}
           <span class="label">${node.label}</span>
           ${node.badge
             ? html`<span class="badge" data-tone=${normalizeStatusTone(node.tone)}>${node.badge}</span>`
@@ -226,7 +276,7 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
     const nodes = Array.isArray(props.nodes) ? props.nodes : [];
     const maxDepth = typeof props.maxDepth === 'number' && props.maxDepth > 0 ? props.maxDepth : 6;
     const expanded = this.getExpandedSet();
-    const selected = new Set(Array.isArray(props.selected) ? props.selected : []);
+    const selected = this.getSelectedSet();
 
     return html`
       <div class="tree" role="tree" aria-label=${props.accessibility?.label || 'Tree view'}>

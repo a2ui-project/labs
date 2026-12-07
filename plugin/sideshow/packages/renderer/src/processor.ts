@@ -247,7 +247,7 @@ function handleProcessorAction(
 }
 
 /**
- * Creates a configured MessageProcessor with v1.0 basicCatalog, chartsCatalog, statusCatalog, and v0.9 compatibility aliases.
+ * Creates a configured MessageProcessor with v1.0 basicCatalog, chartsCatalog, sideshowCatalog, and v0.9 compatibility aliases.
  * Evaluates one-shot button state, strips internal `_oneShot`/`_group`/`/_submitted` metadata,
  * and attaches the client data model if `sendDataModel` was enabled for the surface.
  */

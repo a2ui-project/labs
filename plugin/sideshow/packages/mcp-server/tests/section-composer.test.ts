@@ -53,6 +53,19 @@ describe('rewriteBlockSource', () => {
     expect(out).toContain('s0_lst = List(_template($/s0/items, s0_item_row))');
     expect(out).toContain('s0_item_row = Text($label)');
   });
+
+  it('preserves scientific-notation numbers, uppercase R raw strings, and multiline named args', () => {
+    const src = [
+      '$/limit = 1e5',
+      '$/raw = R"keep ${/x}"',
+      'lbl = Text(\n  "ok",\n  variant\n  = "body"\n)',
+    ].join('\n');
+    const out = rewriteBlockSource(src, 's0');
+    expect(out).toContain('$/s0/limit = 1e5');
+    expect(out).toContain('$/s0/raw = R"keep ${/x}"');
+    expect(out).toContain('variant\n  = "body"');
+    expect(out).not.toContain('s0_variant');
+  });
 });
 
 describe('composeSections validation & aliasing', () => {
@@ -105,6 +118,38 @@ describe('composeSections validation & aliasing', () => {
       {templates: registry},
     );
     expect('isError' in res && res.isError).toBe(true);
+  });
+
+  it('rejects notes section collision with footer.noteLabel, dsl+title/footer, and handles auto-id skips', () => {
+    expect(() =>
+      composeSections('x', [{id: 'notes', block: 'kpi_strip'}], registry, {
+        footer: {noteLabel: 'Notes'},
+      }),
+    ).toThrow(/conflicts with `footer.noteLabel`/);
+
+    expect(() =>
+      composeSections('x', [{block: 'kpi_strip'}], registry, {
+        title: '### T',
+        callerDsl: 'root = Column([s0_root])',
+      }),
+    ).toThrow(/Do not combine `dsl` with `title`/);
+
+    const src = composeSections(
+      'x',
+      [{id: 's0', block: 'kpi_strip'}, {block: 'code_snippet'}],
+      registry,
+    );
+    expect(src).toContain('s0_root');
+    expect(src).toContain('s1_root');
+  });
+
+  it('hides deprecated templates from renderIndex and exposes deprecationNotice', () => {
+    const index = registry.renderIndex();
+    for (const id of ['status_matrix', 'state_walkthrough', 'wave_sequencer']) {
+      expect(index).not.toContain(`- \`${id}\``);
+      expect(registry.deprecationNotice(id)).toMatch(/deprecated/i);
+    }
+    expect(registry.deprecationNotice('patch_review')).toBeUndefined();
   });
 });
 

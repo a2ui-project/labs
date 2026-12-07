@@ -17,7 +17,13 @@
 import {html, css, nothing, type PropertyValues} from 'lit';
 import {A2uiLitElement} from '@a2ui/web_core/universal';
 import {createStyledShadowRoot} from './styled-shadow-root.js';
-import {applyHostWeight, normalizeStatusTone, syncRowItemMarker, type StatusTone} from './a2ui-badge.js';
+import {
+  applyHostWeight,
+  normalizeStatusTone,
+  syncRowItemMarker,
+  type StatusTone,
+} from './a2ui-badge.js';
+import {resolveIconSvgPath} from './icon-paths.js';
 
 /** A single metadata or KPI item rendered by `A2uiKeyValueListElement`. */
 export interface KeyValueItem {
@@ -91,9 +97,20 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
     }
 
     .kv-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       font-size: 11px;
       opacity: 0.7;
       margin-bottom: 2px;
+    }
+
+    .kv-icon {
+      width: 13px;
+      height: 13px;
+      flex: 0 0 auto;
+      fill: currentColor;
+      opacity: 0.8;
     }
 
     .kv-val-row {
@@ -154,10 +171,19 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
         role="list"
         aria-label=${props.accessibility?.label || 'Key-value metadata'}
       >
-        ${items.map(
-          item => html`
+        ${items.map(item => {
+          if (!item || typeof item !== 'object') return nothing;
+          const iconPath = item.icon ? resolveIconSvgPath(item.icon) : undefined;
+          return html`
             <div class="kv-card" role="listitem">
-              <div class="kv-label">${item.label}</div>
+              <div class="kv-label">
+                ${iconPath
+                  ? html`<svg class="kv-icon" data-icon=${item.icon} viewBox="0 0 24 24" aria-hidden="true">
+                      <path d=${iconPath}></path>
+                    </svg>`
+                  : nothing}
+                <span>${item.label}</span>
+              </div>
               <div class="kv-val-row">
                 <span class="kv-value">${item.value}</span>
                 ${item.delta
@@ -165,8 +191,8 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
                   : nothing}
               </div>
             </div>
-          `,
-        )}
+          `;
+        })}
       </div>
     `;
   }

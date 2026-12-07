@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {html, css, type PropertyValues} from 'lit';
+import {html, css, nothing, type PropertyValues} from 'lit';
 import {A2uiLitElement} from '@a2ui/web_core/universal';
 import {createStyledShadowRoot} from './styled-shadow-root.js';
 import {applyHostWeight, STATUS_TONES, syncRowItemMarker, type StatusTone} from './a2ui-badge.js';
@@ -134,21 +134,25 @@ export class A2uiFilterBarElement extends A2uiLitElement<any, FilterBarResolvedP
           placeholder=${props.placeholder || 'Filter items...'}
           @input=${(e: Event) => this.onQueryInput(e)}
         />
-        <div class="chips">
-          ${tones.map(
-            tone => html`
-              <button
-                type="button"
-                class="chip"
-                data-tone=${tone}
-                aria-pressed=${String(active.has(tone))}
-                @click=${() => this.toggleTone(tone)}
-              >
-                ${tone}
-              </button>
-            `,
-          )}
-        </div>
+        ${Array.isArray(props.activeTones)
+          ? html`
+              <div class="chips">
+                ${tones.map(
+                  tone => html`
+                    <button
+                      type="button"
+                      class="chip"
+                      data-tone=${tone}
+                      aria-pressed=${String(active.has(tone))}
+                      @click=${() => this.toggleTone(tone)}
+                    >
+                      ${tone}
+                    </button>
+                  `,
+                )}
+              </div>
+            `
+          : nothing}
       </div>
     `;
   }

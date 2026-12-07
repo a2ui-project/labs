@@ -42,6 +42,62 @@ describe('LogViewer and TreeView Web Components', () => {
     expect(filterLogEntries(entries, 'assertion', [])).toHaveLength(1);
     expect(filterLogEntries(entries, '', ['danger'])).toHaveLength(1);
     expect(filterLogEntries(entries, 'started', ['danger'])).toHaveLength(0);
+    expect(filterLogEntries([null as any, ...entries], 'failed', [])).toHaveLength(1);
+  });
+
+  it('combines filterQuery with local search and preserves expanded detail by original index', async () => {
+    const processor = createProcessor();
+    processor.processMessages([
+      {version: '1.0', createSurface: {surfaceId: 'log-detail-surf'}},
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'log-detail-surf',
+          components: [
+            {
+              id: 'root',
+              component: 'LogViewer',
+              catalogId: SIDESHOW_CATALOG_ID,
+              entries: {'@path': '/entries'},
+              filterQuery: {'@path': '/q'},
+            },
+          ],
+        },
+      },
+      {
+        version: '1.0',
+        updateDataModel: {
+          surfaceId: 'log-detail-surf',
+          path: '/',
+          value: {
+            q: 'build',
+            entries: [
+              {message: 'build alpha', detail: 'detail-alpha'},
+              {message: 'build beta', detail: 'detail-beta'},
+            ],
+          },
+        },
+      },
+    ] as any);
+
+    view.processor = processor;
+    view.surfaceId = 'log-detail-surf';
+    await view.updateComplete;
+    await new Promise(r => setTimeout(r, 20));
+
+    const el = view.shadowRoot!.querySelector('a2ui-log-viewer')!;
+    const buttons = el.shadowRoot!.querySelectorAll<HTMLButtonElement>('.toggle-btn');
+    expect(buttons).toHaveLength(2);
+    buttons[1].click();
+    await new Promise(r => setTimeout(r, 20));
+    expect(el.shadowRoot!.textContent).toContain('detail-beta');
+
+    const input = el.shadowRoot!.querySelector<HTMLInputElement>('.search-input')!;
+    input.value = 'beta';
+    input.dispatchEvent(new Event('input'));
+    await new Promise(r => setTimeout(r, 20));
+    expect(el.shadowRoot!.querySelectorAll('.log-row')).toHaveLength(1);
+    expect(el.shadowRoot!.textContent).toContain('detail-beta');
   });
 
   it('renders <a2ui-log-viewer> with reactive filtering and 500-entry cap', async () => {
@@ -132,5 +188,45 @@ describe('LogViewer and TreeView Web Components', () => {
     expect(el.shadowRoot!.textContent).toContain('renderer');
     expect(el.shadowRoot!.textContent).toContain('+1 nested');
     expect(el.shadowRoot!.textContent).not.toContain('too-deep.ts');
+
+    // Toggle collapse on literal expanded array
+    el.shadowRoot!.querySelector<HTMLButtonElement>('.toggle')!.click();
+    await new Promise(r => setTimeout(r, 20));
+    expect(el.shadowRoot!.textContent).not.toContain('renderer');
+  });
+
+  it('renders TreeView icons and toggles unbound selectable checkboxes', async () => {
+    const processor = createProcessor();
+    processor.processMessages([
+      {version: '1.0', createSurface: {surfaceId: 'tree-sel-surf'}},
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'tree-sel-surf',
+          components: [
+            {
+              id: 'root',
+              component: 'TreeView',
+              catalogId: SIDESHOW_CATALOG_ID,
+              selectable: true,
+              nodes: [{id: 'n1', label: 'check-node', icon: 'check'}],
+            },
+          ],
+        },
+      },
+    ] as any);
+
+    view.processor = processor;
+    view.surfaceId = 'tree-sel-surf';
+    await view.updateComplete;
+    await new Promise(r => setTimeout(r, 20));
+
+    const el = view.shadowRoot!.querySelector('a2ui-tree-view')!;
+    expect(el.shadowRoot!.querySelector('svg.node-icon[data-icon="check"]')).not.toBeNull();
+    const cb = el.shadowRoot!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(cb.checked).toBe(false);
+    cb.dispatchEvent(new Event('change'));
+    await new Promise(r => setTimeout(r, 20));
+    expect(cb.checked).toBe(true);
   });
 });

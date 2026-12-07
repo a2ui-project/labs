@@ -48,7 +48,7 @@ const SURFACE_STMT_RE = /^\s*(?:surface|deleteSurface)\s*\(/m;
 
 function peekNonWhitespace(src: string, start: number): string {
   let i = start;
-  while (i < src.length && (src[i] === ' ' || src[i] === '\t')) i++;
+  while (i < src.length && (src[i] === ' ' || src[i] === '\t' || src[i] === '\n' || src[i] === '\r')) i++;
   return i < src.length ? src[i] : '';
 }
 
@@ -57,7 +57,7 @@ function scanStringLiteral(src: string, start: number, prefix: string, inFormatS
   end: number;
 } {
   let i = start;
-  const isRaw = src[i] === 'r' && (src[i + 1] === '"' || src[i + 1] === "'");
+  const isRaw = (src[i] === 'r' || src[i] === 'R') && (src[i + 1] === '"' || src[i + 1] === "'");
   if (isRaw) i++;
   const quote = src[i];
   const isTriple = src.slice(i, i + 3) === quote.repeat(3);
@@ -116,8 +116,12 @@ export function rewriteBlockSource(body: string, prefix: string): string {
       continue;
     }
 
-    // String literals: r"""...""", """...""", r"...", "..." (and single-quoted)
-    if (ch === '"' || ch === "'" || (ch === 'r' && (body[i + 1] === '"' || body[i + 1] === "'"))) {
+    // String literals: r"""...""", """...""", r"...", R"...", "..." (and single-quoted)
+    if (
+      ch === '"' ||
+      ch === "'" ||
+      ((ch === 'r' || ch === 'R') && (body[i + 1] === '"' || body[i + 1] === "'"))
+    ) {
       const {text, end} = scanStringLiteral(body, i, prefix, formatStringDepths.length > 0);
       out.push(text);
       i = end;
@@ -175,6 +179,20 @@ export function rewriteBlockSource(body: string, prefix: string): string {
       braceDepth = Math.max(0, braceDepth - 1);
       out.push(ch);
       i++;
+      continue;
+    }
+
+    // Numeric literals (prevent rewriting exponent `e`/`E` as an identifier)
+    if (ch >= '0' && ch <= '9') {
+      let j = i + 1;
+      while (j < body.length && /[0-9._eE+-]/.test(body[j])) {
+        if ((body[j] === '+' || body[j] === '-') && body[j - 1] !== 'e' && body[j - 1] !== 'E') {
+          break;
+        }
+        j++;
+      }
+      out.push(body.slice(i, j));
+      i = j;
       continue;
     }
 
@@ -262,9 +280,16 @@ export function composeSections(
   const sendDataModel = options.sendDataModel === false ? '' : ', sendDataModel=true';
   const parts: string[] = [`surface("${surfaceId}"${sendDataModel})`];
 
+  let autoCounter = 0;
   for (let idx = 0; idx < sections.length; idx++) {
     const sec = sections[idx];
-    const prefix = sec.id ?? `s${idx}`;
+    let prefix: string;
+    if (sec.id !== undefined) {
+      prefix = sec.id;
+    } else {
+      while (seenIds.has(`s${autoCounter}`)) autoCounter++;
+      prefix = `s${autoCounter++}`;
+    }
     if (!SECTION_ID_RE.test(prefix)) {
       throw new Error(
         `Invalid section id '${prefix}'. ID must match ^[a-z][a-z0-9_]{0,31}$.`,
@@ -309,6 +334,11 @@ export function composeSections(
   }
 
   if (callerDsl) {
+    if (options.title || options.subtitle || options.footer) {
+      throw new Error(
+        'Do not combine `dsl` with `title`, `subtitle`, or `footer` when using `sections`; define headings and footer controls inside `dsl`.',
+      );
+    }
     parts.push('// caller layout', callerDsl);
     return parts.join('\n') + '\n';
   }
@@ -339,6 +369,11 @@ export function composeSections(
     const submitLabel = options.footer.submitLabel || 'Submit';
     const payloadPairs = prefixes.map(p => `${p}: $/${p}`);
     if (options.footer.noteLabel) {
+      if (seenIds.has('notes')) {
+        throw new Error(
+          "Section id 'notes' conflicts with `footer.noteLabel`; choose a different section id.",
+        );
+      }
       parts.push(
         `$/_notes = ""`,
         `_notes_field = TextField(${JSON.stringify(options.footer.noteLabel)}, $/_notes)`,

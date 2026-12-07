@@ -12,11 +12,11 @@ Read and use the `sideshow` skill (`render_sideshow`) instead of plain prose or 
 - Compose multi-concern surfaces with `sections: [{id?, block, data?}]` (combining `kpi_strip`, `diff_list`, `code_snippet`, `log_panel`, `tree_panel`, `chart_section`, `decision_group`, `status_grid`, `transition_tabs`, `wave_dag`) or improvise custom A2UI Express (`dsl` without `template`, calling `sideshow_instructions` first) whenever a turn combines two concerns, splits across orthogonal axes, previews candidate layouts in `Tabs`, tunes thresholds with `Slider`, or inspects diffs/logs/trees (`CodeDiff`, `CodeBlock`, `LogViewer`, `TreeView`, `KeyValueList`, `FilterBar`).
 - Use the new developer templates (`patch_review`, `ci_failure_triage`, `pipeline_monitor`, `release_checklist`, `eval_comparison`, inline `chart_card`) for recurring engineering workflows instead of walls of Markdown.
 - Gate a consequential action such as a PR action or branch deletion (`confirm_gate`).
-- Present 3 or more items to triage, sequence into waves, walk through state transitions, or track live across phases (`triage_matrix`, `wave_sequencer`, `state_walkthrough`, `progress_board`).
+- Present 3 or more items to triage (`triage_matrix`), sequence into waves (`sections[]` with `wave_dag`), walk through state transitions (`sections[]` with `transition_tabs`), or track live across phases (`progress_board`).
 - Present a table of PRs or CLs with states and CI status (`stack_board`).
 - Present an implementation plan's waves, PRs, and open questions (`plan_overview`).
 - Present an evaluation rubric with 3 or more scored rows (`scorecard`).
-- Present a test suite by platform or feature by SDK grid (`status_matrix`).
+- Present a test suite by platform or feature by SDK grid (`sections[]` with `status_grid`).
 - Visualize quantitative series, distributions, or benchmarks with 4 or more data points (or 2 or more series across 3 or more categories) sharing a single unit axis (`Chart` in `mode: "inline"` when compact under 500px, or `metrics_dashboard` in `mode: "pane"` for larger or multi-part displays). Keep 1 to 3 scalar numbers, mixed-unit summaries, string lookup tables, and brief factual lookups or status checks in plain Markdown.
 
 Use the host's interactive question tool (`ask_question` in Antigravity, `AskUserQuestion` in Claude Code) or a numbered chat prompt for a single self-contained choice. Also use it as the fallback when `render_sideshow` is unavailable. Always select a recommended option, list it first, and prefix it with `(Recommended)`.

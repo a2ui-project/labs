@@ -472,8 +472,6 @@ export const ChartApi = {
       showGrid: DynamicBooleanSchema.optional(),
       selected: DynamicValueSchema.optional(),
       action: ActionSchema.optional(),
-      filterQuery: DynamicStringSchema.optional(),
-      filterTones: DynamicStringListSchema.optional(),
       weight: z.number().optional(),
       accessibility: AccessibilityAttributesSchema.optional(),
     })
