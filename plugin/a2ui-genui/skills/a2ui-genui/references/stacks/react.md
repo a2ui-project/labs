@@ -194,6 +194,8 @@ also in the ping.
   timeout also covers the read of the streamed body (T19).
 - Read the key when a request starts, not when the module loads, so that a
   key that the user types later is used.
+- The message of an `ApiError` is the raw response. Rethrow it as a short
+  text for its `status`: a rejected key (401, 403), quota (429), or other.
 
 ## Mount
 
@@ -257,9 +259,9 @@ public prefix: `envPrefix` in the Vite config (default `VITE_`),
 `REACT_APP_` for Create React App, `NEXT_PUBLIC_` for Next.js.
 
 Never give the key field the stored key as its value. Keep the field empty,
-and say in its placeholder if a key is stored. A failed Playwright test
-writes the text of the page, also the value of a password field, to
-`test-results/` (T15).
+and say in its placeholder if a key is stored. Give it a visible label and a
+control that removes the key. A failed Playwright test writes the text of the
+page, also the value of a password field, to `test-results/` (T15).
 
 The record run of Flow test reads the key from the environment. Check, with
 the key in `GEMINI_API_KEY`, after each recording and before your last
