@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {useState} from 'react';
+
 const keyName = 'a2ui-gemini-key';
 
 export const storedKey = () => localStorage.getItem(keyName) ?? '';
@@ -19,15 +21,31 @@ export const storedKey = () => localStorage.getItem(keyName) ?? '';
 export const KeyLink = () => <a href="#settings">Add a Gemini key</a>;
 
 export function Settings() {
+  const [stored, setStored] = useState(Boolean(storedKey()));
   return (
     <section aria-label="Settings">
-      {/* Never give this field the stored key: a test runner's failure snapshot copies the page's text to disk. */}
-      <input
-        type="password"
-        aria-label="Gemini key"
-        placeholder={storedKey() ? 'A key is stored' : 'Gemini key'}
-        onChange={event => localStorage.setItem(keyName, event.target.value)}
-      />
+      <label>
+        Gemini key{' '}
+        {/* Never give this field the stored key: a test runner's failure snapshot copies the page's text to disk. */}
+        <input
+          type="password"
+          placeholder={stored ? 'A key is stored' : 'Paste your key'}
+          onChange={event => {
+            localStorage.setItem(keyName, event.target.value);
+            setStored(event.target.value !== '');
+          }}
+        />
+      </label>
+      {stored && (
+        <button
+          onClick={() => {
+            localStorage.removeItem(keyName);
+            setStored(false);
+          }}
+        >
+          Remove key
+        </button>
+      )}
     </section>
   );
 }

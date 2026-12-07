@@ -12,13 +12,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {GoogleGenAI, type Content, type Part} from '@google/genai';
+import {ApiError, GoogleGenAI, type Content, type Part} from '@google/genai';
 
 import type {ChatClient, ChatTurn} from './a2ui/session';
 import {readTools} from './tools';
 
 export const modelName = 'gemini-3.6-flash';
 const maxToolRounds = 8;
+
+// The message of an ApiError is the raw body of the response, so the user gets a short text instead.
+const forUser = (error: unknown) =>
+  !(error instanceof ApiError)
+    ? error
+    : new Error(
+        error.status === 401 || error.status === 403
+          ? 'The Gemini key was rejected.'
+          : error.status === 429
+            ? 'The Gemini quota is used up. Try again later.'
+            : `The model is not available (HTTP ${error.status}).`,
+      );
 
 export class GeminiClient implements ChatClient {
   constructor(
@@ -63,7 +75,7 @@ export class GeminiClient implements ChatClient {
           break;
         } catch (error) {
           // The renderer already shows a chunk that was yielded, so a retry would show it twice.
-          if (yielded || attempt >= this.retryWaitsMs.length) throw error;
+          if (yielded || attempt >= this.retryWaitsMs.length) throw forUser(error);
           parts.length = 0;
           await new Promise(resolve => setTimeout(resolve, this.retryWaitsMs[attempt]));
         }

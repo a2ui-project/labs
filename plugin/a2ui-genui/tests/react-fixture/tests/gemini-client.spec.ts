@@ -61,3 +61,19 @@ test('a model that only calls tools stops after a fixed number of rounds', async
   );
   expect(requests).toBe(8);
 });
+
+test('a failed request gives the user a short text, not the raw response', async () => {
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {code: 429, message: 'Resource exhausted.', status: 'RESOURCE_EXHAUSTED'},
+      }),
+      {
+        status: 429,
+        headers: {'content-type': 'application/json'},
+      },
+    );
+  await expect(collect(new GeminiClient(() => 'test-key', []))).rejects.toThrow(
+    /^The Gemini quota is used up\. Try again later\.$/,
+  );
+});

@@ -470,3 +470,20 @@ test('with the system in dark mode, the page of an app with no dark theme stays 
   }));
   expect(state).toEqual({injected: true, color: 'rgb(0, 0, 0)'});
 });
+
+test('settings: the key field never shows the stored key, and the key can be removed', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    window.localStorage.setItem('a2ui-gemini-key', 'stored-key-value'),
+  );
+  await open(page, '#settings');
+  const field = page.getByRole('textbox', {name: 'Gemini key'});
+  await expect(field).toHaveValue('');
+  await expect(field).toHaveAttribute('placeholder', 'A key is stored');
+
+  await page.getByRole('button', {name: 'Remove key'}).click();
+  await expect(field).toHaveAttribute('placeholder', 'Paste your key');
+  await expect(page.getByRole('button', {name: 'Remove key'})).toHaveCount(0);
+  expect(await page.evaluate(() => window.localStorage.getItem('a2ui-gemini-key'))).toBeNull();
+});
