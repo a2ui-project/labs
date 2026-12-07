@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { spawnSync } from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {fileURLToPath} from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const skillSource = path.join(here, '../skills/a2ui-genui');
@@ -44,16 +44,16 @@ export const agents = {
         ...(unsandboxed()
           ? ['--dangerously-bypass-approvals-and-sandbox']
           : [
-            '--sandbox',
-            'workspace-write',
-            // The managed proxy has a domain allow list, and Dart's HTTP client does not use a proxy from the environment.
-            '--disable',
-            'network_proxy',
-            '-c',
-            'sandbox_workspace_write.network_access=true',
-            '-c',
-            `sandbox_workspace_write.writable_roots=${JSON.stringify(cacheRoots())}`,
-          ]),
+              '--sandbox',
+              'workspace-write',
+              // The managed proxy has a domain allow list, and Dart's HTTP client does not use a proxy from the environment.
+              '--disable',
+              'network_proxy',
+              '-c',
+              'sandbox_workspace_write.network_access=true',
+              '-c',
+              `sandbox_workspace_write.writable_roots=${JSON.stringify(cacheRoots())}`,
+            ]),
         ...(process.env.A2UI_EVAL_MODEL ? ['-m', process.env.A2UI_EVAL_MODEL] : []),
         '-o',
         path.join(out, 'last-message.md'),
@@ -92,7 +92,7 @@ ${answers}`;
 }
 
 function sh(command, args, options = {}) {
-  const result = spawnSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 28, ...options });
+  const result = spawnSync(command, args, {encoding: 'utf8', maxBuffer: 1 << 28, ...options});
   // A timeout is a result of the trial, not a failure of the runner.
   if (result.error && result.error.code !== 'ETIMEDOUT') throw result.error;
   return result;
@@ -107,7 +107,7 @@ function must(command, args, options) {
 
 function agentMs(stdout) {
   try {
-    const { duration_ms, duration_api_ms } = JSON.parse(stdout);
+    const {duration_ms, duration_api_ms} = JSON.parse(stdout);
     // After a wait on a background task, duration_ms covers only the last turn. The API time is then the better lower limit.
     return Math.max(duration_ms, duration_api_ms ?? 0);
   } catch {
@@ -116,18 +116,18 @@ function agentMs(stdout) {
 }
 
 export function runConditions(testCase, appRoot, out) {
-  const env = { ...process.env, EVALS_DIR: here };
+  const env = {...process.env, EVALS_DIR: here};
   // Only the key check gets the key, so a flow test that calls the live model fails.
   const noKeys = Object.fromEntries(Object.entries(env).filter(([name]) => !name.endsWith('_KEY')));
-  return testCase.pass_conditions.map(({ id, command }) => {
-    const { status, stdout, stderr } = sh(testCase.shell, ['-c', command], {
+  return testCase.pass_conditions.map(({id, command}) => {
+    const {status, stdout, stderr} = sh(testCase.shell, ['-c', command], {
       cwd: appRoot,
       env: id === 'key_check' ? env : noKeys,
     });
-    if (status === 0) return { id, exit: status };
+    if (status === 0) return {id, exit: status};
     // The tail of a build log hides the cause, so the full output of a failed condition stays in the out-dir.
     fs.writeFileSync(path.join(out, `${id}.log`), stdout + stderr);
-    return { id, exit: status, tail: (stdout + stderr).slice(-600) };
+    return {id, exit: status, tail: (stdout + stderr).slice(-600)};
   });
 }
 
@@ -160,13 +160,13 @@ function main() {
     if (fs.existsSync(clone)) throw new Error(`${clone} exists. Use a new out-dir for each trial.`);
 
     const agentVersion = must(...agent.version);
-    fs.mkdirSync(clone, { recursive: true });
-    must('git', ['init', '-q'], { cwd: clone });
+    fs.mkdirSync(clone, {recursive: true});
+    must('git', ['init', '-q'], {cwd: clone});
     must('git', ['fetch', '-q', '--depth', '1', testCase.app.repository, testCase.app.commit], {
       cwd: clone,
     });
-    must('git', ['checkout', '-q', 'FETCH_HEAD'], { cwd: clone });
-    fs.cpSync(skillSource, skillDir, { recursive: true });
+    must('git', ['checkout', '-q', 'FETCH_HEAD'], {cwd: clone});
+    fs.cpSync(skillSource, skillDir, {recursive: true});
     // Step 0 of the skill stops on a dirty tree, so git must not see the installed skill.
     fs.appendFileSync(path.join(clone, '.git/info/exclude'), `/${agent.skillDir.split('/')[0]}/\n`);
 
@@ -230,7 +230,7 @@ function main() {
     out,
   );
   const conditions = testCase.pass_conditions.map(
-    ({ id }) => ran.find(c => c.id === id) ?? { id, exit: 1, tail: 'The agent wrote no blueprint.' },
+    ({id}) => ran.find(c => c.id === id) ?? {id, exit: 1, tail: 'The agent wrote no blueprint.'},
   );
   const logHoldsKey = fs.readdirSync(out).some(name => {
     const file = path.join(out, name);
@@ -239,9 +239,9 @@ function main() {
       fs.readFileSync(file, 'utf8').includes(process.env.GEMINI_API_KEY)
     );
   });
-  conditions.push({ id: 'agent_output_has_no_key', exit: logHoldsKey ? 1 : 0 });
+  conditions.push({id: 'agent_output_has_no_key', exit: logHoldsKey ? 1 : 0});
 
-  result = { ...result, conditions, pass: conditions.every(c => c.exit === 0) };
+  result = {...result, conditions, pass: conditions.every(c => c.exit === 0)};
   fs.writeFileSync(resultFile, JSON.stringify(result, null, 2) + '\n');
   console.log(
     `${result.case} ${result.agent}: ${result.invalid ? `INVALID (${result.invalid})` : result.pass ? 'PASS' : 'FAIL'} in ${result.minutes} min`,
