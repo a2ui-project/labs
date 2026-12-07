@@ -19,7 +19,7 @@ import {existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'n
 import {resolve} from 'node:path';
 import {MessageProcessor} from '@a2ui/web_core/v0_9';
 import {basicCatalog as v1BasicCatalog} from '@a2ui/web_core/v1_0';
-import {chartsSchemaCatalog, statusSchemaCatalog} from '@sideshow/renderer';
+import {chartsSchemaCatalog, sideshowSchemaCatalog} from '@sideshow/renderer';
 import {ExpressWorker} from '../src/express-worker.js';
 import {TemplateRegistry} from '../src/template-registry.js';
 import {mergeRootDataUpdates} from '../src/tools/render.js';
@@ -30,7 +30,7 @@ const TEMPLATES_DIR = resolve(REPO_ROOT, 'plugin', 'skills', 'sideshow', 'templa
 const FIXTURES_DIR = resolve(__dirname, 'fixtures', 'templates');
 const CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'basic', 'catalog.json');
 const CHARTS_CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'charts', 'catalog.json');
-const STATUS_CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'status', 'catalog.json');
+const STATUS_CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'sideshow', 'catalog.json');
 const WORKER = resolve(__dirname, '..', 'python', 'express_worker.py');
 
 const pythonBin = process.env.SIDESHOW_PYTHON;
@@ -97,7 +97,7 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
 
     function validate(messages: unknown[]): void {
       const processor = new MessageProcessor(
-        [v1BasicCatalog as any, chartsSchemaCatalog as any, statusSchemaCatalog as any],
+        [v1BasicCatalog as any, chartsSchemaCatalog as any, sideshowSchemaCatalog as any],
         () => {},
         {
           validationConfig: {

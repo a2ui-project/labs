@@ -20,7 +20,7 @@ import {Context} from '@a2ui/lit';
 import '@a2ui/lit';
 import '@a2ui/lit/v0_9';
 import './charts-catalog.js';
-import './status-catalog.js';
+import './sideshow-catalog.js';
 import {renderRichMarkdown} from './markdown-renderer.js';
 import {installIconSvgRenderer, installRichTextVariantRenderer} from './icon-paths.js';
 import {installButtonStateRenderer} from './button-state.js';

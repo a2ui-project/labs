@@ -21,7 +21,7 @@ import {join, resolve} from 'node:path';
 import {spawn} from 'node:child_process';
 import {MessageProcessor} from '@a2ui/web_core/v0_9';
 import {basicCatalog as v1BasicCatalog} from '@a2ui/web_core/v1_0';
-import {chartsSchemaCatalog, statusSchemaCatalog} from '@sideshow/renderer';
+import {chartsSchemaCatalog, sideshowSchemaCatalog} from '@sideshow/renderer';
 import {
   ExpressWorker,
   ExpressWorkerError,
@@ -50,7 +50,7 @@ const STATUS_CATALOG = resolve(
   '..',
   'catalogs',
   'v1_0',
-  'status',
+  'sideshow',
   'catalog.json',
 );
 
@@ -266,7 +266,7 @@ describe.skipIf(!realPython && !agentSdkPath)('ExpressWorker (real Python SDK)',
       const normalizedMessages = await worker.compile(dsl, 'real', 'v1.0');
       expect((normalizedMessages[0] as any).version).toBe('1.0');
       const processor = new MessageProcessor(
-        [v1BasicCatalog as any, chartsSchemaCatalog as any, statusSchemaCatalog as any],
+        [v1BasicCatalog as any, chartsSchemaCatalog as any, sideshowSchemaCatalog as any],
         () => {},
         {
           validationConfig: {allowUnknownElements: false},

@@ -45,7 +45,7 @@
         {
           "id": "overall_bar",
           "component": "ProgressBar",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "value": {
             "@path": "/overall/score"
           },
@@ -112,7 +112,7 @@
         {
           "id": "score_row_badge",
           "component": "Badge",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "text": {
             "@call": "formatString",
             "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
@@ -127,7 +127,7 @@
         {
           "id": "score_row_bar",
           "component": "ProgressBar",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "max": {
             "@path": "max"
           },
@@ -145,7 +145,7 @@
         {
           "id": "score_row_rationale",
           "component": "Collapsible",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "title": "Rationale",
           "child": "score_row_rationale_text"
         },

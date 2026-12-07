@@ -34,7 +34,7 @@
         {
           "id": "board_progress",
           "component": "ProgressBar",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "items": {
             "@path": "/items"
           },
@@ -97,7 +97,7 @@
         {
           "id": "board_row_badge",
           "component": "Badge",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "text": {
             "@path": "status"
           },

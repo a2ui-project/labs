@@ -35,8 +35,9 @@ import {basicCatalog as v09BasicCatalog} from '@a2ui/web_core/v0_9';
 /** Canonical catalog URI for the A2UI v1.0 Charts Component Catalog. */
 export const CHARTS_CATALOG_ID = 'https://a2ui.org/specification/v1_0/catalogs/charts/catalog.json';
 
-/** Canonical catalog URI for the A2UI v1.0 Status Component Catalog. */
-export const STATUS_CATALOG_ID = 'https://a2ui.org/specification/v1_0/catalogs/status/catalog.json';
+/** Canonical catalog URI for the A2UI v1.0 Sideshow Component Catalog. */
+export const SIDESHOW_CATALOG_ID =
+  'https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json';
 
 /** Allowed semantic tone values for `Badge` and `ProgressBar` segments. */
 export const STATUS_TONES = ['neutral', 'info', 'active', 'success', 'warning', 'danger'] as const;
@@ -164,6 +165,8 @@ export const TableApi = {
       dense: DynamicBooleanSchema.optional(),
       selected: DynamicNumberSchema.optional(),
       action: ActionSchema.optional(),
+      filterQuery: DynamicStringSchema.optional(),
+      filterTones: DynamicStringListSchema.optional(),
       weight: z.number().optional(),
       accessibility: AccessibilityAttributesSchema.optional(),
     })
@@ -239,11 +242,188 @@ export const ChoiceCardsApi = {
     .strict(),
 } satisfies ComponentApi;
 
-/** Headless A2UI v1.0 Status Catalog for server-side validation and fallback prompt generation. */
-export const statusSchemaCatalog = new Catalog(
-  STATUS_CATALOG_ID,
+const DiffLineSchema = z
+  .object({
+    kind: z.enum(['context', 'add', 'del']),
+    oldLine: z.number().optional(),
+    newLine: z.number().optional(),
+    text: z.string(),
+  })
+  .strict();
+
+const DiffHunkSchema = z
+  .object({
+    header: z.string(),
+    lines: z.array(DiffLineSchema),
+  })
+  .strict();
+
+const DynamicDiffHunkListSchema = z
+  .union([z.array(DiffHunkSchema), DataBindingSchema, FunctionCallSchema])
+  .describe('REF:#/$defs/DynamicDiffHunkList|Structured diff hunks.');
+
+/** Headless ComponentApi definition for `CodeDiff` in the A2UI v1.0 Sideshow Catalog. */
+export const CodeDiffApi = {
+  name: 'CodeDiff',
+  schema: z
+    .object({
+      path: DynamicStringSchema,
+      hunks: DynamicDiffHunkListSchema.optional(),
+      unified: DynamicStringSchema.optional(),
+      language: DynamicStringSchema.optional(),
+      view: z.enum(['unified', 'split']).optional(),
+      maxHeight: DynamicNumberSchema.optional(),
+      selectedHunks: DynamicStringListSchema.optional(),
+      action: ActionSchema.optional(),
+      weight: z.number().optional(),
+      accessibility: AccessibilityAttributesSchema.optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+/** Headless ComponentApi definition for `CodeBlock` in the A2UI v1.0 Sideshow Catalog. */
+export const CodeBlockApi = {
+  name: 'CodeBlock',
+  schema: z
+    .object({
+      code: DynamicStringSchema,
+      language: DynamicStringSchema.optional(),
+      title: DynamicStringSchema.optional(),
+      showLineNumbers: DynamicBooleanSchema.optional(),
+      copyable: DynamicBooleanSchema.optional(),
+      maxHeight: DynamicNumberSchema.optional(),
+      weight: z.number().optional(),
+      accessibility: AccessibilityAttributesSchema.optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+const LogEntrySchema = z
+  .object({
+    timestamp: DynamicStringSchema.optional(),
+    level: DynamicStringSchema.optional(),
+    tone: DynamicStatusToneSchema.optional(),
+    message: DynamicStringSchema,
+    detail: DynamicStringSchema.optional(),
+  })
+  .strict();
+
+const DynamicLogEntryListSchema = z
+  .union([z.array(LogEntrySchema), DataBindingSchema, FunctionCallSchema])
+  .describe('REF:#/$defs/DynamicLogEntryList|Log entries.');
+
+/** Headless ComponentApi definition for `LogViewer` in the A2UI v1.0 Sideshow Catalog. */
+export const LogViewerApi = {
+  name: 'LogViewer',
+  schema: z
+    .object({
+      entries: DynamicLogEntryListSchema,
+      filterQuery: DynamicStringSchema.optional(),
+      filterTones: DynamicStringListSchema.optional(),
+      searchable: DynamicBooleanSchema.optional(),
+      maxHeight: DynamicNumberSchema.optional(),
+      emptyText: DynamicStringSchema.optional(),
+      weight: z.number().optional(),
+      accessibility: AccessibilityAttributesSchema.optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+const TreeNodeSchema: z.ZodType<any> = z.lazy(() =>
+  z
+    .object({
+      id: z.string(),
+      label: DynamicStringSchema,
+      icon: DynamicStringSchema.optional(),
+      badge: DynamicStringSchema.optional(),
+      tone: DynamicStatusToneSchema.optional(),
+      meta: DynamicStringSchema.optional(),
+      children: z.array(TreeNodeSchema).optional(),
+    })
+    .strict(),
+);
+
+const DynamicTreeNodeListSchema = z
+  .union([z.array(TreeNodeSchema), DataBindingSchema, FunctionCallSchema])
+  .describe('REF:#/$defs/DynamicTreeNodeList|Tree nodes.');
+
+/** Headless ComponentApi definition for `TreeView` in the A2UI v1.0 Sideshow Catalog. */
+export const TreeViewApi = {
+  name: 'TreeView',
+  schema: z
+    .object({
+      nodes: DynamicTreeNodeListSchema,
+      selectable: DynamicBooleanSchema.optional(),
+      selected: DynamicStringListSchema.optional(),
+      expanded: DynamicStringListSchema.optional(),
+      maxDepth: DynamicNumberSchema.optional(),
+      weight: z.number().optional(),
+      accessibility: AccessibilityAttributesSchema.optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+const KeyValueItemSchema = z
+  .object({
+    label: DynamicStringSchema,
+    value: DynamicStringSchema,
+    delta: DynamicStringSchema.optional(),
+    tone: DynamicStatusToneSchema.optional(),
+    icon: DynamicStringSchema.optional(),
+  })
+  .strict();
+
+const DynamicKeyValueListSchema = z
+  .union([z.array(KeyValueItemSchema), DataBindingSchema, FunctionCallSchema])
+  .describe('REF:#/$defs/DynamicKeyValueList|Key-value items.');
+
+/** Headless ComponentApi definition for `KeyValueList` in the A2UI v1.0 Sideshow Catalog. */
+export const KeyValueListApi = {
+  name: 'KeyValueList',
+  schema: z
+    .object({
+      items: DynamicKeyValueListSchema,
+      layout: z.enum(['grid', 'strip', 'stacked']).optional(),
+      columns: DynamicNumberSchema.optional(),
+      weight: z.number().optional(),
+      accessibility: AccessibilityAttributesSchema.optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+/** Headless ComponentApi definition for `FilterBar` in the A2UI v1.0 Sideshow Catalog. */
+export const FilterBarApi = {
+  name: 'FilterBar',
+  schema: z
+    .object({
+      query: DynamicStringSchema,
+      activeTones: DynamicStringListSchema.optional(),
+      placeholder: DynamicStringSchema.optional(),
+      tones: z.array(z.enum(STATUS_TONES)).optional(),
+      weight: z.number().optional(),
+      accessibility: AccessibilityAttributesSchema.optional(),
+    })
+    .strict(),
+} satisfies ComponentApi;
+
+/** Headless A2UI v1.0 Sideshow Catalog for server-side validation and fallback prompt generation. */
+export const sideshowSchemaCatalog = new Catalog(
+  SIDESHOW_CATALOG_ID,
   '1.0',
-  [BadgeApi, ProgressBarApi, CollapsibleApi, TableApi, StepperApi, ChoiceCardsApi],
+  [
+    BadgeApi,
+    ProgressBarApi,
+    CollapsibleApi,
+    TableApi,
+    StepperApi,
+    ChoiceCardsApi,
+    CodeDiffApi,
+    CodeBlockApi,
+    LogViewerApi,
+    TreeViewApi,
+    KeyValueListApi,
+    FilterBarApi,
+  ],
   [],
 );
 
@@ -292,6 +472,8 @@ export const ChartApi = {
       showGrid: DynamicBooleanSchema.optional(),
       selected: DynamicValueSchema.optional(),
       action: ActionSchema.optional(),
+      filterQuery: DynamicStringSchema.optional(),
+      filterTones: DynamicStringListSchema.optional(),
       weight: z.number().optional(),
       accessibility: AccessibilityAttributesSchema.optional(),
     })
@@ -315,13 +497,13 @@ export class CatalogRegistry {
     this.defaultCatalogId = v1BasicCatalog.id || 'v1_0/basic';
     this.register(v1BasicCatalog as unknown as Catalog<any>);
     this.register(chartsSchemaCatalog as unknown as Catalog<any>);
-    this.register(statusSchemaCatalog as unknown as Catalog<any>);
+    this.register(sideshowSchemaCatalog as unknown as Catalog<any>);
 
     this.registerAlias(v1BasicCatalog as unknown as Catalog<any>, 'v1_0/basic');
     this.registerAlias(chartsSchemaCatalog as unknown as Catalog<any>, 'charts');
     this.registerAlias(chartsSchemaCatalog as unknown as Catalog<any>, 'v1_0/charts');
-    this.registerAlias(statusSchemaCatalog as unknown as Catalog<any>, 'status');
-    this.registerAlias(statusSchemaCatalog as unknown as Catalog<any>, 'v1_0/status');
+    this.registerAlias(sideshowSchemaCatalog as unknown as Catalog<any>, 'sideshow');
+    this.registerAlias(sideshowSchemaCatalog as unknown as Catalog<any>, 'v1_0/sideshow');
 
     // Retain v0.9 basicCatalog and aliases for backward compatibility
     const v09Id =

@@ -71,7 +71,7 @@ export function createExpressWorkerFromEnv(): ExpressWorker | undefined {
       : [
           path.join(dist, 'catalogs', 'v1_0', 'basic', 'catalog.json'),
           path.join(dist, 'catalogs', 'v1_0', 'charts', 'catalog.json'),
-          path.join(dist, 'catalogs', 'v1_0', 'status', 'catalog.json'),
+          path.join(dist, 'catalogs', 'v1_0', 'sideshow', 'catalog.json'),
         ],
     defaultVersion: envValue('SIDESHOW_PROTOCOL_VERSION') ?? '1.0',
   });

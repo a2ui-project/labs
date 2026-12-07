@@ -684,7 +684,7 @@ const STATUS_CATALOG = resolve(
   '..',
   'catalogs',
   'v1_0',
-  'status',
+  'sideshow',
   'catalog.json',
 );
 const realPython = process.env.SIDESHOW_PYTHON;
@@ -717,7 +717,7 @@ describe.skipIf(!realPython && !agentSdkPath)(
         const table = components.find(c => c.component === 'Table');
         expect(table).toMatchObject({
           id: 't',
-          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/status/catalog.json',
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json',
           columns: [{key: 'name', label: 'Name'}],
           rows: {'@path': '/rows'},
         });
@@ -769,7 +769,7 @@ describe.skipIf(!realPython && !agentSdkPath)(
         expect(stepper).toMatchObject({
           id: 's',
           component: 'Stepper',
-          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/status/catalog.json',
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json',
           steps: {'@path': '/steps'},
           current: {'@path': '/cur'},
         });
@@ -828,7 +828,7 @@ describe.skipIf(!realPython && !agentSdkPath)(
         >;
         expect(components.find(c => c.id === 'cards')).toMatchObject({
           component: 'ChoiceCards',
-          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/status/catalog.json',
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json',
           options: {'@path': '/q1/options'},
           value: {'@path': '/q1/choice'},
         });

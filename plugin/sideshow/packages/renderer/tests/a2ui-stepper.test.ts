@@ -18,7 +18,7 @@ import {describe, it, expect, beforeEach, afterEach} from 'vitest';
 import {
   SideshowView,
   createProcessor,
-  STATUS_CATALOG_ID,
+  SIDESHOW_CATALOG_ID,
   StepperApi,
   StepperStepSchema,
   normalizeStepperSteps,
@@ -48,7 +48,7 @@ function stepperMessages(surfaceId: string, opts: StepperSurfaceOptions) {
   const stepper: Record<string, unknown> = {
     id: 'life',
     component: 'Stepper',
-    catalogId: STATUS_CATALOG_ID,
+    catalogId: SIDESHOW_CATALOG_ID,
     steps: {'@path': '/steps'},
     current: {'@path': '/cur'},
   };

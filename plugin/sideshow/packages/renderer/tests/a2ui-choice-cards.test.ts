@@ -18,7 +18,7 @@ import {describe, it, expect, beforeEach, afterEach} from 'vitest';
 import {
   SideshowView,
   createProcessor,
-  STATUS_CATALOG_ID,
+  SIDESHOW_CATALOG_ID,
   ChoiceCardsApi,
   ChoiceCardOptionSchema,
   normalizeChoiceCardOptions,
@@ -53,7 +53,7 @@ function choiceCardsMessages(surfaceId: string, opts: ChoiceCardsSurfaceOptions)
   const cards: Record<string, unknown> = {
     id: 'cards',
     component: 'ChoiceCards',
-    catalogId: STATUS_CATALOG_ID,
+    catalogId: SIDESHOW_CATALOG_ID,
     options: {'@path': '/options'},
     value: {'@path': '/choice'},
   };

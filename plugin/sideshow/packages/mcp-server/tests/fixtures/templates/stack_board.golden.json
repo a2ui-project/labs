@@ -48,7 +48,7 @@
         {
           "id": "stack_status",
           "component": "Badge",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "text": {
             "@path": "/status"
           },
@@ -71,7 +71,7 @@
         {
           "id": "stack_progress",
           "component": "ProgressBar",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "items": {
             "@path": "/items"
           }
@@ -129,7 +129,7 @@
         {
           "id": "stack_row_state",
           "component": "Badge",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "text": {
             "@path": "state"
           },
@@ -140,7 +140,7 @@
         {
           "id": "stack_row_ci",
           "component": "Badge",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "text": {
             "@path": "ci"
           },
@@ -151,7 +151,7 @@
         {
           "id": "stack_row_review",
           "component": "Badge",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "text": {
             "@path": "review"
           },
@@ -196,7 +196,7 @@
         {
           "id": "stack_row_steps",
           "component": "Stepper",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "steps": {
             "@path": "/steps"
           },

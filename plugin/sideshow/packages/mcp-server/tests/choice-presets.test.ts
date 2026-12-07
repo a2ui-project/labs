@@ -23,7 +23,7 @@ import {createServer} from '../src/server.js';
 import {handleRenderA2ui} from '../src/tools/render.js';
 
 const BASIC = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
-const STATUS = 'https://a2ui.org/specification/v1_0/catalogs/status/catalog.json';
+const STATUS = 'https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json';
 
 const BUCKET_OPTIONS = [
   {label: 'Must-Have', value: 'p0'},
