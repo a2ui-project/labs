@@ -371,6 +371,8 @@ def test_preflight_install_hooks_allows_confined_pubspec_path(
             APACHE_PY_HEADER
             + "name: demo_app\n"
             "dependencies:\n"
+            "  path: ^1.8.0\n"
+            "  git: ^1.0.0\n"
             "  demo_renderer:\n"
             "    path: ../../renderers/flutter\n"
         ),

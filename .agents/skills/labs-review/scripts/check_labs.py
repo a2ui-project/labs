@@ -1050,7 +1050,7 @@ def _check_pubspec_hooks(ctx: ScanContext, rel_path: str, text: str) -> list[Fin
                 "dependency_overrides:",
             )
             continue
-        if not in_deps:
+        if not in_deps or indent <= 2:
             continue
         if re.match(r"^(?:git|hosted)\s*:", stripped):
             findings.append(
