@@ -43,6 +43,7 @@ export {
   type SurfaceChangedDetail,
   type SurfaceSubmissionChangedDetail,
   type SurfaceDismissedDetail,
+  type LayoutChangedDetail,
   type A2uiLinkClickDetail,
 } from './sideshow-view.js';
 export {openLink, type LinkRouterDeps, type LinkRouteResult} from './link-router.js';

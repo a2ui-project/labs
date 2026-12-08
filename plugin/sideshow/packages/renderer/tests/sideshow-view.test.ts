@@ -19,8 +19,10 @@ import '../src/sideshow-view.js';
 import {
   SideshowView,
   SurfaceChangedDetail,
+  type LayoutChangedDetail,
   type A2uiLinkClickDetail,
 } from '../src/sideshow-view.js';
+import {DEFAULT_PANE_LAYOUT, type PaneLayout} from '@sideshow/protocol';
 import {ICON_SVG_PATHS, resolveIconSvgPath} from '../src/icon-paths.js';
 import {createProcessor} from '../src/processor.js';
 
@@ -50,7 +52,10 @@ describe('SideshowView', () => {
   it('renders an error card for a failed surface beside live ones and removes it on click', async () => {
     const processor = createProcessor();
     processor.processMessages([
-      {version: 'v0.9', createSurface: {surfaceId: 'live', catalogId: 'basic'}},
+      {
+        version: 'v0.9',
+        createSurface: {surfaceId: 'live', catalogId: 'basic'},
+      },
     ]);
     element.processor = processor;
     element.dismissibleSurfaces = true;
@@ -593,20 +598,34 @@ describe('SideshowView', () => {
           updateComponents: {
             surfaceId: 'surfLinks',
             components: [
-              {id: 'root', component: 'Column', children: ['web_txt', 'file_txt', 'link_btn']},
+              {
+                id: 'root',
+                component: 'Column',
+                children: ['web_txt', 'file_txt', 'link_btn'],
+              },
               {
                 id: 'web_txt',
                 component: 'Text',
                 text: 'See [PR 3339](https://github.com/a2ui-project/a2ui/pull/3339).',
               },
-              {id: 'file_txt', component: 'Text', text: 'Open [notes](file:///tmp/a.md).'},
-              {id: 'btn_txt', component: 'Text', text: '[docs](https://example.com/docs)'},
+              {
+                id: 'file_txt',
+                component: 'Text',
+                text: 'Open [notes](file:///tmp/a.md).',
+              },
+              {
+                id: 'btn_txt',
+                component: 'Text',
+                text: '[docs](https://example.com/docs)',
+              },
               {
                 id: 'link_btn',
                 component: 'Button',
                 variant: 'borderless',
                 child: 'btn_txt',
-                action: {event: {name: 'inspect', context: {_oneShot: false}}},
+                action: {
+                  event: {name: 'inspect', context: {_oneShot: false}},
+                },
               },
             ],
           },
@@ -786,6 +805,396 @@ describe('SideshowView', () => {
       const linkEvt = click(anchor);
       expect(linkEvt.defaultPrevented).toBe(true);
       expect(linkEvents).toHaveLength(1);
+    });
+  });
+
+  describe('Adaptive Surface Deck chrome (manageableSurfaces)', () => {
+    const V1_BASIC_CATALOG = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
+
+    function makeLayout(patch: Partial<PaneLayout> = {}): PaneLayout {
+      return {
+        ...DEFAULT_PANE_LAYOUT,
+        order: [...DEFAULT_PANE_LAYOUT.order],
+        pinned: [...DEFAULT_PANE_LAYOUT.pinned],
+        collapsed: [...DEFAULT_PANE_LAYOUT.collapsed],
+        ...patch,
+      };
+    }
+
+    function createV1TitleSurface(
+      processor: ReturnType<typeof createProcessor>,
+      surfaceId: string,
+      title: string,
+    ): void {
+      processor.processMessages([
+        {
+          version: '1.0',
+          createSurface: {
+            surfaceId,
+            catalogId: V1_BASIC_CATALOG,
+            components: [
+              {
+                id: 'root',
+                component: 'Column',
+                catalogId: V1_BASIC_CATALOG,
+                children: ['hdr'],
+              },
+              {
+                id: 'hdr',
+                component: 'Text',
+                catalogId: V1_BASIC_CATALOG,
+                text: {'@path': '/title'},
+              },
+            ],
+            dataModel: {title},
+          },
+        } as any,
+      ]);
+    }
+
+    function createV09Surface(
+      processor: ReturnType<typeof createProcessor>,
+      surfaceId: string,
+      components: Array<Record<string, unknown>>,
+    ): void {
+      processor.processMessages([
+        {version: 'v0.9', createSurface: {surfaceId, catalogId: 'basic'}},
+        {version: 'v0.9', updateComponents: {surfaceId, components}},
+      ]);
+    }
+
+    it('renders zero deck chrome when manageableSurfaces is false (default)', async () => {
+      const processor = createProcessor();
+      createV1TitleSurface(processor, 's1', '### First');
+      createV1TitleSurface(processor, 's2', '### Second');
+
+      element.processor = processor;
+      element.layout = makeLayout({
+        viewMode: 'tabs',
+        activeSurfaceId: 's2',
+        pinned: ['s2'],
+        collapsed: ['s1'],
+      });
+      await element.updateComplete;
+
+      expect(element.manageableSurfaces).toBe(false);
+      expect(element.getVisibleSurfaceCount()).toBe(2);
+      expect(element.shadowRoot!.querySelector('.a2ui-surface-bar')).toBeNull();
+      expect(element.shadowRoot!.querySelector('.a2ui-deck-tabs')).toBeNull();
+      const wrappers = Array.from(element.shadowRoot!.querySelectorAll('.a2ui-surface-wrapper'));
+      expect(wrappers.map(w => w.getAttribute('data-surface-id'))).toEqual(['s1', 's2']);
+      expect(wrappers.every(w => !(w as HTMLElement).hidden)).toBe(true);
+    });
+
+    it('includes display: none !important CSS for [hidden] wrappers and a2ui-surface', () => {
+      const cssText = SideshowView.styles.map(s => s.cssText).join('\n');
+      expect(cssText).toMatch(
+        /\.a2ui-surface-wrapper\[hidden\],\s*a2ui-surface\[hidden\]\s*\{\s*display:\s*none\s*!important;/,
+      );
+    });
+
+    it('derives titles from v1.0 $/title dynamic bindings, v0.9 h1-h5 headings, truncates at 48 chars, and falls back to surfaceId', async () => {
+      const processor = createProcessor();
+      createV1TitleSurface(processor, 'v1-surf', '### Deploy Pipeline');
+      createV09Surface(processor, 'v09-surf', [
+        {id: 'root', component: 'Column', children: ['cap', 'heading']},
+        {
+          id: 'cap',
+          component: 'Text',
+          variant: 'caption',
+          text: 'Eyebrow caption',
+        },
+        {
+          id: 'heading',
+          component: 'Text',
+          variant: 'h2',
+          text: '## Release Readiness',
+        },
+      ]);
+      createV1TitleSurface(
+        processor,
+        'long-surf',
+        '# This is a very long surface title that definitely exceeds forty eight characters in length',
+      );
+      processor.processMessages([
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 'empty-surf', catalogId: 'basic'},
+        },
+      ]);
+
+      element.manageableSurfaces = true;
+      element.processor = processor;
+      await element.updateComplete;
+
+      const titleOf = (id: string) =>
+        element.shadowRoot!.querySelector(
+          `.a2ui-surface-wrapper[data-surface-id="${id}"] .a2ui-surface-title`,
+        )?.textContent;
+
+      expect(titleOf('v1-surf')).toBe('Deploy Pipeline');
+      expect(titleOf('v09-surf')).toBe('Release Readiness');
+      const longTitle = titleOf('long-surf')!;
+      expect(longTitle.length).toBeLessThanOrEqual(48);
+      expect(longTitle.endsWith('…')).toBe(true);
+      expect(titleOf('empty-surf')).toBe('empty-surf');
+
+      // In-place data update refreshes the derived title when markSurfaceUpdated is called
+      processor.processMessages([
+        {
+          version: '1.0',
+          updateDataModel: {
+            surfaceId: 'v1-surf',
+            path: '/title',
+            value: '### Updated Pipeline',
+          },
+        } as any,
+      ]);
+      element.markSurfaceUpdated('v1-surf');
+      await element.updateComplete;
+      expect(titleOf('v1-surf')).toBe('Updated Pipeline');
+    });
+
+    it('orders pinned surfaces first, respects layout.order, and emits layout-changed on Pin toggle', async () => {
+      const processor = createProcessor();
+      createV1TitleSurface(processor, 'a', '### Alpha');
+      createV1TitleSurface(processor, 'b', '### Beta');
+      createV1TitleSurface(processor, 'c', '### Gamma');
+
+      element.manageableSurfaces = true;
+      element.processor = processor;
+      element.layout = makeLayout({order: ['c', 'a'], pinned: ['b']});
+      await element.updateComplete;
+
+      const renderedIds = () =>
+        Array.from(element.shadowRoot!.querySelectorAll('.a2ui-surface-wrapper')).map(el =>
+          el.getAttribute('data-surface-id'),
+        );
+      // Pinned 'b' first, then unpinned sorted by layout.order ('c', 'a')
+      expect(renderedIds()).toEqual(['b', 'c', 'a']);
+
+      const layoutEvents: PaneLayout[] = [];
+      element.addEventListener('layout-changed', evt => {
+        layoutEvents.push((evt as CustomEvent<LayoutChangedDetail>).detail.layout);
+      });
+
+      // Pin 'a' via its bar Pin button -> moves into pinned section (after 'b' or before by order: 'a' is order index 1, 'b' is Infinity -> 'a', 'b', 'c')
+      const pinBtnA = element.shadowRoot!.querySelector(
+        '[data-surface-id="a"] .a2ui-surface-pin-btn',
+      ) as HTMLButtonElement;
+      pinBtnA.click();
+      await element.updateComplete;
+
+      expect(layoutEvents).toHaveLength(1);
+      expect(layoutEvents[0].pinned).toEqual(['b', 'a']);
+      expect(renderedIds()).toEqual(['a', 'b', 'c']);
+    });
+
+    it('collapses surface in Stack mode while keeping <a2ui-surface> mounted, shows unread dot on markSurfaceUpdated, and clears it on expand', async () => {
+      const processor = createProcessor();
+      createV1TitleSurface(processor, 's1', '### Board');
+      createV1TitleSurface(processor, 's2', '### Form');
+
+      element.manageableSurfaces = true;
+      element.processor = processor;
+      await element.updateComplete;
+
+      const surfaceElBefore = element.shadowRoot!.querySelector(
+        '[data-surface-id="s1"] a2ui-surface',
+      ) as HTMLElement;
+      expect(surfaceElBefore.hidden).toBe(false);
+
+      const layoutEvents: PaneLayout[] = [];
+      element.addEventListener('layout-changed', evt => {
+        layoutEvents.push((evt as CustomEvent<LayoutChangedDetail>).detail.layout);
+      });
+
+      const collapseBtn = element.shadowRoot!.querySelector(
+        '[data-surface-id="s1"] .a2ui-surface-collapse-btn',
+      ) as HTMLButtonElement;
+      collapseBtn.click();
+      await element.updateComplete;
+
+      expect(layoutEvents).toHaveLength(1);
+      expect(layoutEvents[0].collapsed).toEqual(['s1']);
+      const surfaceElCollapsed = element.shadowRoot!.querySelector(
+        '[data-surface-id="s1"] a2ui-surface',
+      ) as HTMLElement;
+      expect(surfaceElCollapsed).toBe(surfaceElBefore);
+      expect(surfaceElCollapsed.hidden).toBe(true);
+      expect(
+        element.shadowRoot!.querySelector('[data-surface-id="s1"] .a2ui-unread-dot'),
+      ).toBeNull();
+
+      // Background update on collapsed surface triggers unread dot; expanded s2 does not
+      element.markSurfaceUpdated('s1');
+      element.markSurfaceUpdated('s2');
+      await element.updateComplete;
+      expect(
+        element.shadowRoot!.querySelector('[data-surface-id="s1"] .a2ui-unread-dot'),
+      ).not.toBeNull();
+      expect(
+        element.shadowRoot!.querySelector('[data-surface-id="s2"] .a2ui-unread-dot'),
+      ).toBeNull();
+
+      // Expanding clears the unread dot and restores visibility
+      collapseBtn.click();
+      await element.updateComplete;
+      expect(surfaceElCollapsed.hidden).toBe(false);
+      expect(
+        element.shadowRoot!.querySelector('[data-surface-id="s1"] .a2ui-unread-dot'),
+      ).toBeNull();
+    });
+
+    it('renders Tabs mode with pinned tabs first, preserves inactive wrappers with [hidden], shows unread dot, and auto-focuses adjacent tab on dismiss/delete', async () => {
+      const processor = createProcessor();
+      createV1TitleSurface(processor, 't1', '### First');
+      createV1TitleSurface(processor, 't2', '### Second');
+      createV1TitleSurface(processor, 't3', '### Third');
+
+      element.manageableSurfaces = true;
+      element.processor = processor;
+      element.layout = makeLayout({
+        viewMode: 'tabs',
+        activeSurfaceId: 't2',
+        pinned: ['t3'],
+      });
+      await element.updateComplete;
+
+      // Tab order: pinned 't3' first (with pin icon), then 't1', 't2'
+      const tabs = Array.from(element.shadowRoot!.querySelectorAll('.a2ui-deck-tab'));
+      expect(tabs.map(t => t.getAttribute('data-surface-id'))).toEqual(['t3', 't1', 't2']);
+      expect(tabs[0].querySelector('.a2ui-deck-pin-icon')).not.toBeNull();
+      expect(tabs[1].querySelector('.a2ui-deck-pin-icon')).toBeNull();
+
+      // Inactive wrappers stay mounted with hidden attribute
+      const w3 = element.shadowRoot!.querySelector(
+        '.a2ui-surface-wrapper[data-surface-id="t3"]',
+      ) as HTMLElement;
+      const w1 = element.shadowRoot!.querySelector(
+        '.a2ui-surface-wrapper[data-surface-id="t1"]',
+      ) as HTMLElement;
+      const w2 = element.shadowRoot!.querySelector(
+        '.a2ui-surface-wrapper[data-surface-id="t2"]',
+      ) as HTMLElement;
+      expect(w3.hidden).toBe(true);
+      expect(w1.hidden).toBe(true);
+      expect(w2.hidden).toBe(false);
+      const t1SurfaceBefore = w1.querySelector('a2ui-surface');
+
+      // Mark unfocused tab 't1' updated -> unread dot appears on its tab
+      element.markSurfaceUpdated('t1');
+      await element.updateComplete;
+      expect(
+        element.shadowRoot!.querySelector('.a2ui-deck-tab[data-surface-id="t1"] .a2ui-unread-dot'),
+      ).not.toBeNull();
+
+      // Clicking tab 't1' focuses it, preserves <a2ui-surface>, and clears unread dot
+      const layoutEvents: PaneLayout[] = [];
+      element.addEventListener('layout-changed', evt => {
+        layoutEvents.push((evt as CustomEvent<LayoutChangedDetail>).detail.layout);
+      });
+      (
+        element.shadowRoot!.querySelector(
+          '.a2ui-deck-tab-btn[data-surface-id="t1"]',
+        ) as HTMLButtonElement
+      ).click();
+      await element.updateComplete;
+
+      expect(layoutEvents[layoutEvents.length - 1].activeSurfaceId).toBe('t1');
+      expect(w1.hidden).toBe(false);
+      expect(w2.hidden).toBe(true);
+      expect(w1.querySelector('a2ui-surface')).toBe(t1SurfaceBefore);
+      expect(
+        element.shadowRoot!.querySelector('.a2ui-deck-tab[data-surface-id="t1"] .a2ui-unread-dot'),
+      ).toBeNull();
+
+      // Dismissing middle active tab 't1' (in ['t3', 't1', 't2']) auto-focuses next tab 't2'
+      const dismissedIds: string[] = [];
+      element.addEventListener('surface-dismissed', evt => {
+        dismissedIds.push((evt as CustomEvent<{surfaceId: string}>).detail.surfaceId);
+      });
+      (
+        element.shadowRoot!.querySelector(
+          '.a2ui-deck-tab[data-surface-id="t1"] .a2ui-deck-tab-close-btn',
+        ) as HTMLButtonElement
+      ).click();
+      await element.updateComplete;
+
+      expect(dismissedIds).toEqual(['t1']);
+      expect(element.layout.activeSurfaceId).toBe('t2');
+      expect(element.getVisibleSurfaceCount()).toBe(2);
+      expect(w2.hidden).toBe(false);
+
+      // Deleting last active tab 't2' (in ['t3', 't2']) via processor auto-focuses previous tab 't3'
+      processor.processMessages([{version: '1.0', deleteSurface: {surfaceId: 't2'}} as any]);
+      await element.updateComplete;
+      expect(element.layout.activeSurfaceId).toBe('t3');
+      expect(element.getVisibleSurfaceCount()).toBe(1);
+      expect(w3.hidden).toBe(false);
+    });
+
+    it('reorders surfaces via keyboard Move Up/Down buttons and drag-and-drop, emitting layout-changed', async () => {
+      const processor = createProcessor();
+      createV1TitleSurface(processor, 'a', '### Alpha');
+      createV1TitleSurface(processor, 'b', '### Beta');
+      createV1TitleSurface(processor, 'c', '### Gamma');
+
+      element.manageableSurfaces = true;
+      element.processor = processor;
+      await element.updateComplete;
+
+      const renderedIds = () =>
+        Array.from(element.shadowRoot!.querySelectorAll('.a2ui-surface-wrapper')).map(el =>
+          el.getAttribute('data-surface-id'),
+        );
+      expect(renderedIds()).toEqual(['a', 'b', 'c']);
+
+      // First item's Up button and last item's Down button are disabled
+      const upA = element.shadowRoot!.querySelector(
+        '[data-surface-id="a"] .a2ui-surface-move-up-btn',
+      ) as HTMLButtonElement;
+      const downC = element.shadowRoot!.querySelector(
+        '[data-surface-id="c"] .a2ui-surface-move-down-btn',
+      ) as HTMLButtonElement;
+      expect(upA.disabled).toBe(true);
+      expect(downC.disabled).toBe(true);
+
+      const layoutEvents: PaneLayout[] = [];
+      element.addEventListener('layout-changed', evt => {
+        layoutEvents.push((evt as CustomEvent<LayoutChangedDetail>).detail.layout);
+      });
+
+      // Click Move Up on 'c' -> ['a', 'c', 'b']
+      const upC = element.shadowRoot!.querySelector(
+        '[data-surface-id="c"] .a2ui-surface-move-up-btn',
+      ) as HTMLButtonElement;
+      upC.click();
+      await element.updateComplete;
+      expect(renderedIds()).toEqual(['a', 'c', 'b']);
+      expect(layoutEvents[0].order).toEqual(['a', 'c', 'b']);
+
+      // Drag 'b' onto 'a' -> ['b', 'a', 'c']
+      const barB = element.shadowRoot!.querySelector(
+        '[data-surface-id="b"] .a2ui-surface-bar',
+      ) as HTMLElement;
+      const wrapperA = element.shadowRoot!.querySelector(
+        '.a2ui-surface-wrapper[data-surface-id="a"]',
+      ) as HTMLElement;
+      barB.dispatchEvent(new Event('dragstart', {bubbles: true}));
+      wrapperA.dispatchEvent(new Event('dragover', {bubbles: true, cancelable: true}));
+      wrapperA.dispatchEvent(new Event('drop', {bubbles: true, cancelable: true}));
+      barB.dispatchEvent(new Event('dragend', {bubbles: true}));
+      await element.updateComplete;
+
+      expect(renderedIds()).toEqual(['b', 'a', 'c']);
+      expect(layoutEvents[1].order).toEqual(['b', 'a', 'c']);
+
+      // Close button inside manageable bar keeps class .a2ui-surface-close-btn
+      const closeBtn = element.shadowRoot!.querySelector(
+        '[data-surface-id="b"] .a2ui-surface-bar .a2ui-surface-close-btn',
+      ) as HTMLButtonElement;
+      expect(closeBtn).not.toBeNull();
     });
   });
 });
