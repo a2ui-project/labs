@@ -22,7 +22,7 @@ import {
   type StoreLine,
   type SurfaceSnapshot,
 } from '@sideshow/protocol';
-import {isStorableSurfaceId, StoreLockError} from '@sideshow/protocol/store-fs';
+import {type CommitOptions, isStorableSurfaceId, StoreLockError} from '@sideshow/protocol/store-fs';
 import {CatalogRegistry} from './catalog-registry.js';
 import {StoreWriter} from './store-writer.js';
 
@@ -164,60 +164,36 @@ export class ConversationState {
     }
   }
 
-  /**
-   * When a batch creates new surface(s), returns deleteSurface messages for any
-   * pre-existing surfaces not referenced in the incoming batch.
-   */
-  private collectStaleSurfaceDeletes(messages: unknown[]): A2uiServerMessage[] {
-    const hasCreateSurface = messages.some(m =>
-      Boolean((m as Record<string, unknown>).createSurface),
-    );
-    if (!hasCreateSurface) return [];
-
-    const batchSurfaceIds = new Set<string>();
-    for (const m of messages) {
-      const sid = getSurfaceId(m as Record<string, unknown>);
-      if (sid) batchSurfaceIds.add(sid);
-    }
-
-    const deletes: A2uiServerMessage[] = [];
-    for (const [existingId, existingSurface] of this.processor.getSurfaces().entries()) {
-      if (!batchSurfaceIds.has(existingId)) {
-        const ver =
-          ((existingSurface as any).protocolVersion ??
-            existingSurface.defaultCatalog?.protocolVersion) === '1.0'
-            ? '1.0'
-            : 'v0.9';
-        deletes.push({
-          version: ver as any,
-          deleteSurface: {surfaceId: existingId},
-        });
+  /** Applies deleteSurface tombstones returned by the store so memory matches disk. */
+  private applyTombstones(lines: StoreLine[]): void {
+    for (const line of lines) {
+      const del = line.message.deleteSurface;
+      if (del) {
+        this.dropSurface(del.surfaceId, line.message.version);
       }
     }
-    return deletes;
   }
 
   /**
    * Applies the batch to the in-memory processor. Returns the messages to
    * commit, or a failure after rolling the processor back from the store.
    */
-  private applyToProcessor(
-    messages: unknown[],
-    clearStaleSurfaces: boolean,
-  ): {valid: A2uiServerMessage[]; surfaceIds: Set<string>} | Failure {
+  private applyToProcessor(messages: unknown[]):
+    | {
+        valid: A2uiServerMessage[];
+        surfaceIds: Set<string>;
+        hasCreateSurface: boolean;
+      }
+    | Failure {
     const valid: A2uiServerMessage[] = [];
     const surfaceIds = new Set<string>();
-    if (clearStaleSurfaces) {
-      for (const delMsg of this.collectStaleSurfaceDeletes(messages)) {
-        this.processor.processMessages([delMsg as any]);
-        valid.push(delMsg);
-      }
-    }
+    let hasCreateSurface = false;
 
     for (let i = 0; i < messages.length; i++) {
       const candidate = normalizeVersion(messages[i] as Record<string, unknown>);
       const sid = getSurfaceId(candidate);
       if (sid) surfaceIds.add(sid);
+      if (candidate.createSurface) hasCreateSurface = true;
       try {
         this.processor.processMessages([candidate as any]);
         valid.push(candidate as A2uiServerMessage);
@@ -227,7 +203,7 @@ export class ConversationState {
         return failure(i, err?.message || String(err));
       }
     }
-    return {valid, surfaceIds};
+    return {valid, surfaceIds, hasCreateSurface};
   }
 
   /**
@@ -235,15 +211,20 @@ export class ConversationState {
    * validation and commit, so fold and lock failures become issues and the
    * processor is rebuilt to match disk.
    */
-  private commit(callId: string, messages: A2uiServerMessage[]): Failure | undefined {
+  private commit(
+    callId: string,
+    messages: A2uiServerMessage[],
+    options?: CommitOptions,
+  ): Failure | undefined {
     let lines: StoreLine[];
     try {
-      lines = this.store.append(this.conversationId, callId, messages);
+      lines = this.store.append(this.conversationId, callId, messages, options);
     } catch (err) {
       if (!(err instanceof FoldError) && !(err instanceof StoreLockError)) throw err;
       this.rebuildProcessor();
       return failure(0, commitFailureMessage(err));
     }
+    this.applyTombstones(lines);
     this.recordCommit(lines);
     return undefined;
   }
@@ -289,11 +270,16 @@ export class ConversationState {
 
     // Step 2: Pick up foreign writes, then apply to the processor with rollback on failure.
     this.syncWithStore();
-    const applied = this.applyToProcessor(messages, options?.clearStaleSurfaces !== false);
+    const applied = this.applyToProcessor(messages);
     if ('ok' in applied) return applied;
 
     // Step 3: All messages verified successfully on the processor — commit to persistent store
-    const commitFailure = this.commit(callId, applied.valid);
+    const clearStaleSurfaces = options?.clearStaleSurfaces !== false;
+    const commitOptions: CommitOptions | undefined =
+      clearStaleSurfaces && applied.hasCreateSurface
+        ? {clearUnpinnedExcept: applied.surfaceIds}
+        : undefined;
+    const commitFailure = this.commit(callId, applied.valid, commitOptions);
     if (commitFailure) return commitFailure;
     return {ok: true, surfaceIds: Array.from(applied.surfaceIds)};
   }

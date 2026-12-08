@@ -129,7 +129,7 @@ export const renderA2uiSchema = {
     .boolean()
     .optional()
     .describe(
-      'When true, existing pane surfaces with other surfaceIds are kept so several surfaces stack in the pane. When false (default), creating a surface clears every other surface from the pane.',
+      'When true, existing pane surfaces with other surfaceIds are kept so several surfaces stack in the pane. When false (default), creating a surface clears unpinned surfaces from the pane while preserving user-pinned surfaces.',
     ),
   mode: z
     .enum(['pane', 'inline'])

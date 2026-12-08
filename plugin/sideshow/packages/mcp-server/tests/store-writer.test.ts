@@ -18,7 +18,13 @@ import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {FoldError, serializeStoreLine, type A2uiServerMessage} from '@sideshow/protocol';
+import {
+  DEFAULT_PANE_LAYOUT,
+  FoldError,
+  serializeStoreLine,
+  type A2uiServerMessage,
+} from '@sideshow/protocol';
+import {SurfaceStore} from '@sideshow/protocol/store-fs';
 import {StoreWriter} from '../src/store-writer.js';
 
 const create = (surfaceId: string): A2uiServerMessage => ({
@@ -183,5 +189,29 @@ describe('StoreWriter', () => {
     expect(existsSync(`${legacy}.migrated`)).toBe(false);
     expect(writer.readAll('conv-1')).toEqual([]);
     expect(() => writer.clear('conv-never')).not.toThrow();
+  });
+
+  it('forwards CommitOptions.clearUnpinnedExcept to SurfaceStore.commit', async () => {
+    writer.append('conv-pin-opt', 'call-1', [create('pinned'), create('unpinned')]);
+    await new SurfaceStore(tempDir).writeLayoutAsync('conv-pin-opt', {
+      ...DEFAULT_PANE_LAYOUT,
+      pinned: ['pinned'],
+    });
+
+    const lines = writer.append('conv-pin-opt', 'call-2', [create('fresh')], {
+      clearUnpinnedExcept: new Set(['fresh']),
+    });
+
+    expect(
+      lines.map(l => l.message.createSurface?.surfaceId ?? l.message.deleteSurface?.surfaceId),
+    ).toEqual(['fresh', 'unpinned']);
+    expect(lines[1].message.deleteSurface).toEqual({surfaceId: 'unpinned'});
+    expect(existsSync(join(writer.getConversationDir('conv-pin-opt'), 'unpinned.jsonl'))).toBe(
+      false,
+    );
+    expect(writer.readAll('conv-pin-opt').map(l => l.message.createSurface?.surfaceId)).toEqual([
+      'pinned',
+      'fresh',
+    ]);
   });
 });

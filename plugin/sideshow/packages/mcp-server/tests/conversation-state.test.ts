@@ -16,7 +16,7 @@
 
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest';
 import {mkdtempSync, rmSync, existsSync} from 'node:fs';
-import {FoldError} from '@sideshow/protocol';
+import {DEFAULT_PANE_LAYOUT, FoldError} from '@sideshow/protocol';
 import {SurfaceStore, StoreLockError} from '@sideshow/protocol/store-fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -442,7 +442,12 @@ describe('ConversationState', () => {
       return append(convId, callId, msgs);
     });
     const result = await state.apply(
-      [{version: 'v0.9', updateDataModel: {surfaceId: 'mine', path: '/x', value: 1}}],
+      [
+        {
+          version: 'v0.9',
+          updateDataModel: {surfaceId: 'mine', path: '/x', value: 1},
+        },
+      ],
       'call-2',
     );
     spy.mockRestore();
@@ -470,7 +475,10 @@ describe('ConversationState', () => {
             components: [{id: 'root', component: 'Text', text: 'v1'}],
           },
         },
-        {version: 'v1.0', updateDataModel: {surfaceId: 'v1-surf', path: '/a', value: 1}},
+        {
+          version: 'v1.0',
+          updateDataModel: {surfaceId: 'v1-surf', path: '/a', value: 1},
+        },
       ],
       'call-1',
     );
@@ -484,5 +492,118 @@ describe('ConversationState', () => {
     expect(surface).toBeDefined();
     expect(surface.componentsModel.get('root')).toBeDefined();
     expect(surface.dataModel.get('/a')).toBe(1);
+  });
+
+  it('preserves pinned surfaces while deleting unpinned surfaces when clearStaleSurfaces is true', async () => {
+    const state = new ConversationState('conv-pin-preserve', catalogs, store);
+    await state.apply([createV09('pinned-surf')], 'call-1');
+    await state.apply([createV09('unpinned-surf')], 'call-2', {
+      clearStaleSurfaces: false,
+    });
+
+    await new SurfaceStore(tempDir).writeLayoutAsync('conv-pin-preserve', {
+      ...DEFAULT_PANE_LAYOUT,
+      pinned: ['pinned-surf'],
+    });
+
+    const appendSpy = vi.spyOn(store, 'append');
+    const result = await state.apply([createV09('replacement-surf')], 'call-3');
+
+    expect(result).toEqual({ok: true, surfaceIds: ['replacement-surf']});
+    expect(appendSpy).toHaveBeenCalledWith(
+      'conv-pin-preserve',
+      'call-3',
+      [
+        expect.objectContaining({
+          createSurface: {surfaceId: 'replacement-surf', catalogId: 'basic'},
+        }),
+      ],
+      {clearUnpinnedExcept: new Set(['replacement-surf'])},
+    );
+    appendSpy.mockRestore();
+
+    expect(state.hasSurface('pinned-surf')).toBe(true);
+    expect(state.hasSurface('replacement-surf')).toBe(true);
+    expect(state.hasSurface('unpinned-surf')).toBe(false);
+    expect(
+      existsSync(join(store.getConversationDir('conv-pin-preserve'), 'unpinned-surf.jsonl')),
+    ).toBe(false);
+    expect(store.readAll('conv-pin-preserve').map(l => l.message.createSurface?.surfaceId)).toEqual(
+      ['pinned-surf', 'replacement-surf'],
+    );
+  });
+
+  it('allows explicit deleteSurface and replace: true to delete or replace a pinned surface', async () => {
+    const state = new ConversationState('conv-pin-explicit', catalogs, store);
+    await state.apply(
+      [
+        createV09('pinned-surf'),
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'pinned-surf',
+            components: [{id: 'root', component: 'Text', text: 'v1'}],
+          },
+        },
+      ],
+      'call-1',
+    );
+
+    const surfaceStore = new SurfaceStore(tempDir);
+    await surfaceStore.writeLayoutAsync('conv-pin-explicit', {
+      ...DEFAULT_PANE_LAYOUT,
+      pinned: ['pinned-surf'],
+    });
+
+    const replaced = await state.apply(
+      [
+        {version: 'v0.9', deleteSurface: {surfaceId: 'pinned-surf'}},
+        createV09('pinned-surf'),
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 'pinned-surf',
+            components: [{id: 'root', component: 'Text', text: 'v2'}],
+          },
+        },
+      ],
+      'call-2',
+    );
+    expect(replaced).toEqual({ok: true, surfaceIds: ['pinned-surf']});
+    expect(state.hasSurface('pinned-surf')).toBe(true);
+    expect(state.getSurfaces().get('pinned-surf').componentsModel.get('root').properties.text).toBe(
+      'v2',
+    );
+    expect(surfaceStore.readLayout('conv-pin-explicit').pinned).toEqual(['pinned-surf']);
+
+    const deleted = await state.apply(
+      [{version: 'v0.9', deleteSurface: {surfaceId: 'pinned-surf'}}],
+      'call-3',
+    );
+    expect(deleted).toEqual({ok: true, surfaceIds: ['pinned-surf']});
+    expect(state.hasSurface('pinned-surf')).toBe(false);
+    expect(store.readAll('conv-pin-explicit')).toEqual([]);
+    expect(surfaceStore.readLayout('conv-pin-explicit').pinned).toEqual([]);
+  });
+
+  it('does not clear other unpinned surfaces on updateDataModel-only batches', async () => {
+    const state = new ConversationState('conv-data-update', catalogs, store);
+    await state.apply([createV09('s1')], 'call-1');
+    await state.apply([createV09('s2')], 'call-2', {
+      clearStaleSurfaces: false,
+    });
+
+    const result = await state.apply(
+      [
+        {
+          version: 'v0.9',
+          updateDataModel: {surfaceId: 's1', path: '/k', value: 42},
+        },
+      ],
+      'call-3',
+    );
+    expect(result).toEqual({ok: true, surfaceIds: ['s1']});
+    expect(state.hasSurface('s1')).toBe(true);
+    expect(state.hasSurface('s2')).toBe(true);
   });
 });
