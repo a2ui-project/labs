@@ -15,17 +15,8 @@
  */
 
 import {join} from 'node:path';
-import {
-  createDefaultPaneLayout,
-  type PaneLayout,
-  parsePaneLayout,
-} from '../pane-layout.js';
-import {
-  conversationDir,
-  SEQ_FILE_NAME,
-  SURFACE_FILE_PATTERN,
-  writeFileAtomic,
-} from './layout.js';
+import {createDefaultPaneLayout, type PaneLayout, parsePaneLayout} from '../pane-layout.js';
+import {conversationDir, SEQ_FILE_NAME, SURFACE_FILE_PATTERN, writeFileAtomic} from './layout.js';
 import {readIfExists} from './store-io.js';
 
 /** File name of the per-conversation user layout metadata file. */
@@ -61,9 +52,7 @@ export function readLayoutFile(dir: string): LayoutFileReadResult {
   try {
     const parsed = parsePaneLayout(JSON.parse(text));
     if (!parsed.valid) {
-      console.warn(
-        `[SurfaceStore] Ignoring invalid or newer ${LAYOUT_FILE_NAME} in ${dir}`,
-      );
+      console.warn(`[SurfaceStore] Ignoring invalid or newer ${LAYOUT_FILE_NAME} in ${dir}`);
     }
     return {
       layout: parsed.layout,

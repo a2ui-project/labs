@@ -15,11 +15,7 @@
  */
 
 import {describe, it, expect} from 'vitest';
-import {
-  DEFAULT_PANE_LAYOUT,
-  MAX_LAYOUT_IDS,
-  parsePaneLayout,
-} from './pane-layout.js';
+import {DEFAULT_PANE_LAYOUT, MAX_LAYOUT_IDS, parsePaneLayout} from './pane-layout.js';
 
 describe('parsePaneLayout', () => {
   it('parses a valid v1 layout, deduplicates IDs, and ignores unknown fields', () => {

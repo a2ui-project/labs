@@ -365,10 +365,12 @@ describe('SurfaceStore', () => {
       });
       expect(lines.some(l => l.message.deleteSurface?.surfaceId === 'old')).toBe(true);
       expect(lines.some(l => l.message.deleteSurface?.surfaceId === 'monitor')).toBe(false);
-      expect(store.readSnapshot(CONV).map(l => l.message.createSurface!.surfaceId).sort()).toEqual([
-        'decision',
-        'monitor',
-      ]);
+      expect(
+        store
+          .readSnapshot(CONV)
+          .map(l => l.message.createSurface!.surfaceId)
+          .sort(),
+      ).toEqual(['decision', 'monitor']);
       const layoutAfterClear = store.readLayout(CONV);
       expect(layoutAfterClear.order).toEqual(['monitor']);
       expect(layoutAfterClear.collapsed).toEqual([]);

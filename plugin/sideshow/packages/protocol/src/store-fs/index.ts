@@ -21,11 +21,7 @@
  */
 export {SurfaceStore} from './surface-store.js';
 export type {CommitOptions} from './surface-store.js';
-export {
-  LAYOUT_FILE_NAME,
-  isWatchedStoreFile,
-  layoutFile,
-} from './pane-layout-io.js';
+export {LAYOUT_FILE_NAME, isWatchedStoreFile, layoutFile} from './pane-layout-io.js';
 export {
   DEFAULT_LOCK_TIMEOUT_MS,
   DEFAULT_STALE_LOCK_MS,

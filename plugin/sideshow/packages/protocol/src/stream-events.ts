@@ -61,7 +61,9 @@ export function formatSseEvent(event: StreamEvent, id?: number | string): string
     output += `data: ${JSON.stringify(event.line)}\n\n`;
   } else if (event.type === STREAM_EVENT_SNAPSHOT) {
     const payload =
-      event.layout !== undefined ? {lines: event.lines, layout: event.layout} : {lines: event.lines};
+      event.layout !== undefined
+        ? {lines: event.lines, layout: event.layout}
+        : {lines: event.lines};
     output += `data: ${JSON.stringify(payload)}\n\n`;
   } else {
     output += `data: {}\n\n`;
