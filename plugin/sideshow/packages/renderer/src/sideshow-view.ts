@@ -1141,24 +1141,20 @@ export class SideshowView extends LitElement {
                 title="${title}"
                 @click=${() => this.handleSelectTab(id)}
               >
-                ${
-                  isPinned
-                    ? html`<span class="a2ui-deck-pin-icon" aria-label="Pinned"
-                        >${renderPinIcon(true)}</span
-                      >`
-                    : nothing
-                }
+                ${isPinned
+                  ? html`<span class="a2ui-deck-pin-icon" aria-label="Pinned"
+                      >${renderPinIcon(true)}</span
+                    >`
+                  : nothing}
                 <span class="a2ui-deck-tab-title">${title}</span>
-                ${
-                  isUnread
-                    ? html`<span
-                        class="a2ui-unread-dot"
-                        data-unread-dot
-                        aria-label="Updated"
-                        title="Updated"
-                      ></span>`
-                    : nothing
-                }
+                ${isUnread
+                  ? html`<span
+                      class="a2ui-unread-dot"
+                      data-unread-dot
+                      aria-label="Updated"
+                      title="Updated"
+                    ></span>`
+                  : nothing}
               </button>
               <button
                 type="button"
@@ -1248,27 +1244,20 @@ export class SideshowView extends LitElement {
         @dragend=${() => this.handleDragEnd()}
       >
         <div class="a2ui-surface-bar-left">
-          ${
-            showReorder
-              ? html`<span
-                  class="a2ui-surface-drag-handle"
-                  title="Drag to reorder"
-                  aria-hidden="true"
-                  >${renderDragIcon()}</span
-                >`
-              : nothing
-          }
+          ${showReorder
+            ? html`<span class="a2ui-surface-drag-handle" title="Drag to reorder" aria-hidden="true"
+                >${renderDragIcon()}</span
+              >`
+            : nothing}
           <span class="a2ui-surface-title" title="${title}">${title}</span>
-          ${
-            showUnread
-              ? html`<span
-                  class="a2ui-unread-dot"
-                  data-unread-dot
-                  aria-label="Updated"
-                  title="Updated"
-                ></span>`
-              : nothing
-          }
+          ${showUnread
+            ? html`<span
+                class="a2ui-unread-dot"
+                data-unread-dot
+                aria-label="Updated"
+                title="Updated"
+              ></span>`
+            : nothing}
         </div>
         <div class="a2ui-surface-bar-actions">
           ${!isTabsMode ? this.renderBarCollapseButton(id, isCollapsed) : nothing}
@@ -1357,30 +1346,21 @@ export class SideshowView extends LitElement {
         @dragleave=${() => this.handleDragLeave(id)}
         @drop=${(e: DragEvent) => this.handleDrop(e, id)}
       >
-        ${
-          this.manageableSurfaces
-            ? this.renderSurfaceBar(
-                id,
-                title,
-                orderedIds,
-                pinnedSet,
-                isCollapsedInStack,
-                isTabsMode,
-              )
-            : useFloatingClose
-              ? html`
-                  <button
-                    type="button"
-                    class="a2ui-surface-close-btn"
-                    title="Dismiss"
-                    aria-label="Dismiss surface"
-                    @click=${() => this.handleCloseSurfaceClick(id)}
-                  >
-                    ✕
-                  </button>
-                `
-              : nothing
-        }
+        ${this.manageableSurfaces
+          ? this.renderSurfaceBar(id, title, orderedIds, pinnedSet, isCollapsedInStack, isTabsMode)
+          : useFloatingClose
+            ? html`
+                <button
+                  type="button"
+                  class="a2ui-surface-close-btn"
+                  title="Dismiss"
+                  aria-label="Dismiss surface"
+                  @click=${() => this.handleCloseSurfaceClick(id)}
+                >
+                  ✕
+                </button>
+              `
+            : nothing}
         <a2ui-surface
           .surface=${surface}
           ?hidden=${isCollapsedInStack}
@@ -1451,11 +1431,9 @@ export class SideshowView extends LitElement {
     const isBusy = pendingList.length > 0;
 
     return html`
-      ${
-        isTabsMode && orderedIds.length > 0
-          ? this.renderDeckTabs(orderedIds, activeId, pinnedSet, titles)
-          : nothing
-      }
+      ${isTabsMode && orderedIds.length > 0
+        ? this.renderDeckTabs(orderedIds, activeId, pinnedSet, titles)
+        : nothing}
       <div
         class="a2ui-surfaces"
         ?data-busy=${isBusy}
