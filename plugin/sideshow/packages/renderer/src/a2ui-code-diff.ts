@@ -256,9 +256,7 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
     void this.controller?.props?.action?.();
   }
 
-  private pairSplitLines(
-    lines: DiffLine[],
-  ): Array<{left?: DiffLine; right?: DiffLine}> {
+  private pairSplitLines(lines: DiffLine[]): Array<{left?: DiffLine; right?: DiffLine}> {
     const rows: Array<{left?: DiffLine; right?: DiffLine}> = [];
     let i = 0;
     while (i < lines.length) {
@@ -293,7 +291,8 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
   override render() {
     const props = this.controller?.props ?? {};
     const hunks = this.resolveHunks();
-    const maxHeight = typeof props.maxHeight === 'number' && props.maxHeight > 0 ? props.maxHeight : 360;
+    const maxHeight =
+      typeof props.maxHeight === 'number' && props.maxHeight > 0 ? props.maxHeight : 360;
     const isSplit = props.view === 'split';
     const selectable = Array.isArray(props.selectedHunks);
     const selected = new Set(Array.isArray(props.selectedHunks) ? props.selectedHunks : []);
@@ -302,7 +301,12 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
     let truncated = 0;
 
     return html`
-      <div class="diff-box" data-view=${isSplit ? 'split' : 'unified'} role="region" aria-label=${props.accessibility?.label || props.path || 'Code diff'}>
+      <div
+        class="diff-box"
+        data-view=${isSplit ? 'split' : 'unified'}
+        role="region"
+        aria-label=${props.accessibility?.label || props.path || 'Code diff'}
+      >
         <div class="diff-header">
           <span>${props.path || '(unnamed file)'}</span>
           ${props.language ? html`<span class="diff-lang">${props.language}</span>` : nothing}
@@ -335,9 +339,13 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
                           row => html`
                             <div class="diff-split-row">
                               <span class="ln">${row.left?.oldLine ?? ''}</span>
-                              <span class="code split-cell" data-kind=${row.left?.kind ?? 'empty'}>${row.left?.text ?? ''}</span>
+                              <span class="code split-cell" data-kind=${row.left?.kind ?? 'empty'}
+                                >${row.left?.text ?? ''}</span
+                              >
                               <span class="ln">${row.right?.newLine ?? ''}</span>
-                              <span class="code split-cell" data-kind=${row.right?.kind ?? 'empty'}>${row.right?.text ?? ''}</span>
+                              <span class="code split-cell" data-kind=${row.right?.kind ?? 'empty'}
+                                >${row.right?.text ?? ''}</span
+                              >
                             </div>
                           `,
                         )
@@ -346,7 +354,13 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
                             <div class="diff-line" data-kind=${line.kind}>
                               <span class="ln">${line.oldLine ?? ''}</span>
                               <span class="ln">${line.newLine ?? ''}</span>
-                              <span class="sigil">${line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}</span>
+                              <span class="sigil"
+                                >${line.kind === 'add'
+                                  ? '+'
+                                  : line.kind === 'del'
+                                    ? '-'
+                                    : ' '}</span
+                              >
                               <span class="code">${line.text}</span>
                             </div>
                           `,
@@ -354,7 +368,9 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
                   `;
                 })}
                 ${truncated > 0
-                  ? html`<div class="truncation">Truncated ${truncated} additional diff line(s) (cap ${MAX_RENDERED_LINES}).</div>`
+                  ? html`<div class="truncation">
+                      Truncated ${truncated} additional diff line(s) (cap ${MAX_RENDERED_LINES}).
+                    </div>`
                   : nothing}
               </div>
             `}

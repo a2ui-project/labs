@@ -48,11 +48,20 @@ const SURFACE_STMT_RE = /^\s*(?:surface|deleteSurface)\s*\(/m;
 
 function peekNonWhitespace(src: string, start: number): string {
   let i = start;
-  while (i < src.length && (src[i] === ' ' || src[i] === '\t' || src[i] === '\n' || src[i] === '\r')) i++;
+  while (
+    i < src.length &&
+    (src[i] === ' ' || src[i] === '\t' || src[i] === '\n' || src[i] === '\r')
+  )
+    i++;
   return i < src.length ? src[i] : '';
 }
 
-function scanStringLiteral(src: string, start: number, prefix: string, inFormatString: boolean): {
+function scanStringLiteral(
+  src: string,
+  start: number,
+  prefix: string,
+  inFormatString: boolean,
+): {
   text: string;
   end: number;
 } {
@@ -161,7 +170,10 @@ export function rewriteBlockSource(body: string, prefix: string): string {
       continue;
     }
     if (ch === ')') {
-      if (formatStringDepths.length > 0 && formatStringDepths[formatStringDepths.length - 1] === parenDepth) {
+      if (
+        formatStringDepths.length > 0 &&
+        formatStringDepths[formatStringDepths.length - 1] === parenDepth
+      ) {
         formatStringDepths.pop();
       }
       parenDepth = Math.max(0, parenDepth - 1);
@@ -237,7 +249,9 @@ function parseSectionData(
     try {
       parsed = JSON.parse(data);
     } catch (err: any) {
-      throw new Error(`Malformed data JSON string in section '${sectionLabel}': ${err?.message || err}`);
+      throw new Error(
+        `Malformed data JSON string in section '${sectionLabel}': ${err?.message || err}`,
+      );
     }
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -291,9 +305,7 @@ export function composeSections(
       prefix = `s${autoCounter++}`;
     }
     if (!SECTION_ID_RE.test(prefix)) {
-      throw new Error(
-        `Invalid section id '${prefix}'. ID must match ^[a-z][a-z0-9_]{0,31}$.`,
-      );
+      throw new Error(`Invalid section id '${prefix}'. ID must match ^[a-z][a-z0-9_]{0,31}$.`);
     }
     if (seenIds.has(prefix)) {
       throw new Error(`Duplicate section id '${prefix}' in \`sections\`.`);

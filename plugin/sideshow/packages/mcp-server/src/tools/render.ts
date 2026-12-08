@@ -30,11 +30,7 @@ import {
   ExpressWorkerUnavailableError,
 } from '../express-worker.js';
 import {checkTemplateData, type TemplateRegistry} from '../template-registry.js';
-import {
-  composeSections,
-  type RenderFooter,
-  type RenderSection,
-} from '../section-composer.js';
+import {composeSections, type RenderFooter, type RenderSection} from '../section-composer.js';
 import {
   checkChoicePresets,
   formatPresetErrors,
@@ -315,7 +311,8 @@ export async function resolveMessages(
   args: RenderA2uiArgs,
   deps: RenderA2uiDeps,
 ): Promise<
-  {messages: unknown[]; authored: 'messages' | 'dsl' | 'template' | 'sections'; notice?: string} | ToolResult
+  | {messages: unknown[]; authored: 'messages' | 'dsl' | 'template' | 'sections'; notice?: string}
+  | ToolResult
 > {
   const rawData = args.data ?? args.dataModel ?? args.dataModelJSON;
   const hasRawData = rawData !== undefined && rawData !== null && rawData !== '';
@@ -438,7 +435,9 @@ export async function resolveMessages(
 
   try {
     const compiled = await deps.worker.compile(source, surfaceId);
-    const notice = hasTemplate ? deps.templates?.deprecationNotice(args.template as string) : undefined;
+    const notice = hasTemplate
+      ? deps.templates?.deprecationNotice(args.template as string)
+      : undefined;
     return {messages: compiled, authored: hasTemplate ? 'template' : 'dsl', notice};
   } catch (err: any) {
     if (err instanceof ExpressWorkerError) {

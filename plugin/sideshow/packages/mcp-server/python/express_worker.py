@@ -223,7 +223,7 @@ def error_payload(
         comp = getattr(exc, "comp_name", None)
         if not comp:
             for name in signatures:
-                if f"'{name}'" in message or f" {name} " in message or message.startswith(f"{name} "):
+                if re.search(r"\b" + re.escape(name) + r"\b", message):
                     comp = name
                     break
         if isinstance(comp, str) and comp in signatures:

@@ -37,10 +37,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "text"
-      ],
+      "required": ["component", "text"],
       "additionalProperties": false
     },
     "ProgressBar": {
@@ -86,9 +83,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component"
-      ],
+      "required": ["component"],
       "additionalProperties": false
     },
     "Collapsible": {
@@ -126,11 +121,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "title",
-        "child"
-      ],
+      "required": ["component", "title", "child"],
       "additionalProperties": false
     },
     "Table": {
@@ -187,11 +178,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "columns",
-        "rows"
-      ],
+      "required": ["component", "columns", "rows"],
       "additionalProperties": false
     },
     "Stepper": {
@@ -215,10 +202,7 @@
         },
         "orientation": {
           "type": "string",
-          "enum": [
-            "horizontal",
-            "vertical"
-          ],
+          "enum": ["horizontal", "vertical"],
           "description": "Layout direction of the steps (defaults to 'horizontal')."
         },
         "weight": {
@@ -229,11 +213,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "steps",
-        "current"
-      ],
+      "required": ["component", "steps", "current"],
       "additionalProperties": false
     },
     "ChoiceCards": {
@@ -253,18 +233,12 @@
         },
         "variant": {
           "type": "string",
-          "enum": [
-            "mutuallyExclusive",
-            "multipleSelection"
-          ],
+          "enum": ["mutuallyExclusive", "multipleSelection"],
           "description": "Selection behavior (defaults to 'mutuallyExclusive')."
         },
         "direction": {
           "type": "string",
-          "enum": [
-            "vertical",
-            "horizontal"
-          ],
+          "enum": ["vertical", "horizontal"],
           "description": "Layout direction of the cards (defaults to 'vertical'). Use 'horizontal' for short options such as Yes and No."
         },
         "weight": {
@@ -275,11 +249,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "options",
-        "value"
-      ],
+      "required": ["component", "options", "value"],
       "additionalProperties": false
     },
     "CodeDiff": {
@@ -307,10 +277,7 @@
         },
         "view": {
           "type": "string",
-          "enum": [
-            "unified",
-            "split"
-          ],
+          "enum": ["unified", "split"],
           "description": "Diff layout ('unified' or 'split')."
         },
         "maxHeight": {
@@ -333,10 +300,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "path"
-      ],
+      "required": ["component", "path"],
       "additionalProperties": false
     },
     "CodeBlock": {
@@ -378,10 +342,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "code"
-      ],
+      "required": ["component", "code"],
       "additionalProperties": false
     },
     "LogViewer": {
@@ -423,10 +384,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "entries"
-      ],
+      "required": ["component", "entries"],
       "additionalProperties": false
     },
     "TreeView": {
@@ -464,10 +422,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "nodes"
-      ],
+      "required": ["component", "nodes"],
       "additionalProperties": false
     },
     "KeyValueList": {
@@ -483,11 +438,7 @@
         },
         "layout": {
           "type": "string",
-          "enum": [
-            "grid",
-            "strip",
-            "stacked"
-          ],
+          "enum": ["grid", "strip", "stacked"],
           "description": "Layout mode (default 'grid')."
         },
         "columns": {
@@ -502,10 +453,7 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "items"
-      ],
+      "required": ["component", "items"],
       "additionalProperties": false
     },
     "FilterBar": {
@@ -531,14 +479,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": [
-              "neutral",
-              "info",
-              "active",
-              "success",
-              "warning",
-              "danger"
-            ]
+            "enum": ["neutral", "info", "active", "success", "warning", "danger"]
           },
           "description": "Tone chips to offer (default all 6)."
         },
@@ -550,24 +491,14 @@
           "$ref": "common_types.json#/$defs/AccessibilityAttributes"
         }
       },
-      "required": [
-        "component",
-        "query"
-      ],
+      "required": ["component", "query"],
       "additionalProperties": false
     }
   },
   "$defs": {
     "StatusTone": {
       "type": "string",
-      "enum": [
-        "neutral",
-        "info",
-        "active",
-        "success",
-        "warning",
-        "danger"
-      ]
+      "enum": ["neutral", "info", "active", "success", "warning", "danger"]
     },
     "DynamicStatusTone": {
       "oneOf": [
@@ -595,9 +526,7 @@
           "$ref": "common_types.json#/$defs/DynamicString"
         }
       },
-      "required": [
-        "value"
-      ],
+      "required": ["value"],
       "additionalProperties": false
     },
     "DynamicProgressSegmentList": {
@@ -663,25 +592,13 @@
         },
         "kind": {
           "type": "string",
-          "enum": [
-            "text",
-            "badge",
-            "link",
-            "progress",
-            "check",
-            "icon",
-            "number"
-          ],
+          "enum": ["text", "badge", "link", "progress", "check", "icon", "number"],
           "default": "text",
           "description": "How cell values render (defaults to 'text')."
         },
         "align": {
           "type": "string",
-          "enum": [
-            "start",
-            "center",
-            "end"
-          ],
+          "enum": ["start", "center", "end"],
           "description": "Horizontal cell alignment (number columns default to 'end')."
         },
         "width": {
@@ -689,10 +606,7 @@
           "description": "Optional CSS width for the column, such as '12ch' or '30%'."
         }
       },
-      "required": [
-        "key",
-        "label"
-      ],
+      "required": ["key", "label"],
       "additionalProperties": false
     },
     "TableRow": {
@@ -727,9 +641,7 @@
           "description": "Optional detail text rendered as a hover tooltip on the step."
         }
       },
-      "required": [
-        "label"
-      ],
+      "required": ["label"],
       "additionalProperties": false
     },
     "DynamicStepperStepList": {
@@ -776,10 +688,7 @@
           "description": "When true, renders the option as a small text toggle after the cards instead of a card."
         }
       },
-      "required": [
-        "value",
-        "label"
-      ],
+      "required": ["value", "label"],
       "additionalProperties": false
     },
     "DynamicChoiceCardList": {
@@ -846,11 +755,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "enum": [
-            "context",
-            "add",
-            "del"
-          ]
+          "enum": ["context", "add", "del"]
         },
         "oldLine": {
           "type": "number"
@@ -862,10 +767,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "kind",
-        "text"
-      ],
+      "required": ["kind", "text"],
       "additionalProperties": false
     },
     "DiffHunk": {
@@ -881,10 +783,7 @@
           }
         }
       },
-      "required": [
-        "header",
-        "lines"
-      ],
+      "required": ["header", "lines"],
       "additionalProperties": false
     },
     "DynamicDiffHunkList": {
@@ -922,9 +821,7 @@
           "$ref": "common_types.json#/$defs/DynamicString"
         }
       },
-      "required": [
-        "message"
-      ],
+      "required": ["message"],
       "additionalProperties": false
     },
     "DynamicLogEntryList": {
@@ -971,10 +868,7 @@
           }
         }
       },
-      "required": [
-        "id",
-        "label"
-      ],
+      "required": ["id", "label"],
       "additionalProperties": false
     },
     "DynamicTreeNodeList": {
@@ -1012,10 +906,7 @@
           "$ref": "common_types.json#/$defs/DynamicString"
         }
       },
-      "required": [
-        "label",
-        "value"
-      ],
+      "required": ["label", "value"],
       "additionalProperties": false
     },
     "DynamicKeyValueList": {

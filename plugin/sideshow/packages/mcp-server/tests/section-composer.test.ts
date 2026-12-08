@@ -69,11 +69,9 @@ describe('rewriteBlockSource', () => {
 });
 
 describe('composeSections validation & aliasing', () => {
-  const registry = new TemplateRegistry(
-    [{dir: TEMPLATES_DIR, source: 'plugin'}],
-    () => {},
-    [{dir: BLOCKS_DIR, source: 'plugin'}],
-  );
+  const registry = new TemplateRegistry([{dir: TEMPLATES_DIR, source: 'plugin'}], () => {}, [
+    {dir: BLOCKS_DIR, source: 'plugin'},
+  ]);
 
   it('discovers all 10 bundled blocks', () => {
     expect(registry.listBlocks().map(b => b.id)).toEqual([
@@ -106,12 +104,19 @@ describe('composeSections validation & aliasing', () => {
 
   it('rejects duplicate ids, unknown blocks, unknown data keys, and top-level data with sections', async () => {
     expect(() =>
-      composeSections('x', [{id: 'a', block: 'kpi_strip'}, {id: 'a', block: 'kpi_strip'}], registry),
+      composeSections(
+        'x',
+        [
+          {id: 'a', block: 'kpi_strip'},
+          {id: 'a', block: 'kpi_strip'},
+        ],
+        registry,
+      ),
     ).toThrow(/Duplicate section id/);
     expect(() => composeSections('x', [{block: 'nope'}], registry)).toThrow(/Unknown block/);
-    expect(() =>
-      composeSections('x', [{block: 'kpi_strip', data: {bogus: 1}}], registry),
-    ).toThrow(/unknown data key/);
+    expect(() => composeSections('x', [{block: 'kpi_strip', data: {bogus: 1}}], registry)).toThrow(
+      /unknown data key/,
+    );
 
     const res = await resolveMessages(
       {sections: [{block: 'kpi_strip'}], data: {foo: 'bar'}},
@@ -155,11 +160,9 @@ describe('composeSections validation & aliasing', () => {
 
 describe.skipIf(!pythonBin)('composeSections real Express compilation', () => {
   let worker: ExpressWorker;
-  const registry = new TemplateRegistry(
-    [{dir: TEMPLATES_DIR, source: 'plugin'}],
-    () => {},
-    [{dir: BLOCKS_DIR, source: 'plugin'}],
-  );
+  const registry = new TemplateRegistry([{dir: TEMPLATES_DIR, source: 'plugin'}], () => {}, [
+    {dir: BLOCKS_DIR, source: 'plugin'},
+  ]);
 
   beforeAll(() => {
     worker = new ExpressWorker({
@@ -184,10 +187,17 @@ describe.skipIf(!pythonBin)('composeSections real Express compilation', () => {
       'multi',
       [
         {id: 'kpis', block: 'kpi_strip', data: {items: [{label: 'Pass', value: '100%'}]}},
-        {id: 'logs', block: 'log_panel', data: {title: 'Logs', entries: [{message: 'ok', tone: 'success'}]}},
+        {
+          id: 'logs',
+          block: 'log_panel',
+          data: {title: 'Logs', entries: [{message: 'ok', tone: 'success'}]},
+        },
       ],
       registry,
-      {title: '### Composed', footer: {noteLabel: 'Notes', submitLabel: 'Done', actionName: 'done'}},
+      {
+        title: '### Composed',
+        footer: {noteLabel: 'Notes', submitLabel: 'Done', actionName: 'done'},
+      },
     );
     const msgs = await worker.compile(combined, 'multi');
     expect(msgs.length).toBeGreaterThan(0);

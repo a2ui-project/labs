@@ -1,6 +1,6 @@
 ---
 trigger: always_on
-description: "Route multi-question alignment, tradeoff comparisons, confirmation gates, item triage, live progress, rubrics, PR stacks, status grids, and high-signal quantitative charts to the sideshow skill and A2UI surfaces with a graceful cross-harness fallback."
+description: 'Route multi-question alignment, tradeoff comparisons, confirmation gates, item triage, live progress, rubrics, PR stacks, status grids, and high-signal quantitative charts to the sideshow skill and A2UI surfaces with a graceful cross-harness fallback.'
 ---
 
 # sideshow Rule

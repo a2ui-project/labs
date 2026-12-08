@@ -69,13 +69,20 @@ describe('KeyValueList, FilterBar, and Reactive Table Filtering', () => {
         updateComponents: {
           surfaceId: 'filter-surf',
           components: [
-            {id: 'root', component: 'Column', catalogId: 'v1_0/basic', children: ['kv', 'fb', 'tbl']},
+            {
+              id: 'root',
+              component: 'Column',
+              catalogId: 'v1_0/basic',
+              children: ['kv', 'fb', 'tbl'],
+            },
             {
               id: 'kv',
               component: 'KeyValueList',
               catalogId: SIDESHOW_CATALOG_ID,
               layout: 'strip',
-              items: [{label: 'Pass rate', value: '94%', delta: '+2%', tone: 'success', icon: 'check'}],
+              items: [
+                {label: 'Pass rate', value: '94%', delta: '+2%', tone: 'success', icon: 'check'},
+              ],
             },
             {
               id: 'fb',

@@ -338,7 +338,11 @@ export class TemplateRegistry {
     }
   }
 
-  private loadDir(dir: string, source: 'user' | 'plugin', expectedKind: 'template' | 'block'): void {
+  private loadDir(
+    dir: string,
+    source: 'user' | 'plugin',
+    expectedKind: 'template' | 'block',
+  ): void {
     let names: string[];
     try {
       names = fs.readdirSync(dir);

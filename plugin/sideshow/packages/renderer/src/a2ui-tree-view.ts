@@ -253,7 +253,9 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
           ${this.renderIcon(node.icon)}
           <span class="label">${node.label}</span>
           ${node.badge
-            ? html`<span class="badge" data-tone=${normalizeStatusTone(node.tone)}>${node.badge}</span>`
+            ? html`<span class="badge" data-tone=${normalizeStatusTone(node.tone)}
+                >${node.badge}</span
+              >`
             : nothing}
           ${hitLimit
             ? html`<span class="badge" data-tone="warning">+${node.children!.length} nested</span>`

@@ -161,7 +161,8 @@ export class A2uiCodeBlockElement extends A2uiLitElement<any, CodeBlockResolvedP
   }
 
   private async handleCopy(): Promise<void> {
-    const code = typeof this.controller?.props?.code === 'string' ? this.controller?.props.code : '';
+    const code =
+      typeof this.controller?.props?.code === 'string' ? this.controller?.props.code : '';
     const ok = await copyTextWithFallback(code);
     if (ok) {
       this.copied = true;
@@ -181,11 +182,16 @@ export class A2uiCodeBlockElement extends A2uiLitElement<any, CodeBlockResolvedP
     const truncated = lines.length - visible.length;
     const showLineNumbers = props.showLineNumbers !== false;
     const copyable = props.copyable !== false;
-    const maxHeight = typeof props.maxHeight === 'number' && props.maxHeight > 0 ? props.maxHeight : 280;
+    const maxHeight =
+      typeof props.maxHeight === 'number' && props.maxHeight > 0 ? props.maxHeight : 280;
     const showHeader = Boolean(props.title || props.language || copyable);
 
     return html`
-      <div class="code-box" role="region" aria-label=${props.accessibility?.label || props.title || 'Code block'}>
+      <div
+        class="code-box"
+        role="region"
+        aria-label=${props.accessibility?.label || props.title || 'Code block'}
+      >
         ${showHeader
           ? html`
               <div class="code-header">
@@ -193,7 +199,11 @@ export class A2uiCodeBlockElement extends A2uiLitElement<any, CodeBlockResolvedP
                 <div class="meta">
                   ${props.title && props.language ? html`<span>${props.language}</span>` : nothing}
                   ${copyable
-                    ? html`<button type="button" class="copy-btn" @click=${() => void this.handleCopy()}>
+                    ? html`<button
+                        type="button"
+                        class="copy-btn"
+                        @click=${() => void this.handleCopy()}
+                      >
                         ${this.copied ? 'Copied' : 'Copy'}
                       </button>`
                     : nothing}
@@ -211,7 +221,9 @@ export class A2uiCodeBlockElement extends A2uiLitElement<any, CodeBlockResolvedP
             `,
           )}
           ${truncated > 0
-            ? html`<div class="truncation">Truncated ${truncated} additional line(s) (cap ${MAX_RENDERED_LINES}).</div>`
+            ? html`<div class="truncation">
+                Truncated ${truncated} additional line(s) (cap ${MAX_RENDERED_LINES}).
+              </div>`
             : nothing}
         </div>
       </div>

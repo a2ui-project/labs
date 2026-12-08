@@ -88,7 +88,9 @@ describe('CodeDiff and CodeBlock Web Components', () => {
               catalogId: SIDESHOW_CATALOG_ID,
               path: 'src/app.ts',
               unified: '@@ -1 +1 @@\n-old\n+new',
-              hunks: [{header: '@@ -5 +5 @@', lines: [{kind: 'add', newLine: 5, text: 'from_hunks'}]}],
+              hunks: [
+                {header: '@@ -5 +5 @@', lines: [{kind: 'add', newLine: 5, text: 'from_hunks'}]},
+              ],
             },
             {
               id: 'd2',

@@ -17,7 +17,12 @@
 import {html, css, nothing, type PropertyValues} from 'lit';
 import {A2uiLitElement} from '@a2ui/web_core/universal';
 import {createStyledShadowRoot} from './styled-shadow-root.js';
-import {applyHostWeight, normalizeStatusTone, syncRowItemMarker, type StatusTone} from './a2ui-badge.js';
+import {
+  applyHostWeight,
+  normalizeStatusTone,
+  syncRowItemMarker,
+  type StatusTone,
+} from './a2ui-badge.js';
 
 /** A single entry rendered by `A2uiLogViewerElement`. */
 export interface LogEntry {
@@ -43,11 +48,7 @@ export interface LogViewerResolvedProps {
 const MAX_RENDERED_ENTRIES = 500;
 
 /** Filters log entries by substring query and optional tone set. */
-export function filterLogEntries(
-  entries: LogEntry[],
-  query: string,
-  tones: string[],
-): LogEntry[] {
+export function filterLogEntries(entries: LogEntry[], query: string, tones: string[]): LogEntry[] {
   const q = query.trim().toLowerCase();
   const toneSet = tones.length > 0 ? new Set(tones.map(normalizeStatusTone)) : undefined;
   return entries.filter(entry => {
@@ -56,7 +57,8 @@ export function filterLogEntries(
       return false;
     }
     if (!q) return true;
-    const hay = `${entry.timestamp ?? ''} ${entry.level ?? ''} ${entry.message ?? ''} ${entry.detail ?? ''}`.toLowerCase();
+    const hay =
+      `${entry.timestamp ?? ''} ${entry.level ?? ''} ${entry.message ?? ''} ${entry.detail ?? ''}`.toLowerCase();
     return hay.includes(q);
   });
 }
@@ -215,12 +217,14 @@ export class A2uiLogViewerElement extends A2uiLitElement<any, LogViewerResolvedP
     const indexedEntries = rawEntries.map((entry, index) => ({entry, index}));
     const filtered = indexedEntries.filter(({entry}) => {
       if (filterLogEntries([entry], externalQuery, tones).length === 0) return false;
-      if (this.localQuery && filterLogEntries([entry], this.localQuery, []).length === 0) return false;
+      if (this.localQuery && filterLogEntries([entry], this.localQuery, []).length === 0)
+        return false;
       return true;
     });
     const visible = filtered.slice(0, MAX_RENDERED_ENTRIES);
     const truncated = filtered.length - visible.length;
-    const maxHeight = typeof props.maxHeight === 'number' && props.maxHeight > 0 ? props.maxHeight : 320;
+    const maxHeight =
+      typeof props.maxHeight === 'number' && props.maxHeight > 0 ? props.maxHeight : 320;
     const searchable = props.searchable !== false;
 
     return html`
@@ -250,23 +254,33 @@ export class A2uiLogViewerElement extends A2uiLitElement<any, LogViewerResolvedP
                 return html`
                   <div class="log-row">
                     <div class="log-main">
-                      ${entry.timestamp ? html`<span class="ts">${entry.timestamp}</span>` : nothing}
+                      ${entry.timestamp
+                        ? html`<span class="ts">${entry.timestamp}</span>`
+                        : nothing}
                       ${entry.level
                         ? html`<span class="lvl" data-tone=${tone}>${entry.level}</span>`
                         : nothing}
                       <span class="msg">${entry.message}</span>
                       ${entry.detail
-                        ? html`<button type="button" class="toggle-btn" @click=${() => this.toggleDetail(index)}>
+                        ? html`<button
+                            type="button"
+                            class="toggle-btn"
+                            @click=${() => this.toggleDetail(index)}
+                          >
                             ${open ? 'Hide' : 'Details'}
                           </button>`
                         : nothing}
                     </div>
-                    ${entry.detail && open ? html`<div class="detail">${entry.detail}</div>` : nothing}
+                    ${entry.detail && open
+                      ? html`<div class="detail">${entry.detail}</div>`
+                      : nothing}
                   </div>
                 `;
               })}
           ${truncated > 0
-            ? html`<div class="truncation">Truncated ${truncated} additional log entry(s) (cap ${MAX_RENDERED_ENTRIES}).</div>`
+            ? html`<div class="truncation">
+                Truncated ${truncated} additional log entry(s) (cap ${MAX_RENDERED_ENTRIES}).
+              </div>`
             : nothing}
         </div>
       </div>

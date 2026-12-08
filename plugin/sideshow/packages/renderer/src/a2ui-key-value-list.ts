@@ -161,7 +161,8 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
     const items = Array.isArray(props.items) ? props.items : [];
     const layout = props.layout === 'strip' || props.layout === 'stacked' ? props.layout : 'grid';
     const cols = clampKeyValueColumns(props.columns);
-    const gridStyle = layout === 'grid' ? `grid-template-columns: repeat(${cols}, minmax(0, 1fr));` : '';
+    const gridStyle =
+      layout === 'grid' ? `grid-template-columns: repeat(${cols}, minmax(0, 1fr));` : '';
 
     return html`
       <div
@@ -178,7 +179,12 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
             <div class="kv-card" role="listitem">
               <div class="kv-label">
                 ${iconPath
-                  ? html`<svg class="kv-icon" data-icon=${item.icon} viewBox="0 0 24 24" aria-hidden="true">
+                  ? html`<svg
+                      class="kv-icon"
+                      data-icon=${item.icon}
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
                       <path d=${iconPath}></path>
                     </svg>`
                   : nothing}
@@ -187,7 +193,9 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
               <div class="kv-val-row">
                 <span class="kv-value">${item.value}</span>
                 ${item.delta
-                  ? html`<span class="kv-delta" data-tone=${normalizeStatusTone(item.tone)}>${item.delta}</span>`
+                  ? html`<span class="kv-delta" data-tone=${normalizeStatusTone(item.tone)}
+                      >${item.delta}</span
+                    >`
                   : nothing}
               </div>
             </div>

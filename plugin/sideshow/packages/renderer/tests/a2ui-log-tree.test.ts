@@ -124,7 +124,10 @@ describe('LogViewer and TreeView Web Components', () => {
           ],
         },
       },
-      {version: '1.0', updateDataModel: {surfaceId: 'log-surf', path: '/', value: {entries, tones: []}}},
+      {
+        version: '1.0',
+        updateDataModel: {surfaceId: 'log-surf', path: '/', value: {entries, tones: []}},
+      },
     ] as any);
 
     view.processor = processor;
