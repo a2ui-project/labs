@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {messageSurfaceId, type StoreLine} from '@sideshow/protocol';
+import {messageSurfaceId, type PaneLayout, type StoreLine} from '@sideshow/protocol';
 import {SurfaceStore} from '@sideshow/protocol/store-fs';
 
 /** What a stream subscriber last sent for one surface. */
@@ -62,7 +62,9 @@ export class StoreReader {
   private readonly store: SurfaceStore;
 
   constructor(dataDir: string) {
-    this.store = new SurfaceStore(dataDir, {lockTimeoutMs: READ_LOCK_TIMEOUT_MS});
+    this.store = new SurfaceStore(dataDir, {
+      lockTimeoutMs: READ_LOCK_TIMEOUT_MS,
+    });
   }
 
   /** Current live surfaces, one line each, sorted by seq. Migrates a legacy flat file first. */
@@ -73,6 +75,11 @@ export class StoreReader {
   /** The conversation's `_seq` high-water mark, or 0. */
   generation(conversationId: string): number {
     return this.store.generation(conversationId);
+  }
+
+  /** Current user-managed pane layout, or undefined when `_layout.json` does not exist. */
+  readLayout(conversationId: string): PaneLayout | undefined {
+    return this.store.readLayoutIfExists(conversationId);
   }
 
   /**

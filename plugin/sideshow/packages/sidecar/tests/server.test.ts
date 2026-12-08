@@ -478,6 +478,51 @@ describe('SidecarServer', () => {
     });
   });
 
+  describe('POST /api/layout', () => {
+    it('requires a valid X-Sidecar-Token and persists layout when authorized', async () => {
+      new SurfaceStore(tmpDir).commit('conv-layout', 'c1', [
+        {
+          version: '1.0',
+          createSurface: {surfaceId: 'main', catalogId: 'basic'},
+        },
+      ]);
+      const payload = JSON.stringify({
+        conversationId: 'conv-layout',
+        layout: {
+          version: 1,
+          viewMode: 'tabs',
+          activeSurfaceId: 'main',
+          order: ['main'],
+          pinned: ['main'],
+          collapsed: [],
+        },
+      });
+
+      const unauth = await request('/api/layout', {
+        method: 'POST',
+        body: payload,
+      });
+      expect(unauth.status).toBe(401);
+
+      const badToken = await request('/api/layout', {
+        method: 'POST',
+        headers: {'X-Sidecar-Token': 'wrong'},
+        body: payload,
+      });
+      expect(badToken.status).toBe(401);
+
+      const auth = await request('/api/layout', {
+        method: 'POST',
+        headers: {'X-Sidecar-Token': 'test-secret-token'},
+        body: payload,
+      });
+      expect(auth.status).toBe(200);
+      const body = JSON.parse(auth.body);
+      expect(body.saved).toBe(true);
+      expect(body.layout.pinned).toEqual(['main']);
+    });
+  });
+
   describe('POST /_sidecar/send-message', () => {
     it('returns 401 when token is missing or invalid', async () => {
       const res = await request('/_sidecar/send-message', {

@@ -884,7 +884,9 @@ describe('StreamClient', () => {
 
       const originalLocation = window.location;
       Object.defineProperty(window, 'location', {
-        value: {href: 'plugin://sideshow/?conversationId=conv_plugin&token=tok1'},
+        value: {
+          href: 'plugin://sideshow/?conversationId=conv_plugin&token=tok1',
+        },
         configurable: true,
       });
       try {
@@ -970,6 +972,63 @@ describe('StreamClient', () => {
 
       warnSpy.mockRestore();
       client.disconnect();
+    });
+
+    it('delivers snapshot layout over WebSocket and SSE and isolates malformed layouts', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const onLayout = vi.fn();
+      const layout = {
+        version: 1 as const,
+        viewMode: 'tabs' as const,
+        activeSurfaceId: 's1',
+        order: ['s1'],
+        pinned: ['s1'],
+        collapsed: [],
+        updatedAt: '2026-12-08T00:00:00.000Z',
+      };
+      const line = {
+        seq: 1,
+        callId: 'c1',
+        ts: '2026-12-08T00:00:00.000Z',
+        message: {
+          version: 'v0.9' as const,
+          createSurface: {surfaceId: 's1', catalogId: 'basic'},
+        },
+      };
+
+      const wsClient = setup({onLayout});
+      wsClient.client.connect();
+      lastWs().triggerOpen();
+      lastWs().triggerMessage(JSON.stringify({type: 'snapshot', lines: [line], layout}));
+      expect(onLayout).toHaveBeenCalledWith(layout);
+      expect(wsClient.applier.getProcessor().getSurface('s1')).toBeDefined();
+      wsClient.client.disconnect();
+
+      const sseApplier = new LineApplier();
+      const sseOnLayout = vi.fn();
+      let sseInstance: MockEventSource | undefined;
+      const sseClient = new StreamClient({
+        conversationId: 'conv_sse_layout',
+        applier: sseApplier,
+        onLayout: sseOnLayout,
+        eventSourceFactory: url => {
+          sseInstance = new MockEventSource(url);
+          return sseInstance as any;
+        },
+      });
+      sseClient.connect();
+      sseInstance!.triggerOpen();
+      sseInstance!.emit('snapshot', {
+        data: JSON.stringify({
+          lines: [line],
+          layout: {version: 2, viewMode: 'grid'},
+        }),
+      });
+      expect(sseOnLayout).not.toHaveBeenCalled();
+      expect(sseApplier.getProcessor().getSurface('s1')).toBeDefined();
+      expect(warnSpy).toHaveBeenCalled();
+      warnSpy.mockRestore();
+      sseClient.disconnect();
     });
   });
 });

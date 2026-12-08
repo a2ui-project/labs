@@ -176,7 +176,12 @@ describe('LineApplier', () => {
 
   describe('failed surfaces', () => {
     const line = (seq: number, message: Record<string, unknown>): StoreLine =>
-      ({seq, timestamp: new Date().toISOString(), callId: `c${seq}`, message}) as StoreLine;
+      ({
+        seq,
+        timestamp: new Date().toISOString(),
+        callId: `c${seq}`,
+        message,
+      }) as StoreLine;
     // A v1.0 createSurface whose root names no catalog: the processor rejects it.
     const brokenCreate = (seq: number, surfaceId: string): StoreLine =>
       line(seq, {
@@ -187,7 +192,10 @@ describe('LineApplier', () => {
         },
       });
     const goodCreate = (seq: number, surfaceId: string): StoreLine =>
-      line(seq, {version: 'v0.9', createSurface: {surfaceId, catalogId: 'basic'}});
+      line(seq, {
+        version: 'v0.9',
+        createSurface: {surfaceId, catalogId: 'basic'},
+      });
 
     it('records a failed createSurface per surface, leaves no partial surface, and notifies', () => {
       const applier = new LineApplier();
@@ -384,7 +392,12 @@ describe('LineApplier', () => {
 const BASIC_CATALOG_ID = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
 
 function storeLine(seq: number, message: Record<string, unknown>): StoreLine {
-  return {seq, ts: new Date().toISOString(), callId: `c_${seq}`, message} as StoreLine;
+  return {
+    seq,
+    ts: new Date().toISOString(),
+    callId: `c_${seq}`,
+    message,
+  } as StoreLine;
 }
 
 function textComponent(id: string, text: string) {
@@ -407,7 +420,12 @@ function snapshotLine(seq: number, surfaceId: string, opts: SnapshotOptions = {}
     surfaceId,
     catalogId: BASIC_CATALOG_ID,
     components: [
-      {id: rootId, component: 'Column', catalogId: BASIC_CATALOG_ID, children: childIds},
+      {
+        id: rootId,
+        component: 'Column',
+        catalogId: BASIC_CATALOG_ID,
+        children: childIds,
+      },
       ...childIds.map(id => textComponent(id, `${id} text`)),
     ],
     dataModel: opts.dataModel ?? {n: seq},
@@ -563,7 +581,12 @@ describe('LineApplier createSurface on a mounted surface', () => {
     processor.onSurfaceCreated(created);
     processor.onSurfaceDeleted(deleted);
 
-    applier.apply([snapshotLine(2, 's', {childIds: ['title', 'extra'], dataModel: {n: 42}})]);
+    applier.apply([
+      snapshotLine(2, 's', {
+        childIds: ['title', 'extra'],
+        dataModel: {n: 42},
+      }),
+    ]);
 
     expect(applier.getErrors()).toHaveLength(0);
     expect(processor.getSurface('s')).toBe(surface);
@@ -644,7 +667,10 @@ describe('LineApplier createSurface on a mounted surface', () => {
   it('re-creates the surface when the catalog changes', () => {
     const applier = new LineApplier();
     applier.apply([
-      storeLine(1, {version: 'v0.9', createSurface: {surfaceId: 's', catalogId: 'basic'}}),
+      storeLine(1, {
+        version: 'v0.9',
+        createSurface: {surfaceId: 's', catalogId: 'basic'},
+      }),
     ]);
     const surface = applier.getProcessor().getSurface('s');
     applier.apply([snapshotLine(2, 's')]);
@@ -678,5 +704,67 @@ describe('LineApplier createSurface on a mounted surface', () => {
     } finally {
       pane.remove();
     }
+  });
+});
+
+describe('LineApplier.onApplied updated surface signals', () => {
+  it('passes updated surfaceIds on createSurface, in-place createSurface, and updateDataModel', () => {
+    const applier = new LineApplier();
+    const batches: string[][] = [];
+    applier.onApplied(ids => {
+      batches.push(Array.from(ids).sort());
+    });
+
+    applier.apply([snapshotLine(1, 's1'), snapshotLine(1, 's2')]);
+    applier.apply([snapshotLine(2, 's1', {dataModel: {n: 20}})]);
+    applier.apply([
+      storeLine(3, {
+        version: '1.0',
+        updateDataModel: {surfaceId: 's2', path: '/n', value: 99},
+      }),
+    ]);
+
+    expect(batches).toEqual([['s1', 's2'], ['s1'], ['s2']]);
+  });
+
+  it('omits stale skipped lines, failed lines, and deleted surfaces', () => {
+    const applier = new LineApplier();
+    const batches: string[][] = [];
+    applier.onApplied(ids => {
+      batches.push(Array.from(ids).sort());
+    });
+
+    applier.apply([snapshotLine(5, 's1')]);
+    // Stale line for s1 (seq 5 <= 5) + failing line for missing surface
+    applier.apply([
+      snapshotLine(5, 's1', {dataModel: {n: 999}}),
+      storeLine(6, {
+        version: '1.0',
+        updateDataModel: {surfaceId: 'missing', path: '/x', value: 1},
+      }),
+    ]);
+    // Deleting s1 should not report s1 as updated
+    applier.apply([deleteLine(6, 's1')]);
+
+    expect(batches).toEqual([['s1'], [], []]);
+  });
+
+  it('reports only non-stale surfaces on reconcile and empty set on reset', () => {
+    const applier = new LineApplier();
+    applier.apply([snapshotLine(2, 'unchanged'), snapshotLine(2, 'updated')]);
+
+    const batches: string[][] = [];
+    applier.onApplied(ids => {
+      batches.push(Array.from(ids).sort());
+    });
+
+    applier.reconcile([
+      snapshotLine(2, 'unchanged'),
+      snapshotLine(3, 'updated', {dataModel: {n: 3}}),
+      snapshotLine(1, 'fresh'),
+    ]);
+    applier.reset();
+
+    expect(batches).toEqual([['fresh', 'updated'], []]);
   });
 });

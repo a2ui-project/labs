@@ -69,7 +69,11 @@ function parseEvents(chunks: string[]): ParsedEvent[] {
           .split('\n')
           .map(l => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]),
       );
-      return {event: fields.event, id: fields.id, data: JSON.parse(fields.data)};
+      return {
+        event: fields.event,
+        id: fields.id,
+        data: JSON.parse(fields.data),
+      };
     });
 }
 
@@ -100,7 +104,9 @@ describe('handleStream', () => {
     const req: any = new EventEmitter();
     req.headers = headers;
     const mock = createMockSseResponse();
-    handleStream(req, mock.res, convId, storeReader, notifier, {keepaliveIntervalMs: 1000});
+    handleStream(req, mock.res, convId, storeReader, notifier, {
+      keepaliveIntervalMs: 1000,
+    });
     return {req, ...mock};
   };
 
@@ -133,12 +139,42 @@ describe('handleStream', () => {
     req.emit('close');
   });
 
+  it('includes persisted layout in the initial snapshot when _layout.json exists', async () => {
+    store.commit('conv_layout', 'c1', [create('s1'), create('s2')]);
+    await store.writeLayoutAsync('conv_layout', {
+      version: 1,
+      viewMode: 'tabs',
+      activeSurfaceId: 's2',
+      order: ['s2', 's1'],
+      pinned: ['s2'],
+      collapsed: [],
+      updatedAt: '',
+    });
+
+    const {req, getOutput} = connect('conv_layout');
+    const events = parseEvents(getOutput().chunks);
+    expect(events).toHaveLength(1);
+    expect(events[0].event).toBe('snapshot');
+    expect(events[0].data.layout).toMatchObject({
+      version: 1,
+      viewMode: 'tabs',
+      activeSurfaceId: 's2',
+      order: ['s2', 's1'],
+      pinned: ['s2'],
+      collapsed: [],
+    });
+    req.emit('close');
+  });
+
   it('streams the live diff after a replace and a delete tombstone', () => {
     store.commit('conv_live', 'c1', [create('a'), create('b')]);
     const {req, getOutput} = connect('conv_live');
 
     store.commit('conv_live', 'c2', [
-      {version: '1.0', updateDataModel: {surfaceId: 'a', path: '/x', value: 1}},
+      {
+        version: '1.0',
+        updateDataModel: {surfaceId: 'a', path: '/x', value: 1},
+      },
     ]);
     (notifier as any).notify('conv_live');
 
@@ -156,7 +192,10 @@ describe('handleStream', () => {
     events = parseEvents(getOutput().chunks);
     expect(events).toHaveLength(3);
     expect(events[2]).toMatchObject({event: 'line', id: '4'});
-    expect(events[2].data.message).toEqual({version: '1.0', deleteSurface: {surfaceId: 'b'}});
+    expect(events[2].data.message).toEqual({
+      version: '1.0',
+      deleteSurface: {surfaceId: 'b'},
+    });
 
     req.emit('close');
   });
@@ -230,7 +269,9 @@ describe('handleStream', () => {
       throw new Error('Socket write failure');
     });
 
-    handleStream(req, res, 'conv_write_err', storeReader, notifier, {keepaliveIntervalMs: 50});
+    handleStream(req, res, 'conv_write_err', storeReader, notifier, {
+      keepaliveIntervalMs: 50,
+    });
     expect(() => vi.advanceTimersByTime(100)).not.toThrow();
 
     store.commit('conv_write_err', 'c1', [create('a')]);

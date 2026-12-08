@@ -96,6 +96,35 @@ describe('handleWsStream', () => {
     ws.emit('close');
   });
 
+  it('includes persisted layout in the initial snapshot frame when _layout.json exists', async () => {
+    store.commit('conv_layout', 'c1', [create('s1'), create('s2')]);
+    await store.writeLayoutAsync('conv_layout', {
+      version: 1,
+      viewMode: 'tabs',
+      activeSurfaceId: 's2',
+      order: ['s2', 's1'],
+      pinned: ['s2'],
+      collapsed: ['s1'],
+      updatedAt: '',
+    });
+
+    const ws = connect('conv_layout');
+    const events = ws.parsedEvents();
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe('snapshot');
+    if (events[0].type === 'snapshot') {
+      expect(events[0].layout).toMatchObject({
+        version: 1,
+        viewMode: 'tabs',
+        activeSurfaceId: 's2',
+        order: ['s2', 's1'],
+        pinned: ['s2'],
+        collapsed: ['s1'],
+      });
+    }
+    ws.emit('close');
+  });
+
   it('subscribes before taking the snapshot', () => {
     const order: string[] = [];
     const subscribe = vi.spyOn(notifier, 'subscribe').mockImplementation(() => {

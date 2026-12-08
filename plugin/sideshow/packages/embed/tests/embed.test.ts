@@ -583,7 +583,11 @@ describe('initEmbed', () => {
         updateComponents: {
           surfaceId: 'surfPersist',
           components: [
-            {id: 'root', component: 'Row', children: ['submit_btn', 'helper_btn']},
+            {
+              id: 'root',
+              component: 'Row',
+              children: ['submit_btn', 'helper_btn'],
+            },
             {id: 'submit_txt', component: 'Text', text: 'Submit'},
             {id: 'helper_txt', component: 'Text', text: 'Refresh'},
             {
@@ -696,10 +700,17 @@ describe('initEmbed', () => {
       container,
       messagesJson: JSON.stringify([
         // No sendDataModel: the snapshot does not depend on it.
-        {version: 'v0.9', createSurface: {surfaceId: 'surfSnap', catalogId: 'basic'}},
         {
           version: 'v0.9',
-          updateDataModel: {surfaceId: 'surfSnap', path: '/choice', value: 'default'},
+          createSurface: {surfaceId: 'surfSnap', catalogId: 'basic'},
+        },
+        {
+          version: 'v0.9',
+          updateDataModel: {
+            surfaceId: 'surfSnap',
+            path: '/choice',
+            value: 'default',
+          },
         },
       ]),
       actionConfig: {
@@ -716,23 +727,36 @@ describe('initEmbed', () => {
 
     // The user changes a value, then submits.
     surface.dataModel.set('/choice', 'picked');
-    await surface.dispatchAction({name: 'submit', context: {label: 'Submit'}});
+    await surface.dispatchAction({
+      name: 'submit',
+      context: {label: 'Submit'},
+    });
     const sidecarBody = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(sidecarBody.submittedDataModel).toEqual({surfSnap: {choice: 'picked'}});
+    expect(sidecarBody.submittedDataModel).toEqual({
+      surfSnap: {choice: 'picked'},
+    });
 
     // A repeatable action does not record a submission.
     instance!.setSubmittedState(false);
-    await surface.dispatchAction({name: 'refresh', context: {_oneShot: false}});
+    await surface.dispatchAction({
+      name: 'refresh',
+      context: {_oneShot: false},
+    });
     const repeatableBody = JSON.parse(mockFetch.mock.calls[1][1].body);
     expect('submittedDataModel' in repeatableBody).toBe(false);
 
     surface.dataModel.set('/choice', 'picked again');
-    await surface.dispatchAction({name: 'submit', context: {label: 'Submit'}});
+    await surface.dispatchAction({
+      name: 'submit',
+      context: {label: 'Submit'},
+    });
     await new Promise(r => setTimeout(r, 0));
     expect(mockFetch).toHaveBeenCalledTimes(4);
     expect(mockFetch.mock.calls[3][0]).toBe('http://127.0.0.1:54321/action');
     const loopbackBody = JSON.parse(mockFetch.mock.calls[3][1].body);
-    expect(loopbackBody.submittedDataModel).toEqual({surfSnap: {choice: 'picked again'}});
+    expect(loopbackBody.submittedDataModel).toEqual({
+      surfSnap: {choice: 'picked again'},
+    });
 
     consoleWarnSpy.mockRestore();
     instance?.destroy();
@@ -740,17 +764,28 @@ describe('initEmbed', () => {
 
   it('shows the submitted values again when a reloaded embed has submittedDataModel', async () => {
     const messages = [
-      {version: 'v0.9', createSurface: {surfaceId: 'surfReload', catalogId: 'basic'}},
       {
         version: 'v0.9',
-        updateDataModel: {surfaceId: 'surfReload', path: '/', value: {choice: 'default'}},
+        createSurface: {surfaceId: 'surfReload', catalogId: 'basic'},
+      },
+      {
+        version: 'v0.9',
+        updateDataModel: {
+          surfaceId: 'surfReload',
+          path: '/',
+          value: {choice: 'default'},
+        },
       },
       {
         version: 'v0.9',
         updateComponents: {
           surfaceId: 'surfReload',
           components: [
-            {id: 'root', component: 'Column', children: ['choice_txt', 'submit_btn']},
+            {
+              id: 'root',
+              component: 'Column',
+              children: ['choice_txt', 'submit_btn'],
+            },
             {id: 'choice_txt', component: 'Text', text: {path: '/choice'}},
             {id: 'submit_txt', component: 'Text', text: 'Submit'},
             {
@@ -805,10 +840,17 @@ describe('initEmbed', () => {
     const instance = initEmbed({
       container,
       messagesJson: JSON.stringify([
-        {version: 'v0.9', createSurface: {surfaceId: 'surfBad', catalogId: 'basic'}},
         {
           version: 'v0.9',
-          updateDataModel: {surfaceId: 'surfBad', path: '/choice', value: 'default'},
+          createSurface: {surfaceId: 'surfBad', catalogId: 'basic'},
+        },
+        {
+          version: 'v0.9',
+          updateDataModel: {
+            surfaceId: 'surfBad',
+            path: '/choice',
+            value: 'default',
+          },
         },
       ]),
       actionConfig: {
@@ -824,11 +866,35 @@ describe('initEmbed', () => {
     consoleWarnSpy.mockRestore();
     instance?.destroy();
   });
+
+  it('mounts sideshow-view with manageableSurfaces disabled and zero deck chrome', async () => {
+    const instance = initEmbed({
+      container,
+      messagesJson: JSON.stringify([
+        {
+          version: 'v0.9',
+          createSurface: {surfaceId: 'inlineCard', catalogId: 'basic'},
+        },
+      ]),
+    });
+    const paneView = container.querySelector('sideshow-view') as any;
+    await paneView.updateComplete;
+
+    expect(paneView.manageableSurfaces).toBe(false);
+    expect(paneView.shadowRoot!.querySelector('.a2ui-surface-bar')).toBeNull();
+    expect(paneView.shadowRoot!.querySelector('.a2ui-tabs-strip')).toBeNull();
+    expect(paneView.shadowRoot!.querySelector('.a2ui-surface-close-btn')).toBeNull();
+
+    instance?.destroy();
+  });
 });
 
 describe('serializeActionBody', () => {
   it('sends the snapshot when the body fits', () => {
-    const body = {message: 'hi', submittedDataModel: {surf: {choice: 'a'}}};
+    const body = {
+      message: 'hi',
+      submittedDataModel: {surf: {choice: 'a'}},
+    };
     expect(JSON.parse(serializeActionBody(body))).toEqual(body);
   });
 

@@ -71,7 +71,12 @@ export function handleStream(
   try {
     const lines = storeReader.snapshot(conversationId);
     known = knownFromLines(lines);
-    res.write(formatSseEvent({type: 'snapshot', lines}));
+    const layout = storeReader.readLayout(conversationId);
+    res.write(
+      formatSseEvent(
+        layout !== undefined ? {type: 'snapshot', lines, layout} : {type: 'snapshot', lines},
+      ),
+    );
   } catch (err) {
     // The next tick's diff sends every surface, because `known` is still empty.
     console.error(`[sse-route] Error reading snapshot for ${conversationId}:`, err);

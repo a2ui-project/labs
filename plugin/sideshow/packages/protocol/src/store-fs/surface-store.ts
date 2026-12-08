@@ -17,6 +17,7 @@
 import {readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {type A2uiServerMessage, isValidId, type StoreLine} from '../store.js';
+import {type PaneLayout, parsePaneLayout} from '../pane-layout.js';
 import {foldSurfaceMessage, messageSurfaceId, type SurfaceSnapshot} from '../surface-fold.js';
 import {conversationDir, isStorableSurfaceId, surfaceIdFromFileName} from './layout.js';
 import {
@@ -26,6 +27,12 @@ import {
   withConversationLockAsync,
 } from './lock.js';
 import {migrateLegacyStore} from './migrate.js';
+import {
+  filterLayoutSurfaceIds,
+  pruneDeletedIdsFromLayout,
+  readLayoutFile,
+  writeLayoutFileAtomic,
+} from './pane-layout-io.js';
 import {
   readSeq,
   readSurfaceLineOrWarn,
@@ -64,6 +71,15 @@ function tombstone(
   ts: string,
 ): StoreLine {
   return {seq, callId, ts, message: {version, deleteSurface: {surfaceId}}};
+}
+
+/** Options controlling atomic side-effects during `SurfaceStore.commit`. */
+export interface CommitOptions {
+  /**
+   * When set, any live surface not in this set and not listed in `_layout.json`'s
+   * `pinned` array is deleted atomically under the same conversation lock.
+   */
+  clearUnpinnedExcept?: ReadonlySet<string>;
 }
 
 /** In-memory state of one surface while a commit folds its messages. */
@@ -107,6 +123,39 @@ export class SurfaceStore {
     return readSeq(conversationDir(this.dataDir, conversationId));
   }
 
+  /** Pure, lock-free read of `_layout.json`, returning `DEFAULT_PANE_LAYOUT` if missing or invalid. */
+  readLayout(conversationId: string): PaneLayout {
+    return readLayoutFile(conversationDir(this.dataDir, conversationId)).layout;
+  }
+
+  /**
+   * Pure, lock-free read of `_layout.json` that returns `undefined` when the file
+   * does not exist on disk (so empty snapshots stay unchanged).
+   */
+  readLayoutIfExists(conversationId: string): PaneLayout | undefined {
+    const result = readLayoutFile(conversationDir(this.dataDir, conversationId));
+    return result.exists ? result.layout : undefined;
+  }
+
+  /**
+   * Validates, prunes IDs not present in live surfaces, and atomically writes
+   * `_layout.json` under the conversation lock. Does not bump `_seq`.
+   * Skips writing when disk holds a future `version > 1` layout.
+   */
+  async writeLayoutAsync(conversationId: string, layout: PaneLayout): Promise<PaneLayout> {
+    const parsed = parsePaneLayout(layout);
+    if (!parsed.valid) {
+      throw new Error('Invalid PaneLayout payload');
+    }
+    const dir = conversationDir(this.dataDir, conversationId);
+    migrateLegacyStore(this.dataDir, conversationId, this.opts);
+    return withConversationLockAsync(
+      dir,
+      () => writeLayoutUnderLock(dir, parsed.layout),
+      this.opts,
+    );
+  }
+
   /**
    * Folds messages into per-surface files under the lock and returns the
    * written lines, one per touched surface in first-touch order. A surface
@@ -117,7 +166,12 @@ export class SurfaceStore {
    * @throws {StoreLockError} If the lock cannot be taken.
    * @throws {Error} For an invalid callId or an invalid or reserved surfaceId.
    */
-  commit(conversationId: string, callId: string, messages: A2uiServerMessage[]): StoreLine[] {
+  commit(
+    conversationId: string,
+    callId: string,
+    messages: A2uiServerMessage[],
+    options?: CommitOptions,
+  ): StoreLine[] {
     const dir = conversationDir(this.dataDir, conversationId);
     requireCallId(callId);
     if (!messages || messages.length === 0) return [];
@@ -125,7 +179,7 @@ export class SurfaceStore {
     migrateLegacyStore(this.dataDir, conversationId, this.opts);
     return withConversationLock(
       dir,
-      () => commitUnderLock(dir, callId, messages, surfaceIds),
+      () => commitUnderLock(dir, callId, messages, surfaceIds, options),
       this.opts,
     );
   }
@@ -191,11 +245,47 @@ function loadPending(dir: string, surfaceIds: string[]): Map<string, PendingSurf
   return pending;
 }
 
+function listLiveSurfaceIds(dir: string): string[] {
+  const ids: string[] = [];
+  for (const name of listDir(dir)) {
+    const id = surfaceIdFromFileName(name);
+    if (id !== undefined) ids.push(id);
+  }
+  return ids;
+}
+
+function writeLayoutUnderLock(dir: string, incoming: PaneLayout): PaneLayout {
+  const existing = readLayoutFile(dir);
+  if (existing.preserveOnDisk) {
+    return existing.layout;
+  }
+  const live = new Set(listLiveSurfaceIds(dir));
+  const {layout: pruned} = filterLayoutSurfaceIds(incoming, id => live.has(id));
+  const next: PaneLayout = {...pruned, updatedAt: new Date().toISOString()};
+  writeLayoutFileAtomic(dir, next);
+  return next;
+}
+
+function addUnpinnedStaleDeletes(
+  dir: string,
+  pending: Map<string, PendingSurface>,
+  keepIds: ReadonlySet<string>,
+): void {
+  const pinned = new Set(readLayoutFile(dir).layout.pinned);
+  for (const existingId of listLiveSurfaceIds(dir)) {
+    if (keepIds.has(existingId) || pending.has(existingId) || pinned.has(existingId)) continue;
+    const prior = readSurfaceLineOrWarn(dir, existingId);
+    const version = prior?.message.version ?? DEFAULT_VERSION;
+    pending.set(existingId, {prior, snapshot: null, version});
+  }
+}
+
 function commitUnderLock(
   dir: string,
   callId: string,
   messages: A2uiServerMessage[],
   surfaceIds: string[],
+  options?: CommitOptions,
 ): StoreLine[] {
   const pending = loadPending(dir, surfaceIds);
   messages.forEach((msg, i) => {
@@ -203,6 +293,9 @@ function commitUnderLock(
     entry.snapshot = foldSurfaceMessage(entry.snapshot, msg);
     entry.version = msg.version || entry.version;
   });
+  if (options?.clearUnpinnedExcept) {
+    addUnpinnedStaleDeletes(dir, pending, options.clearUnpinnedExcept);
+  }
   const priorSeqs = [...pending.values()].map(p => p.prior?.seq ?? 0);
   const base = Math.max(readSeq(dir), ...priorSeqs);
   const ts = new Date().toISOString();
@@ -211,13 +304,18 @@ function commitUnderLock(
     if (!entry.snapshot) return tombstone(surfaceId, entry.version, seq, callId, ts);
     return {seq, callId, ts, message: entry.snapshot};
   });
+  const deletedIds = new Set<string>();
   for (const line of lines) {
     const deleted = line.message.deleteSurface?.surfaceId;
     if (deleted) {
       unlinkIfExists(join(dir, surfaceFileName(deleted)));
+      deletedIds.add(deleted);
     } else {
       writeSurfaceLine(dir, line as SnapshotLine);
     }
+  }
+  if (deletedIds.size > 0) {
+    pruneDeletedIdsFromLayout(dir, deletedIds);
   }
   writeSeq(dir, base + lines.length);
   return lines;
@@ -226,6 +324,7 @@ function commitUnderLock(
 function deleteUnderLock(dir: string, surfaceId: string, callId: string): StoreLine | null {
   const prior = readSurfaceLineOrWarn(dir, surfaceId);
   if (!unlinkIfExists(join(dir, surfaceFileName(surfaceId)))) return null;
+  pruneDeletedIdsFromLayout(dir, new Set([surfaceId]));
   const seq = Math.max(readSeq(dir), prior?.seq ?? 0) + 1;
   writeSeq(dir, seq);
   const version = prior?.message.version ?? DEFAULT_VERSION;

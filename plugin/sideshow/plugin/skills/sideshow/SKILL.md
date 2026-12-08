@@ -56,8 +56,8 @@ When `render_sideshow` is neither a native tool nor a lazily loaded MCP tool on 
 3. Always pass your `conversationId` from the conversation metadata or `$ANTIGRAVITY_CONVERSATION_ID`, because the long-lived MCP server cannot infer the active session.
 4. After a pane render, always include `[Sideshow](sidecar://sideshow/sideshow/)` inline in your reply. After an inline render, include the returned `<agent-embed ...></agent-embed>` tag and end your turn without calling `await_sideshow_action`.
 5. To update data on a live pane surface, send only `$/path = value` statements for the same `surfaceId` (named top-level keys are replaced; omitted keys are kept). Use `surface("<id>", update=true)` to swap components, or pass `replace: true` to re-create the surface from scratch.
-6. Creating a surface clears other surfaces from the pane by default. Pass `stack: true` with a distinct `surfaceId` to add a surface alongside existing ones, or `replace: true, stack: true` to re-create one surface in place.
-7. A pane surface is removed for good when the user presses its ✕ or clicks a one-shot button and the action is delivered. It does not come back after a pane reload or a host restart, and further `$/path` updates to it fail with "Surface not found". If you still need it, re-render it with `replace: true`.
+6. Creating a surface clears unpinned surfaces from the pane by default; user-pinned surfaces survive `stack: false` until explicitly deleted by `surfaceId` or replaced with `replace: true`. Pass `stack: true` with a distinct `surfaceId` to add a surface alongside existing ones, or `replace: true, stack: true` to re-create one surface in place.
+7. A pane surface is removed for good when the user presses its ✕ (quietly, without waking the agent) or clicks a one-shot button and the action is delivered. Flows that need a cancellation signal must render an explicit Cancel button. A removed surface does not come back after a pane reload or a host restart, and further `$/path` updates to it fail with "Surface not found". If you still need it, re-render it with `replace: true`.
 
 ## 4. Design rules
 
