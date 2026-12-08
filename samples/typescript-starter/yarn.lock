@@ -12515,15 +12515,15 @@ __metadata:
   linkType: hard
 
 "cross-spawn@npm:^6.0.5":
-  version: 6.0.7
-  resolution: "cross-spawn@npm:6.0.7"
+  version: 6.0.10
+  resolution: "cross-spawn@npm:6.0.10"
   dependencies:
     nice-try: "npm:^1.0.4"
     path-key: "npm:^2.0.1"
     semver: "npm:^5.5.0"
     shebang-command: "npm:^1.2.0"
     which: "npm:^1.2.9"
-  checksum: 10/3503a57bdc22ff371b685a4fef0760182fff3c39d548db6f556495de8b45200cfc70fd422505a14a79bc76c5a0c66b031dd14ee9205c1188f04202eb6b1bfc75
+  checksum: 10/e468437479cf9dbb56cf775db811feb1cd35d4317e7111e744105163626a1d56645d6a46ebc4849addce45f591f1ffa651aefbfd33533ea98f5aaedea9f81950
   languageName: node
   linkType: hard
 
