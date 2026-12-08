@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {isValidId} from '@sideshow/protocol';
-import {SurfaceStore} from '@sideshow/protocol/store-fs';
+import {isWatchedStoreFile, SurfaceStore} from '@sideshow/protocol/store-fs';
 
 /** Listener callback invoked when a watched conversation store changes on disk. */
 export type ChangeCallback = () => void;
@@ -31,15 +31,15 @@ const WATCHED_PATH = /^([A-Za-z0-9_-]+)(?:[/\\](.+)|\.jsonl(?:\.migrated)?)?$/;
 
 /**
  * Maps a watcher file name to the conversation it belongs to. Returns
- * undefined for unrelated names and for dot files inside a conversation
- * directory (the lock and temporary files), which change on every commit
- * without changing what readers see.
+ * undefined for unrelated names and for files inside a conversation directory
+ * other than `<surfaceId>.jsonl` and `_seq` (such as `_layout.json`, `.lock`,
+ * and temporary files), which do not change live surfaces.
  */
 export function conversationIdForPath(filename: string): string | undefined {
   const match = WATCHED_PATH.exec(filename);
   if (!match) return undefined;
   const inner = match[2];
-  if (inner !== undefined && path.basename(inner).startsWith('.')) return undefined;
+  if (inner !== undefined && !isWatchedStoreFile(path.basename(inner))) return undefined;
   return match[1];
 }
 
