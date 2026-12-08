@@ -791,8 +791,14 @@ describe('initPaneApp', () => {
       const {client, sockets, streams} = await initWith('conv_fallback_hidden', true);
 
       // Pane becomes hidden before the initial WebSocket handshake rejects.
-      Object.defineProperty(window, 'innerWidth', {value: 0, configurable: true});
-      Object.defineProperty(window, 'innerHeight', {value: 0, configurable: true});
+      Object.defineProperty(window, 'innerWidth', {
+        value: 0,
+        configurable: true,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        value: 0,
+        configurable: true,
+      });
 
       // Pre-open WebSocket failure switches to SSE; onTransportChange sees hidden and disconnects.
       sockets()[0].triggerClose();
@@ -849,7 +855,10 @@ describe('initPaneApp', () => {
         // When /api/config omits wsBaseUrl (or returns a non-ws scheme), skip port-80 WS and use SSE.
         const noWsFetch = vi.fn().mockImplementation(async (url: string) => {
           if (url === './api/config') {
-            return {ok: true, json: async () => ({wsBaseUrl: 'javascript:alert(1)'})};
+            return {
+              ok: true,
+              json: async () => ({wsBaseUrl: 'javascript:alert(1)'}),
+            };
           }
           return {ok: true, json: async () => ({ok: true})};
         });
@@ -928,7 +937,10 @@ describe('initPaneApp', () => {
           if (url === './api/config') {
             return new Promise(() => {});
           }
-          return Promise.resolve({ok: true, json: async () => ({ok: true})});
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ok: true}),
+          });
         });
 
         const initPromise = initPaneApp({
@@ -1143,7 +1155,7 @@ describe('initPaneApp', () => {
       delete (window as any).sidecar;
     });
 
-    it('posts the delete route on dismiss and then sends dismiss_surface', async () => {
+    it('posts the delete route quietly on dismiss without sending dismiss_surface', async () => {
       const {paneView, log, deleteBodies, deleteHeaders} = await setup();
 
       const closeBtn = paneView.shadowRoot!.querySelector(
@@ -1153,7 +1165,7 @@ describe('initPaneApp', () => {
       expect(paneView.isSurfaceDismissed('surf')).toBe(true);
       await flush();
 
-      expect(log).toEqual(['delete', 'send:dismiss']);
+      expect(log).toEqual(['delete']);
       expect(deleteBodies).toEqual([
         {
           conversationId: 'conv_remove',
@@ -1164,14 +1176,14 @@ describe('initPaneApp', () => {
       expect(deleteHeaders[0]['X-Sidecar-Token']).toBe('tok_remove');
     });
 
-    it('still sends dismiss_surface when the delete route reports a lock timeout', async () => {
+    it('logs a warning on lock timeout without waking the agent on dismiss', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const {paneView, log} = await setup({deleteStatus: 423});
 
       (paneView.shadowRoot!.querySelector('.a2ui-surface-close-btn') as HTMLButtonElement).click();
       await flush();
 
-      expect(log).toEqual(['delete', 'send:dismiss']);
+      expect(log).toEqual(['delete']);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('HTTP 423'));
       warn.mockRestore();
     });
@@ -1274,6 +1286,152 @@ describe('initPaneApp', () => {
 
       expect(paneView.isSurfaceDismissed('surf')).toBe(false);
       expect(paneView.shadowRoot!.querySelector('[data-surface-id="surf"]')).not.toBeNull();
+    });
+  });
+
+  describe('Adaptive Surface Deck wiring', () => {
+    afterEach(() => {
+      delete (window as any).sidecar;
+    });
+
+    it('shows header Stack/Tabs toggle at 2+ surfaces and serializes POST /api/layout single-flight', async () => {
+      const layoutRequests: Array<{body: any; keepalive?: boolean}> = [];
+      let resolveFirst!: (val: any) => void;
+      let layoutCallCount = 0;
+      const fetchFn = vi.fn((url: any, init?: any) => {
+        if (String(url).includes('/api/layout')) {
+          layoutCallCount += 1;
+          layoutRequests.push({
+            body: JSON.parse(init.body),
+            keepalive: init.keepalive,
+          });
+          if (layoutCallCount === 1) {
+            return new Promise(resolve => {
+              resolveFirst = resolve;
+            });
+          }
+          return Promise.resolve({ok: true, status: 200});
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => ({}),
+        });
+      });
+
+      const es = new FakeEventSource('http://localhost/api/stream');
+      const instance = await initPaneApp({
+        container,
+        search: '?conversationId=conv_deck&token=tok_deck',
+        fetchFn: fetchFn as any,
+        eventSourceFactory: () => es as any,
+      });
+      const paneView = container.querySelector('#sideshow-view') as SideshowView;
+      const toggle = container.querySelector('#view-mode-toggle') as HTMLElement;
+      expect(paneView.manageableSurfaces).toBe(true);
+      expect(toggle.style.display).toBe('none');
+
+      instance!.applier.apply([
+        {
+          seq: 1,
+          ts: new Date().toISOString(),
+          callId: 'c1',
+          message: {
+            version: 'v0.9',
+            createSurface: {surfaceId: 's1', catalogId: 'basic'},
+          },
+        },
+        {
+          seq: 2,
+          ts: new Date().toISOString(),
+          callId: 'c2',
+          message: {
+            version: 'v0.9',
+            createSurface: {surfaceId: 's2', catalogId: 'basic'},
+          },
+        },
+      ]);
+      await paneView.updateComplete;
+      expect(toggle.style.display).toBe('inline-flex');
+
+      // Rapid clicks coalesce into single-flight requests
+      const tabsBtn = toggle.querySelector('button[data-view-mode="tabs"]') as HTMLButtonElement;
+      const stackBtn = toggle.querySelector('button[data-view-mode="stack"]') as HTMLButtonElement;
+      tabsBtn.click();
+      stackBtn.click();
+      tabsBtn.click();
+      expect(layoutRequests).toHaveLength(1);
+      expect(layoutRequests[0].body.layout.viewMode).toBe('tabs');
+
+      // Reconnect snapshot while dirty must not clobber optimistic tabs mode
+      es.emit('snapshot', {
+        data: JSON.stringify({
+          lines: [],
+          layout: {
+            version: 1,
+            viewMode: 'stack',
+            order: [],
+            pinned: [],
+            collapsed: [],
+            updatedAt: '',
+          },
+        }),
+      });
+      expect(paneView.layout.viewMode).toBe('tabs');
+
+      // Flush on pagehide sends keepalive: true
+      window.dispatchEvent(new Event('pagehide'));
+      expect(layoutRequests.some(r => r.keepalive === true)).toBe(true);
+
+      resolveFirst({ok: true, status: 200});
+      await new Promise(r => setTimeout(r, 0));
+    });
+
+    it('does not call closeAuxPane on one-shot submit when another surface remains visible', async () => {
+      const toggleSpy = vi.fn();
+      (window as any).sidecar = {ui: {toggleAuxPane: toggleSpy}};
+      const fetchFn = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+      }));
+      const instance = await initPaneApp({
+        container,
+        search: '?conversationId=conv_multi&token=tok',
+        fetchFn: fetchFn as any,
+        eventSourceFactory: url => new FakeEventSource(url) as any,
+        sendMessageFn: async () => ({ok: true}),
+      });
+      const paneView = container.querySelector('#sideshow-view') as SideshowView;
+      instance!.applier.apply([
+        {
+          seq: 1,
+          ts: new Date().toISOString(),
+          callId: 'c1',
+          message: {
+            version: 'v0.9',
+            createSurface: {surfaceId: 'pinned_monitor', catalogId: 'basic'},
+          },
+        },
+        {
+          seq: 2,
+          ts: new Date().toISOString(),
+          callId: 'c2',
+          message: {
+            version: 'v0.9',
+            createSurface: {surfaceId: 'decision', catalogId: 'basic'},
+          },
+        },
+      ]);
+      await paneView.updateComplete;
+
+      const decisionSurface = instance!.applier.getProcessor().getSurface('decision');
+      decisionSurface?.dispatchAction({name: 'submit', context: {label: 'Submit'}}, 'submit_btn');
+      await new Promise(r => setTimeout(r, 0));
+
+      expect(paneView.isSurfaceDismissed('decision')).toBe(true);
+      expect(paneView.getVisibleSurfaceCount()).toBe(1);
+      expect(toggleSpy).not.toHaveBeenCalled();
     });
   });
 });

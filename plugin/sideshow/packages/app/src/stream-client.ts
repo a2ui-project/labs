@@ -22,6 +22,8 @@ import {
   STREAM_WS_PATH,
   StoreLine,
   StreamEvent,
+  type PaneLayout,
+  parseOptionalSnapshotLayout,
   parseSnapshotLineArray,
   parseStoreLine,
   parseWsEvent,
@@ -87,6 +89,8 @@ export interface StreamClientOptions {
   webSocketFactory?: (url: string) => WebSocket;
   /** Called when the active transport changes, including the fallback from WebSocket to SSE. */
   onTransportChange?: (transport: StreamTransport) => void;
+  /** Called when a snapshot event includes persisted pane layout metadata. */
+  onLayout?: (layout: PaneLayout) => void;
   /** Called once when the sidecar starts serving a different pane build than this page loaded. */
   onBuildChanged?: () => void;
   /** URL of the config endpoint that reports `buildId`. Defaults to `./api/config`. */
@@ -107,6 +111,29 @@ function defaultStorage(): BuildReloadStorage | undefined {
 }
 
 /**
+ * Parses the data of a `snapshot` event: `{lines: StoreLine[], layout?: PaneLayout}`.
+ *
+ * Isolates `layout` parsing so a malformed or unsupported layout never blocks
+ * reconciling `lines`.
+ *
+ * @throws {Error} When the payload is not JSON or has no `lines` array.
+ */
+export function parseSnapshotEvent(data: string): {
+  lines: StoreLine[];
+  layout?: PaneLayout;
+} {
+  const payload = JSON.parse(data) as {lines?: unknown; layout?: unknown};
+  if (!payload || !Array.isArray(payload.lines)) {
+    throw new Error('Snapshot event has no lines array');
+  }
+  const layout = parseOptionalSnapshotLayout(payload.layout);
+  return {
+    lines: parseSnapshotLineArray(payload.lines),
+    ...(layout !== undefined ? {layout} : {}),
+  };
+}
+
+/**
  * Parses the data of a `snapshot` event: `{lines: StoreLine[]}` with one line per live surface.
  *
  * Skips and logs malformed lines, so one bad surface file cannot keep the pane
@@ -115,11 +142,7 @@ function defaultStorage(): BuildReloadStorage | undefined {
  * @throws {Error} When the payload is not JSON or has no `lines` array.
  */
 export function parseSnapshotLines(data: string): StoreLine[] {
-  const payload = JSON.parse(data) as {lines?: unknown};
-  if (!payload || !Array.isArray(payload.lines)) {
-    throw new Error('Snapshot event has no lines array');
-  }
-  return parseSnapshotLineArray(payload.lines);
+  return parseSnapshotEvent(data).lines;
 }
 
 /** The page URL to resolve relative endpoints against, or a placeholder outside a page. */
@@ -444,6 +467,9 @@ export class StreamClient {
     if (evt.type === STREAM_EVENT_LINE) {
       this.options.applier.apply([evt.line]);
     } else if (evt.type === STREAM_EVENT_SNAPSHOT) {
+      if (evt.layout !== undefined) {
+        this.options.onLayout?.(evt.layout);
+      }
       this.options.applier.reconcile(evt.lines);
     } else {
       this.handleReset();
@@ -538,7 +564,11 @@ export class StreamClient {
 
     es.addEventListener(STREAM_EVENT_SNAPSHOT, (event: MessageEvent) => {
       try {
-        this.options.applier.reconcile(parseSnapshotLines(event.data));
+        const snap = parseSnapshotEvent(event.data);
+        if (snap.layout !== undefined) {
+          this.options.onLayout?.(snap.layout);
+        }
+        this.options.applier.reconcile(snap.lines);
       } catch (err) {
         console.error('[StreamClient] Failed to parse stream snapshot:', err);
       }
