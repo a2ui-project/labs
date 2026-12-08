@@ -104,11 +104,11 @@ export function normalizePointer(path: string): string {
 export function parsePointerSegments(path: string): string[] {
   const norm = normalizePointer(path);
   if (norm === '/') return [];
-  return norm
+  const segments = norm
     .slice(1)
     .split('/')
-    .map(seg => seg.replace(/~1/g, '/').replace(/~0/g, '~'))
-    .filter(seg => !FORBIDDEN_SEGMENTS.has(seg));
+    .map(seg => seg.replace(/~1/g, '/').replace(/~0/g, '~'));
+  return segments.some(seg => FORBIDDEN_SEGMENTS.has(seg)) ? [] : segments;
 }
 
 /** Escapes a single segment for inclusion in an RFC 6901 JSON Pointer. */
@@ -119,6 +119,9 @@ export function escapePointerSegment(seg: string): string {
 /** Reads a nested value at `pointer` from `root`. */
 export function getJsonAtPointer(root: JsonObject, pointer: string): JsonValue | undefined {
   const segments = parsePointerSegments(pointer);
+  if (normalizePointer(pointer) !== '/' && segments.length === 0) {
+    return undefined;
+  }
   let cur: JsonValue = root;
   for (const seg of segments) {
     if (Array.isArray(cur)) {

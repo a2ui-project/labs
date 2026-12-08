@@ -90,8 +90,8 @@ type SurfaceSnapshot struct {
 // TransactFunc matches the transaction runner passed to websocket.Server.Apply callbacks.
 type TransactFunc func(func(*crdt.Transaction))
 
-// SeedSurface initializes an empty room Y.Doc with an A2UI v1.0 surface seed.
-// Must be called inside websocket.Server.Apply (outside transact).
+// SeedSurface initializes an empty room Y.Doc with an A2UI surface seed.
+// Callers must serialize per-room access (e.g. via Manager.lockRoom) and call outside transact.
 func SeedSurface(doc *crdt.Doc, transact TransactFunc, seed SurfaceSeed) error {
 	if seed.SurfaceID == "" {
 		return errors.New("seed surfaceId is required")
@@ -151,7 +151,7 @@ func ResetSurface(doc *crdt.Doc, transact TransactFunc, seed SurfaceSeed) error 
 	textPaths := CollectTextFieldPaths(seed.Components)
 
 	compKeys := doc.GetMap(rootComponentsKey).Keys()
-	orderLen := doc.GetArray(rootComponentOrderKey).Len()
+	orderLen := len(doc.GetArray(rootComponentOrderKey).ToSlice())
 	dataKeys := doc.GetMap(rootDataKey).Keys()
 
 	transact(func(txn *crdt.Transaction) {
@@ -194,32 +194,83 @@ func ResetSurface(doc *crdt.Doc, transact TransactFunc, seed SurfaceSeed) error 
 	return nil
 }
 
-// ApplyA2uiOperations applies granular A2UI v1.0 component and data-model updates to doc.
-// Existing Y.Map containers and Y.Text nodes are mutated in place so concurrent human edits merge cleanly.
+type normalizedDataOp struct {
+	pointer string
+	value   any
+}
+
+// ApplyA2uiOperations applies granular component and data-model updates to doc.
+// Data pointers are validated up front before mutation, and component updates run
+// before data writes so initial strings for newly added TextFields become Y.Text.
 func ApplyA2uiOperations(doc *crdt.Doc, transact TransactFunc, ops []A2uiOperation) error {
+	dataOps := make([]normalizedDataOp, 0, len(ops))
+	for _, op := range ops {
+		if op.UpdateDataModel == nil {
+			continue
+		}
+		ptr := NormalizePointer(op.UpdateDataModel.Path)
+		if ptr == "/local" || strings.HasPrefix(ptr, "/local/") {
+			// /local/* is strictly client-local viewport state; never write it to shared Y.Doc.
+			continue
+		}
+		if err := validateDataPointer(doc, ptr); err != nil {
+			return err
+		}
+		dataOps = append(dataOps, normalizedDataOp{
+			pointer: ptr,
+			value:   op.UpdateDataModel.Value,
+		})
+	}
 	for _, op := range ops {
 		if op.UpdateComponents != nil && len(op.UpdateComponents.Components) > 0 {
 			applyUpdateComponents(doc, transact, op.UpdateComponents.Components)
 		}
-		if op.UpdateDataModel != nil {
-			snap := ReadSurfaceSnapshot(doc)
-			textPaths := CollectTextFieldPaths(snap.Components)
-			ptr := normalizePointer(op.UpdateDataModel.Path)
-			if strings.HasPrefix(ptr, "/local/") || ptr == "/local" {
-				// /local/* is strictly client-local viewport state; never write it to shared Y.Doc.
-				continue
-			}
-			if err := SetDataAtPointer(doc, transact, ptr, op.UpdateDataModel.Value, textPaths); err != nil {
-				return err
-			}
+	}
+	if len(dataOps) == 0 {
+		return nil
+	}
+	textPaths := CollectTextFieldPaths(ReadSurfaceSnapshot(doc).Components)
+	for _, op := range dataOps {
+		if err := SetDataAtPointer(doc, transact, op.pointer, op.value, textPaths); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
+func validateDataPointer(doc *crdt.Doc, ptr string) error {
+	if ptr == "/" || ptr == "/shared" || ptr == "/users" {
+		return fmt.Errorf("refusing to overwrite protected namespace %q", ptr)
+	}
+	segments, err := parsePointerSegments(ptr)
+	if err != nil {
+		return err
+	}
+	return ensureNoArrayTraversal(doc.GetMap(rootDataKey), segments)
+}
+
+func ensureNoArrayTraversal(root *crdt.YMap, segments []string) error {
+	parent := root
+	for i := 0; i < len(segments)-1; i++ {
+		nextVal, ok := parent.Get(segments[i])
+		if !ok {
+			return nil
+		}
+		if _, isArr := nextVal.(*crdt.YArray); isArr {
+			return fmt.Errorf("cannot traverse Y.Array at %q with segment %q", "/"+strings.Join(segments[:i+1], "/"), segments[i+1])
+		}
+		nextMap, isMap := nextVal.(*crdt.YMap)
+		if !isMap {
+			return nil
+		}
+		parent = nextMap
+	}
+	return nil
+}
+
 // applyUpdateComponents reads existing keys outside transact because ygo's
-// YMap.Get/Keys acquire doc.mu.RLock (calling them inside transact deadlocks);
-// websocket.Server.Apply already serializes per-room callbacks.
+// YMap.Get/Keys acquire doc.mu.RLock (calling them inside transact deadlocks).
+// Callers must hold Manager's per-room mutex; websocket.Server.Apply runs callbacks concurrently.
 func applyUpdateComponents(doc *crdt.Doc, transact TransactFunc, comps []map[string]any) {
 	compRoot := doc.GetMap(rootComponentsKey)
 	orderArr := doc.GetArray(rootComponentOrderKey)
@@ -277,7 +328,7 @@ func SetDataAtPointer(
 	value any,
 	textPaths map[string]bool,
 ) error {
-	norm := normalizePointer(pointer)
+	norm := NormalizePointer(pointer)
 	if norm == "/" {
 		obj, ok := toStringKeyedMap(value)
 		if !ok {
@@ -322,6 +373,9 @@ func SetDataAtPointer(
 		nextVal, ok := parentMap.Get(segments[i])
 		if !ok {
 			break
+		}
+		if _, isArr := nextVal.(*crdt.YArray); isArr {
+			return fmt.Errorf("cannot traverse Y.Array at %q with segment %q", "/"+strings.Join(segments[:i+1], "/"), segments[i+1])
 		}
 		nextMap, isYMap := nextVal.(*crdt.YMap)
 		if !isYMap {
@@ -478,7 +532,7 @@ func CollectTextFieldPaths(components []map[string]any) map[string]bool {
 		if rawPath == "" {
 			continue
 		}
-		norm := normalizePointer(rawPath)
+		norm := NormalizePointer(rawPath)
 		paths[norm] = true
 		if after, ok := strings.CutPrefix(norm, "/me/"); ok {
 			// Marker pattern `/users/*/<suffix>` so per-user TextFields also get Y.Text.
@@ -637,10 +691,10 @@ func resolveExistingMapAtSegments(root *crdt.YMap, segments []string) *crdt.YMap
 }
 
 func readStringArray(arr *crdt.YArray) []string {
-	n := arr.Len()
-	out := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		if s, ok := arr.Get(i).(string); ok && s != "" {
+	items := arr.ToSlice()
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if s, ok := item.(string); ok && s != "" {
 			out = append(out, s)
 		}
 	}
@@ -675,7 +729,7 @@ func collectCrdtFieldInfo(m *crdt.YMap, prefix string, out *[]CrdtFieldInfo) {
 			*out = append(*out, CrdtFieldInfo{
 				Path:     ptr,
 				CrdtType: "Y.Array",
-				Preview:  fmt.Sprintf("[%d items]", typed.Len()),
+				Preview:  fmt.Sprintf("[%d items]", len(typed.ToSlice())),
 			})
 		default:
 			raw, _ := json.Marshal(typed)
@@ -696,19 +750,30 @@ func truncatePreview(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "..."
 }
 
-func normalizePointer(ptr string) string {
+// NormalizePointer canonicalizes an RFC 6901 JSON Pointer ("", "///" -> "/"; "shared/" -> "/shared").
+func NormalizePointer(ptr string) string {
 	trimmed := strings.TrimSpace(ptr)
 	if trimmed == "" || trimmed == "/" {
 		return "/"
 	}
 	if !strings.HasPrefix(trimmed, "/") {
-		return "/" + trimmed
+		trimmed = "/" + trimmed
 	}
-	return strings.TrimRight(trimmed, "/")
+	trimmed = strings.TrimRight(trimmed, "/")
+	if trimmed == "" {
+		return "/"
+	}
+	return trimmed
+}
+
+// IsProtectedDataPath reports whether ptr targets root, "/shared", "/users", or "/local" state.
+func IsProtectedDataPath(ptr string) bool {
+	norm := NormalizePointer(ptr)
+	return norm == "/" || norm == "/shared" || norm == "/users" || norm == "/local" || strings.HasPrefix(norm, "/local/")
 }
 
 func parsePointerSegments(ptr string) ([]string, error) {
-	norm := normalizePointer(ptr)
+	norm := NormalizePointer(ptr)
 	if norm == "/" {
 		return nil, nil
 	}

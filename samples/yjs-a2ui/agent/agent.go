@@ -28,7 +28,7 @@ const systemPrompt = `You are an AI co-pilot participating as a live Yjs CRDT pe
 
 CRITICAL MULTIPLAYER CRDT RULES:
 1. Multiple humans (e.g. alice, bob, charlie) may be typing into TextFields or toggling controls right now.
-2. NEVER emit an updateDataModel at path "/" or "/shared" or "/users" that wipes sibling keys. Always emit granular leaf JSON Pointers (e.g. "/shared/agentSummary", "/shared/actionItem1Title", "/shared/latencyBudgetMs").
+2. NEVER emit an updateDataModel at path "/" or "/shared" or "/users" that wipes sibling keys. Always emit granular leaf JSON Pointers (e.g. "/shared/agentSummary", "/shared/actionItem1Title", "/shared/latencyBudgetMs"). For array fields (such as ChoicePicker values), replace the whole array path rather than targeting indexed subpaths like "/shared/priorityPillars/0".
 3. NEVER write to "/local/..." paths (those are private per-viewport filters).
 4. When adding UI components via updateComponents, ALWAYS use exact A2UI v0.9 BasicCatalog schemas:
    - Card: {"id": "...", "component": "Card", "child": "body_col_id"} (uses single "child" string ID)
@@ -132,13 +132,10 @@ func compactSnapshotForLLM(snap room.SurfaceSnapshot) map[string]any {
 	}
 }
 
-var commonMaterialProps = map[string]bool{
+var commonBasicCatalogProps = map[string]bool{
 	"id":            true,
 	"component":     true,
-	"catalogId":     true,
 	"accessibility": true,
-	"metadata":      true,
-	"visible":       true,
 	"weight":        true,
 }
 
@@ -191,9 +188,9 @@ func sanitizeLLMOperations(raw string, snap room.SurfaceSnapshot) (room.AgentTur
 	for _, op := range parsed.Operations {
 		var outOp room.A2uiOperation
 		if op.UpdateDataModel != nil {
-			p := strings.TrimSpace(op.UpdateDataModel.Path)
+			p := room.NormalizePointer(op.UpdateDataModel.Path)
 			// Refuse root wipes or /local writes.
-			if p == "" || p == "/" || p == "/shared" || p == "/users" || strings.HasPrefix(p, "/local") {
+			if room.IsProtectedDataPath(p) {
 				continue
 			}
 			outOp.UpdateDataModel = &room.UpdateDataModelPayload{
@@ -205,7 +202,7 @@ func sanitizeLLMOperations(raw string, snap room.SurfaceSnapshot) (room.AgentTur
 		if op.UpdateComponents != nil && len(op.UpdateComponents.Components) > 0 {
 			validComps := make([]map[string]any, 0, len(op.UpdateComponents.Components))
 			for _, comp := range op.UpdateComponents.Components {
-				if normalized, ok := normalizeMaterialV1Component(comp); ok {
+				if normalized, ok := normalizeBasicCatalogComponent(comp); ok {
 					validComps = append(validComps, normalized)
 				}
 			}
@@ -305,7 +302,30 @@ func ensureOrphanCardsAttachedToRoot(incoming []map[string]any, existing []map[s
 	return append([]map[string]any{rootPatch}, incoming...)
 }
 
-func normalizeMaterialV1Component(comp map[string]any) (map[string]any, bool) {
+var (
+	validButtonVariants = map[string]bool{
+		"default":    true,
+		"primary":    true,
+		"borderless": true,
+	}
+	validTextFieldVariants = map[string]bool{
+		"shortText": true,
+		"longText":  true,
+		"number":    true,
+		"obscured":  true,
+	}
+	validTextVariants = map[string]bool{
+		"h1":      true,
+		"h2":      true,
+		"h3":      true,
+		"h4":      true,
+		"h5":      true,
+		"caption": true,
+		"body":    true,
+	}
+)
+
+func normalizeBasicCatalogComponent(comp map[string]any) (map[string]any, bool) {
 	id, _ := comp["id"].(string)
 	compType, _ := comp["component"].(string)
 	allowedProps, isAllowed := allowedPropsByComponent[compType]
@@ -317,66 +337,24 @@ func normalizeMaterialV1Component(comp map[string]any) (map[string]any, bool) {
 		raw[k] = v
 	}
 
-	// Repair common v0.8/v0.9 hallucinations before strict property filtering.
-	if compType == "Card" || compType == "Column" || compType == "Row" {
-		if child, ok := raw["child"].(string); ok && raw["children"] == nil {
-			raw["children"] = []any{child}
-		}
-		if compType == "Card" {
-			if v, ok := raw["variant"].(string); ok && v != "elevated" && v != "filled" && v != "outlined" {
-				raw["variant"] = "outlined"
-			}
-		}
-	}
-	if compType == "Button" {
-		if text, ok := raw["text"].(string); ok && raw["labelText"] == nil {
-			raw["labelText"] = text
-		}
-		if label, ok := raw["label"].(string); ok && raw["labelText"] == nil {
-			raw["labelText"] = label
-		}
-		if v, ok := raw["variant"].(string); ok && v != "default" && v != "toggle" {
-			if v == "elevated" || v == "filled" || v == "tonal" || v == "outlined" || v == "text" {
-				if raw["configuration"] == nil {
-					raw["configuration"] = v
+	switch compType {
+	case "Card":
+		if raw["child"] == nil {
+			if children, ok := raw["children"].([]any); ok && len(children) == 1 {
+				if first, ok := children[0].(string); ok && first != "" {
+					raw["child"] = first
 				}
 			}
+		}
+	case "Column", "Row":
+		if child, ok := raw["child"].(string); ok && child != "" && raw["children"] == nil {
+			raw["children"] = []any{child}
+		}
+	case "Button":
+		if v, ok := raw["variant"].(string); ok && !validButtonVariants[v] {
 			delete(raw, "variant")
 		}
-		if cfg, ok := raw["configuration"].(string); ok &&
-			cfg != "elevated" && cfg != "filled" && cfg != "tonal" && cfg != "outlined" && cfg != "text" {
-			raw["configuration"] = "outlined"
-		}
-	}
-	if compType == "Checkbox" || compType == "Switch" {
-		if v, ok := raw["value"]; ok && raw["checked"] == nil {
-			raw["checked"] = v
-		}
-	}
-	if compType == "OptionSelector" {
-		if v, ok := raw["value"]; ok && raw["selectedValues"] == nil {
-			raw["selectedValues"] = v
-		}
-	}
-	if compType == "Chips" {
-		if v, ok := raw["variant"].(string); ok &&
-			v != "filter-single" && v != "filter-multiple" && v != "input" && v != "assist" && v != "suggestion" {
-			raw["variant"] = "filter-multiple"
-		}
-	}
-	if compType == "Banner" {
-		if v, ok := raw["variant"].(string); ok && v != "basic" && v != "rich" {
-			raw["variant"] = "basic"
-		}
-		if raw["text"] == nil {
-			if sub, ok := raw["subtitle"]; ok {
-				raw["text"] = sub
-			} else {
-				raw["text"] = ""
-			}
-		}
-	}
-	if compType == "Text" {
+	case "Text":
 		if raw["text"] == nil {
 			if lbl, ok := raw["label"]; ok {
 				raw["text"] = lbl
@@ -384,63 +362,20 @@ func normalizeMaterialV1Component(comp map[string]any) (map[string]any, bool) {
 				raw["text"] = ""
 			}
 		}
-		if style, ok := raw["textStyle"].(string); ok && style != "" {
-			if !strings.HasPrefix(style, "md.sys.typescale.") {
-				style = "md.sys.typescale." + style
-			}
-			if !validTypographyTokens[style] {
-				style = "md.sys.typescale.body-medium"
-			}
-			raw["textStyle"] = style
+		if v, ok := raw["variant"].(string); ok && !validTextVariants[v] {
+			delete(raw, "variant")
 		}
-	}
-	if compType == "TextField" {
-		if v, ok := raw["variant"].(string); ok && v != "filled" && v != "outlined" {
-			raw["variant"] = "outlined"
-		}
-		if t, ok := raw["type"].(string); ok && t != "text" && t != "email" && t != "number" && t != "tel" && t != "url" {
-			raw["type"] = "text"
+	case "TextField":
+		if v, ok := raw["variant"].(string); ok && !validTextFieldVariants[v] {
+			delete(raw, "variant")
 		}
 	}
 
 	out := make(map[string]any, len(raw))
 	for k, v := range raw {
-		if commonMaterialProps[k] || allowedProps[k] {
+		if commonBasicCatalogProps[k] || allowedProps[k] {
 			out[k] = v
 		}
 	}
 	return out, true
-}
-
-var validTypographyTokens = map[string]bool{
-	"md.sys.typescale.body-large":                 true,
-	"md.sys.typescale.body-medium":                true,
-	"md.sys.typescale.body-small":                 true,
-	"md.sys.typescale.display-large":              true,
-	"md.sys.typescale.display-medium":             true,
-	"md.sys.typescale.display-small":              true,
-	"md.sys.typescale.emphasized.body-large":      true,
-	"md.sys.typescale.emphasized.body-medium":     true,
-	"md.sys.typescale.emphasized.body-small":      true,
-	"md.sys.typescale.emphasized.display-large":   true,
-	"md.sys.typescale.emphasized.display-medium":  true,
-	"md.sys.typescale.emphasized.display-small":   true,
-	"md.sys.typescale.emphasized.headline-large":  true,
-	"md.sys.typescale.emphasized.headline-medium": true,
-	"md.sys.typescale.emphasized.headline-small":  true,
-	"md.sys.typescale.emphasized.label-large":     true,
-	"md.sys.typescale.emphasized.label-medium":    true,
-	"md.sys.typescale.emphasized.label-small":     true,
-	"md.sys.typescale.emphasized.title-large":     true,
-	"md.sys.typescale.emphasized.title-medium":    true,
-	"md.sys.typescale.emphasized.title-small":     true,
-	"md.sys.typescale.headline-large":             true,
-	"md.sys.typescale.headline-medium":            true,
-	"md.sys.typescale.headline-small":             true,
-	"md.sys.typescale.label-large":                true,
-	"md.sys.typescale.label-medium":               true,
-	"md.sys.typescale.label-small":                true,
-	"md.sys.typescale.title-large":                true,
-	"md.sys.typescale.title-medium":               true,
-	"md.sys.typescale.title-small":                true,
 }

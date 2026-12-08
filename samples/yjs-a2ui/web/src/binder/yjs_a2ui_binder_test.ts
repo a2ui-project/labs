@@ -24,7 +24,13 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import * as yjs from 'yjs';
 
 import {provideIsolatedA2uiRenderer} from '../catalog/catalog';
-import {type JsonObject, transformIndexAcrossEdit, type YDataValue} from './json_types';
+import {
+  getJsonAtPointer,
+  type JsonObject,
+  parsePointerSegments,
+  transformIndexAcrossEdit,
+  type YDataValue,
+} from './json_types';
 import {YjsA2uiBinder} from './yjs_a2ui_binder';
 
 function seedRoomDoc(doc: yjs.Doc): void {
@@ -292,5 +298,87 @@ describe('YjsA2uiBinder', () => {
     binder.dispose();
     awareness.destroy();
     doc.destroy();
+  });
+
+  it('rejects forbidden pointer segments, merges ChoicePicker Y.Array edits in place, and prunes removed components', () => {
+    expect(parsePointerSegments('/shared/prototype')).toEqual([]);
+    expect(getJsonAtPointer({shared: {ok: true}}, '/shared/prototype')).toBeUndefined();
+
+    const rendererA = createRenderer();
+    const rendererB = createRenderer();
+    const docA = new yjs.Doc();
+    const docB = new yjs.Doc();
+    seedRoomDoc(docA);
+    docA.transact(() => {
+      const shared = docA.getMap<YDataValue>('data').get('shared');
+      if (shared instanceof yjs.Map) {
+        const pillars = new yjs.Array<YDataValue>();
+        pillars.push(['latency']);
+        shared.set('pillars', pillars);
+      }
+      docA.getMap<YDataValue>('components').set(
+        'extra_text',
+        jsonObjToYMap({id: 'extra_text', component: 'Text', text: 'Temp'}),
+      );
+      docA.getArray<string>('componentOrder').push(['extra_text']);
+    });
+    yjs.applyUpdate(docB, yjs.encodeStateAsUpdate(docA));
+
+    const awarenessA = new awarenessProtocol.Awareness(docA);
+    const awarenessB = new awarenessProtocol.Awareness(docB);
+    const binderA = new YjsA2uiBinder({
+      doc: docA,
+      awareness: awarenessA,
+      renderer: rendererA,
+      actorId: 'alice',
+      displayName: 'Alice',
+    });
+    const binderB = new YjsA2uiBinder({
+      doc: docB,
+      awareness: awarenessB,
+      renderer: rendererB,
+      actorId: 'bob',
+      displayName: 'Bob',
+    });
+
+    const voteCtrl = binderA.getSnapshot().controls.find(c => c.componentId === 'my_vote');
+    expect(voteCtrl?.crdtKind).toBe('Y.Array');
+
+    const surfaceA = rendererA.surfaceGroup.getSurface('test_collab_surface')!;
+    const surfaceB = rendererB.surfaceGroup.getSurface('test_collab_surface')!;
+
+    // Forbidden segment and array-index traversal must not overwrite parent containers.
+    expect(binderA.resolveYText('/shared/notes/prototype')).toBeNull();
+    expect(() => surfaceA.dataModel.set('/shared/prototype', 'bad')).toThrow();
+    surfaceA.dataModel.set('/shared/pillars/0', 'clobber');
+    const sharedMapA = docA.getMap<YDataValue>('data').get('shared');
+    expect(sharedMapA).toBeInstanceOf(yjs.Map);
+    expect(sharedMapA instanceof yjs.Map ? sharedMapA.get('pillars') : null).toBeInstanceOf(
+      yjs.Array,
+    );
+
+    // Concurrent chip additions merge inside the shared Y.Array.
+    surfaceA.dataModel.set('/shared/pillars', ['latency', 'security']);
+    surfaceB.dataModel.set('/shared/pillars', ['latency', 'cost']);
+    const updateA = yjs.encodeStateAsUpdate(docA);
+    const updateB = yjs.encodeStateAsUpdate(docB);
+    yjs.applyUpdate(docA, updateB, 'remote');
+    yjs.applyUpdate(docB, updateA, 'remote');
+    const mergedA = surfaceA.dataModel.get<string[]>('/shared/pillars') ?? [];
+    expect([...mergedA].sort()).toEqual(['cost', 'latency', 'security']);
+
+    // Deleting a component from Y.Doc prunes it from SurfaceModel.componentsModel.
+    docB.transact(() => {
+      docB.getMap<YDataValue>('components').delete('extra_text');
+    });
+    yjs.applyUpdate(docA, yjs.encodeStateAsUpdate(docB), 'remote');
+    expect(surfaceA.componentsModel.get('extra_text')).toBeUndefined();
+
+    binderA.dispose();
+    binderB.dispose();
+    awarenessA.destroy();
+    awarenessB.destroy();
+    docA.destroy();
+    docB.destroy();
   });
 });

@@ -130,6 +130,16 @@ export class YjsA2uiSocket {
       socket.addEventListener('close', () => {
         if (this.ws === socket) {
           this.ws = null;
+          const remoteClientIds = Array.from(this.options.awareness.getStates().keys()).filter(
+            clientId => clientId !== this.options.doc.clientID,
+          );
+          if (remoteClientIds.length > 0) {
+            awarenessProtocol.removeAwarenessStates(
+              this.options.awareness,
+              remoteClientIds,
+              REMOTE_YJS_ORIGIN,
+            );
+          }
           this.options.onConnectionChange?.(false);
         }
         this.scheduleReconnect();
@@ -198,8 +208,6 @@ export class YjsA2uiSocket {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    this.options.doc.off('update', this.handleDocUpdate);
-    this.options.awareness.off('update', this.handleAwarenessUpdate);
     if (this.ws) {
       try {
         awarenessProtocol.removeAwarenessStates(
@@ -210,6 +218,10 @@ export class YjsA2uiSocket {
       } catch {
         // Ignore teardown errors.
       }
+    }
+    this.options.doc.off('update', this.handleDocUpdate);
+    this.options.awareness.off('update', this.handleAwarenessUpdate);
+    if (this.ws) {
       this.ws.close();
       this.ws = null;
     }

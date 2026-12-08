@@ -177,10 +177,71 @@ func TestSanitizeLLMOperationsStripsStrictUnknownPropsAndAttachesOrphanCards(t *
 	if comps[2]["child"] != "btn_1_text" {
 		t.Errorf("Button child = %v, want btn_1_text", comps[2]["child"])
 	}
+	if comps[2]["variant"] != "primary" {
+		t.Errorf("Button variant = %v, want primary", comps[2]["variant"])
+	}
 	if _, hasExtra := comps[2]["extraKey"]; hasExtra {
 		t.Errorf("Button kept unknown property 'extraKey': %+v", comps[2])
 	}
 	if _, hasHelper := comps[3]["helperText"]; hasHelper {
 		t.Errorf("Slider kept unknown property 'helperText': %+v", comps[3])
+	}
+}
+
+func TestSanitizeLLMOperationsNormalizesProtectedPathsAndV09Variants(t *testing.T) {
+	snap := room.SurfaceSnapshot{SurfaceID: "arch_tradeoff_surface"}
+	raw := `{
+		"summary": "Validate v0.9 fields and pointer normalization",
+		"operations": [
+			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "/shared/", "value": null}},
+			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "shared", "value": "wipe"}},
+			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "shared/", "value": "wipe"}},
+			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "/users/", "value": null}},
+			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "///", "value": null}},
+			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "local/sectionFilter", "value": "votes"}},
+			{"updateComponents": {"surfaceId": "arch_tradeoff_surface", "components": [
+				{"id": "c1", "component": "Card", "children": ["tf1"], "catalogId": "bad", "metadata": {}, "visible": true},
+				{"id": "tf1", "component": "TextField", "label": "Notes", "variant": "longText", "value": {"path": "/shared/notes"}},
+				{"id": "tf_bad", "component": "TextField", "label": "Bad", "variant": "outlined", "value": {"path": "/shared/bad"}},
+				{"id": "btn_borderless", "component": "Button", "variant": "borderless", "child": "t1"},
+				{"id": "btn_bad", "component": "Button", "variant": "toggle", "child": "t1"},
+				{"id": "t1", "component": "Text", "text": "Go", "variant": "invalid"}
+			]}}
+		]
+	}`
+
+	res, ok := sanitizeLLMOperations(raw, snap)
+	if !ok {
+		t.Fatalf("sanitizeLLMOperations() returned ok=false")
+	}
+	if len(res.Operations) != 1 || res.Operations[0].UpdateComponents == nil {
+		t.Fatalf("expected only UpdateComponents op after filtering protected paths, got %+v", res.Operations)
+	}
+	byID := make(map[string]map[string]any)
+	for _, c := range res.Operations[0].UpdateComponents.Components {
+		byID[c["id"].(string)] = c
+	}
+	if byID["c1"]["child"] != "tf1" {
+		t.Errorf("Card child = %v, want tf1", byID["c1"]["child"])
+	}
+	for _, legacy := range []string{"catalogId", "metadata", "visible", "children"} {
+		if _, exists := byID["c1"][legacy]; exists {
+			t.Errorf("Card retained legacy property %q: %+v", legacy, byID["c1"])
+		}
+	}
+	if byID["tf1"]["variant"] != "longText" {
+		t.Errorf("TextField variant = %v, want longText", byID["tf1"]["variant"])
+	}
+	if _, exists := byID["tf_bad"]["variant"]; exists {
+		t.Errorf("TextField retained invalid variant: %+v", byID["tf_bad"])
+	}
+	if byID["btn_borderless"]["variant"] != "borderless" {
+		t.Errorf("Button variant = %v, want borderless", byID["btn_borderless"]["variant"])
+	}
+	if _, exists := byID["btn_bad"]["variant"]; exists {
+		t.Errorf("Button retained invalid variant: %+v", byID["btn_bad"])
+	}
+	if _, exists := byID["t1"]["variant"]; exists {
+		t.Errorf("Text retained invalid variant: %+v", byID["t1"])
 	}
 }

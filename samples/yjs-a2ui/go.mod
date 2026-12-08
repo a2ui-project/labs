@@ -1,6 +1,6 @@
 module github.com/a2ui-project/labs/samples/yjs-a2ui
 
-go 1.27.3
+go 1.25.0
 
 require (
 	github.com/reearth/ygo v1.57.1

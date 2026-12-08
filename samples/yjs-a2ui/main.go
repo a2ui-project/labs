@@ -18,9 +18,9 @@ package main
 import (
 	"context"
 	"flag"
-	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -34,6 +34,7 @@ import (
 )
 
 var (
+	host   = flag.String("host", "127.0.0.1", "Host interface to bind the HTTP/WebSocket server on")
 	port   = flag.Int("port", 8890, "HTTP/WebSocket port to listen on")
 	webDir = flag.String("web_dir", "web/dist/browser", "Path to built Angular SPA assets")
 )
@@ -58,8 +59,8 @@ func resolveWebFS(dir string) fs.FS {
 			return os.DirFS(c)
 		}
 	}
-	log.Printf("Warning: built web assets not found at %q (run 'cd web && npm run build' or use 'npm run dev')", dir)
-	return os.DirFS(".")
+	log.Printf("Warning: built web assets not found at %q (run 'cd web && corepack pnpm run build' or use 'corepack pnpm run dev')", dir)
+	return nil
 }
 
 func main() {
@@ -76,7 +77,7 @@ func main() {
 	mux := http.NewServeMux()
 	mgr.RegisterRoutes(mux, resolveWebFS(*webDir))
 
-	addr := fmt.Sprintf(":%d", resolvePort())
+	addr := net.JoinHostPort(*host, strconv.Itoa(resolvePort()))
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           mux,
@@ -85,7 +86,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("Yjs + A2UI server listening on http://localhost%s", addr)
+		log.Printf("Yjs + A2UI server listening on http://%s", addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}

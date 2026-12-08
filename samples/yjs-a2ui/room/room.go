@@ -19,7 +19,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
+	"mime"
 	"net/http"
 	"regexp"
 	"strings"
@@ -30,7 +33,20 @@ import (
 	"github.com/reearth/ygo/provider/websocket"
 )
 
-var roomSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,62}$`)
+const (
+	maxRooms         = 64
+	maxConnections   = 256
+	maxPeersPerRoom  = 32
+	maxJSONBodyBytes = 1 << 20 // 1 MiB
+)
+
+var (
+	roomSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,62}$`)
+	// ErrRoomExists is returned by CreateRoom when the sanitized room slug already exists.
+	ErrRoomExists = errors.New("room already exists")
+	// ErrTooManyRooms is returned by CreateRoom when the server room cap is reached.
+	ErrTooManyRooms = errors.New("maximum room limit reached")
+)
 
 // AgentResponder synthesizes A2UI v1.0 operations in response to surface actions or room prompts.
 type AgentResponder interface {
@@ -83,6 +99,7 @@ type Manager struct {
 	agent       AgentResponder
 
 	mu        sync.RWMutex
+	roomLocks map[string]*sync.Mutex
 	seeds     map[string]SurfaceSeed
 	roomOrder []string
 	builtIn   map[string]bool
@@ -94,7 +111,10 @@ type Manager struct {
 func NewManager(ctx context.Context, agent AgentResponder) (*Manager, error) {
 	mem := websocket.NewMemoryPersistence()
 	ws := websocket.NewServerWithPersistence(mem)
-	ws.AllowedOrigins = []string{"*"}
+	ws.MaxRooms = maxRooms
+	ws.MaxResidentRooms = maxRooms
+	ws.MaxConnections = maxConnections
+	ws.MaxPeersPerRoom = maxPeersPerRoom
 	ws.RoomIdleTimeout = 24 * time.Hour
 	ws.AwarenessExpiry = 45 * time.Second
 
@@ -105,10 +125,29 @@ func NewManager(ctx context.Context, agent AgentResponder) (*Manager, error) {
 		ws:          ws,
 		persistence: mem,
 		agent:       agent,
+		roomLocks:   make(map[string]*sync.Mutex, len(builtIns)),
 		seeds:       make(map[string]SurfaceSeed, len(builtIns)),
 		roomOrder:   make([]string, 0, len(order)),
 		builtIn:     make(map[string]bool, len(builtIns)),
 		activity:    make(map[string][]ActivityEntry),
+	}
+	ws.AuthFunc = func(r *http.Request) bool {
+		roomID := r.PathValue("room")
+		if roomID == "" {
+			if idx := strings.LastIndex(r.URL.Path, "/"); idx >= 0 && idx+1 < len(r.URL.Path) {
+				roomID = r.URL.Path[idx+1:]
+			}
+		}
+		m.mu.RLock()
+		_, ok := m.seeds[roomID]
+		m.mu.RUnlock()
+		return ok
+	}
+	// Serialize inbound peer updates with Manager read-compute-transact calls (lock order: roomMu -> doc.mu).
+	ws.OnPeerUpdate = func(info websocket.PeerUpdateInfo, apply func() error) error {
+		unlock := m.lockRoom(info.Room)
+		defer unlock()
+		return apply()
 	}
 
 	for _, id := range order {
@@ -137,7 +176,26 @@ func (m *Manager) WebSocketHandler() http.Handler {
 	return m.ws
 }
 
+// lockRoom acquires the per-room mutex; callers must not hold m.mu or doc.mu.
+func (m *Manager) lockRoom(roomID string) func() {
+	m.mu.Lock()
+	rmMu, ok := m.roomLocks[roomID]
+	if !ok {
+		rmMu = &sync.Mutex{}
+		m.roomLocks[roomID] = rmMu
+	}
+	m.mu.Unlock()
+	rmMu.Lock()
+	return rmMu.Unlock
+}
+
 func (m *Manager) ensureSeeded(ctx context.Context, roomID string, seed SurfaceSeed) error {
+	unlock := m.lockRoom(roomID)
+	defer unlock()
+	return m.ensureSeededLocked(ctx, roomID, seed)
+}
+
+func (m *Manager) ensureSeededLocked(ctx context.Context, roomID string, seed SurfaceSeed) error {
 	var seedErr error
 	err := m.ws.Apply(ctx, roomID, func(doc *crdt.Doc, transact func(func(*crdt.Transaction))) {
 		seedErr = SeedSurface(doc, transact, seed)
@@ -153,11 +211,17 @@ func (m *Manager) ensureSeeded(ctx context.Context, roomID string, seed SurfaceS
 
 // Snapshot reads the current A2UI surface state from the room's Y.Doc.
 func (m *Manager) Snapshot(ctx context.Context, roomID string) (SurfaceSnapshot, error) {
+	unlock := m.lockRoom(roomID)
+	defer unlock()
+	return m.snapshotLocked(ctx, roomID)
+}
+
+func (m *Manager) snapshotLocked(ctx context.Context, roomID string) (SurfaceSnapshot, error) {
 	m.mu.RLock()
 	seed, known := m.seeds[roomID]
 	m.mu.RUnlock()
 	if known {
-		if err := m.ensureSeeded(ctx, roomID, seed); err != nil {
+		if err := m.ensureSeededLocked(ctx, roomID, seed); err != nil {
 			return SurfaceSnapshot{}, err
 		}
 	}
@@ -170,6 +234,8 @@ func (m *Manager) Snapshot(ctx context.Context, roomID string) (SurfaceSnapshot,
 
 // ApplyOperations applies A2UI v1.0 operations to roomID as a native Yjs CRDT peer.
 func (m *Manager) ApplyOperations(ctx context.Context, roomID string, ops []A2uiOperation) (SurfaceSnapshot, error) {
+	unlock := m.lockRoom(roomID)
+	defer unlock()
 	if len(ops) > 0 {
 		var opErr error
 		err := m.ws.Apply(ctx, roomID, func(doc *crdt.Doc, transact func(func(*crdt.Transaction))) {
@@ -182,15 +248,17 @@ func (m *Manager) ApplyOperations(ctx context.Context, roomID string, ops []A2ui
 			return SurfaceSnapshot{}, err
 		}
 	}
-	return m.Snapshot(ctx, roomID)
+	return m.snapshotLocked(ctx, roomID)
 }
 
 // ResetRoom restores a room's Y.Doc to its initial template seed while keeping peers connected.
 func (m *Manager) ResetRoom(ctx context.Context, roomID, actorID, actorName string) (SurfaceSnapshot, error) {
+	unlock := m.lockRoom(roomID)
 	m.mu.RLock()
 	seed, ok := m.seeds[roomID]
 	m.mu.RUnlock()
 	if !ok {
+		unlock()
 		return SurfaceSnapshot{}, fmt.Errorf("unknown room %q", roomID)
 	}
 	var resetErr error
@@ -198,44 +266,65 @@ func (m *Manager) ResetRoom(ctx context.Context, roomID, actorID, actorName stri
 		resetErr = ResetSurface(doc, transact, seed)
 	})
 	if resetErr != nil {
+		unlock()
 		return SurfaceSnapshot{}, resetErr
 	}
 	if err != nil && !errors.Is(err, websocket.ErrNoChanges) {
+		unlock()
+		return SurfaceSnapshot{}, err
+	}
+	snap, err := m.snapshotLocked(ctx, roomID)
+	unlock()
+	if err != nil {
 		return SurfaceSnapshot{}, err
 	}
 	if actorName == "" {
 		actorName = actorID
 	}
 	m.appendActivity(roomID, actorID, actorName, "reset", "Reset room surface and CRDT state to template defaults", "ygo")
-	return m.Snapshot(ctx, roomID)
+	return snap, nil
 }
 
 // CreateRoom provisions a new collaborative room and optionally invokes the agent with an initial prompt.
-func (m *Manager) CreateRoom(ctx context.Context, roomID, title, description, initialPrompt, actorID, actorName string) (RoomMeta, SurfaceSnapshot, error) {
+func (m *Manager) CreateRoom(ctx context.Context, roomID, title, description, initialPrompt, actorID, actorName string) (RoomMeta, SurfaceSnapshot, string, error) {
 	cleanID := sanitizeRoomSlug(roomID)
 	if !roomSlugPattern.MatchString(cleanID) {
-		return RoomMeta{}, SurfaceSnapshot{}, fmt.Errorf("invalid room id %q (use 2-63 lowercase alphanumeric, '-' or '_' chars)", roomID)
+		return RoomMeta{}, SurfaceSnapshot{}, "", fmt.Errorf("invalid room id %q (use 2-63 lowercase alphanumeric, '-' or '_' chars)", roomID)
 	}
 	seed := CustomBlankRoomSeed(cleanID, strings.TrimSpace(title), strings.TrimSpace(description))
 
 	m.mu.Lock()
-	if _, exists := m.seeds[cleanID]; !exists {
-		m.seeds[cleanID] = seed
-		m.roomOrder = append(m.roomOrder, cleanID)
-	} else {
-		seed = m.seeds[cleanID]
+	if _, exists := m.seeds[cleanID]; exists {
+		m.mu.Unlock()
+		return RoomMeta{}, SurfaceSnapshot{}, "", fmt.Errorf("%w: %q", ErrRoomExists, cleanID)
 	}
+	if len(m.seeds) >= maxRooms {
+		m.mu.Unlock()
+		return RoomMeta{}, SurfaceSnapshot{}, "", fmt.Errorf("%w (%d)", ErrTooManyRooms, maxRooms)
+	}
+	m.seeds[cleanID] = seed
+	m.roomOrder = append(m.roomOrder, cleanID)
 	m.mu.Unlock()
 
 	if err := m.ensureSeeded(ctx, cleanID, seed); err != nil {
-		return RoomMeta{}, SurfaceSnapshot{}, err
+		m.mu.Lock()
+		delete(m.seeds, cleanID)
+		for i, id := range m.roomOrder {
+			if id == cleanID {
+				m.roomOrder = append(m.roomOrder[:i], m.roomOrder[i+1:]...)
+				break
+			}
+		}
+		m.mu.Unlock()
+		return RoomMeta{}, SurfaceSnapshot{}, "", err
 	}
 	m.appendActivity(cleanID, actorID, actorName, "create", fmt.Sprintf("Created collaborative room %q", seed.Title), "ygo")
 
 	snap, err := m.Snapshot(ctx, cleanID)
 	if err != nil {
-		return RoomMeta{}, SurfaceSnapshot{}, err
+		return RoomMeta{}, SurfaceSnapshot{}, "", err
 	}
+	var promptWarning string
 	if strings.TrimSpace(initialPrompt) != "" && m.agent != nil {
 		res, promptErr := m.agent.RespondToPrompt(ctx, PromptInvocation{
 			RoomID:    cleanID,
@@ -244,11 +333,17 @@ func (m *Manager) CreateRoom(ctx context.Context, roomID, title, description, in
 			Prompt:    strings.TrimSpace(initialPrompt),
 			Snapshot:  snap,
 		})
-		if promptErr == nil {
-			if updatedSnap, applyErr := m.ApplyOperations(ctx, cleanID, res.Operations); applyErr == nil {
-				snap = updatedSnap
-				m.appendActivity(cleanID, "yjs-a2ui-agent", "AI Co-Editor", "agent", res.Summary, res.Source)
-			}
+		if promptErr != nil {
+			promptWarning = fmt.Sprintf("Initial prompt was not applied: %v", promptErr)
+			log.Printf("room %q: %s", cleanID, promptWarning)
+			m.appendActivity(cleanID, "yjs-a2ui-agent", "AI Co-Editor", "warning", promptWarning, "agent")
+		} else if updatedSnap, applyErr := m.ApplyOperations(ctx, cleanID, res.Operations); applyErr != nil {
+			promptWarning = fmt.Sprintf("Initial prompt operations failed: %v", applyErr)
+			log.Printf("room %q: %s", cleanID, promptWarning)
+			m.appendActivity(cleanID, "yjs-a2ui-agent", "AI Co-Editor", "warning", promptWarning, "agent")
+		} else {
+			snap = updatedSnap
+			m.appendActivity(cleanID, "yjs-a2ui-agent", "AI Co-Editor", "agent", res.Summary, res.Source)
 		}
 	}
 
@@ -257,9 +352,9 @@ func (m *Manager) CreateRoom(ctx context.Context, roomID, title, description, in
 		Title:       seed.Title,
 		Description: seed.Description,
 		SurfaceID:   seed.SurfaceID,
-		BuiltIn:     m.builtIn[cleanID],
+		BuiltIn:     false,
 	}
-	return meta, snap, nil
+	return meta, snap, promptWarning, nil
 }
 
 // ListRooms returns metadata for all registered collaborative rooms.
@@ -360,8 +455,7 @@ func (m *Manager) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 		ActorID       string `json:"actorId"`
 		ActorName     string `json:"actorName"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeJSONBody(w, r, &body, false) {
 		return
 	}
 	roomID := body.ID
@@ -371,16 +465,26 @@ func (m *Manager) handleCreateRoom(w http.ResponseWriter, r *http.Request) {
 	actorID := defaultStr(body.ActorID, "alice")
 	actorName := defaultStr(body.ActorName, actorID)
 
-	meta, snap, err := m.CreateRoom(r.Context(), roomID, body.Title, body.Description, body.InitialPrompt, actorID, actorName)
+	meta, snap, promptWarning, err := m.CreateRoom(r.Context(), roomID, body.Title, body.Description, body.InitialPrompt, actorID, actorName)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		status := http.StatusBadRequest
+		if errors.Is(err, ErrRoomExists) {
+			status = http.StatusConflict
+		} else if errors.Is(err, ErrTooManyRooms) {
+			status = http.StatusServiceUnavailable
+		}
+		writeJSONError(w, status, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	resp := map[string]any{
 		"room":     meta,
 		"snapshot": snap,
 		"activity": m.ListActivity(meta.ID),
-	})
+	}
+	if promptWarning != "" {
+		resp["promptWarning"] = promptWarning
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (m *Manager) handleGetRoom(w http.ResponseWriter, r *http.Request) {
@@ -403,7 +507,9 @@ func (m *Manager) handleResetRoom(w http.ResponseWriter, r *http.Request) {
 		ActorID   string `json:"actorId"`
 		ActorName string `json:"actorName"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if !decodeJSONBody(w, r, &body, true) {
+		return
+	}
 	actorID := defaultStr(body.ActorID, "alice")
 	actorName := defaultStr(body.ActorName, actorID)
 
@@ -428,8 +534,7 @@ func (m *Manager) handleRoomAction(w http.ResponseWriter, r *http.Request) {
 		SourceComponentID string         `json:"sourceComponentId"`
 		Context           map[string]any `json:"context"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeJSONBody(w, r, &body, false) {
 		return
 	}
 	if strings.TrimSpace(body.ActionName) == "" {
@@ -491,8 +596,7 @@ func (m *Manager) handleRoomPrompt(w http.ResponseWriter, r *http.Request) {
 		ActorName string `json:"actorName"`
 		Prompt    string `json:"prompt"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	if !decodeJSONBody(w, r, &body, false) {
 		return
 	}
 	prompt := strings.TrimSpace(body.Prompt)
@@ -573,6 +677,28 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any, allowEmpty bool) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeJSONError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		if allowEmpty && errors.Is(err, io.EOF) {
+			return true
+		}
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeJSONError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+		return false
+	}
+	return true
 }
 
 func writeJSONError(w http.ResponseWriter, status int, message string) {

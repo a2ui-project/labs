@@ -1,10 +1,10 @@
 {
   "/api": {
-    "target": "http://localhost:8890",
+    "target": "http://127.0.0.1:8890",
     "secure": false
   },
   "/ws": {
-    "target": "ws://localhost:8890",
+    "target": "ws://127.0.0.1:8890",
     "ws": true,
     "secure": false
   }

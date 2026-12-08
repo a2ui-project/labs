@@ -18,15 +18,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	gws "github.com/gorilla/websocket"
 	"github.com/reearth/ygo/crdt"
 	ygsync "github.com/reearth/ygo/sync"
-	gws "github.com/gorilla/websocket"
 )
 
 type stubAgent struct{}
@@ -287,4 +289,199 @@ func sendYjsUpdateFrame(t *testing.T, conn *gws.Conn, update []byte) {
 	if err := conn.WriteMessage(gws.BinaryMessage, frame); err != nil {
 		t.Fatalf("WriteMessage update: %v", err)
 	}
+}
+
+type failingPromptAgent struct {
+	stubAgent
+}
+
+func (failingPromptAgent) RespondToPrompt(_ context.Context, _ PromptInvocation) (AgentTurnResult, error) {
+	return AgentTurnResult{}, errors.New("missing GEMINI_API_KEY")
+}
+
+func TestNormalizePointer(t *testing.T) {
+	cases := map[string]string{
+		"":                    "/",
+		"/":                   "/",
+		"///":                 "/",
+		"shared":              "/shared",
+		"shared/":             "/shared",
+		"/shared/":            "/shared",
+		"local/sectionFilter": "/local/sectionFilter",
+	}
+	for in, want := range cases {
+		if got := NormalizePointer(in); got != want {
+			t.Errorf("NormalizePointer(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestApplyOperationsOrderingAndValidation(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(ctx, stubAgent{})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	defer func() { _ = mgr.Shutdown(ctx) }()
+
+	// updateDataModel before updateComponents must still create Y.Text for the new TextField.
+	snap, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{
+			UpdateDataModel: &UpdateDataModelPayload{
+				SurfaceID: "arch_tradeoff_surface",
+				Path:      "/shared/newNote",
+				Value:     "Hello CRDT",
+			},
+		},
+		{
+			UpdateComponents: &UpdateComponentsPayload{
+				SurfaceID: "arch_tradeoff_surface",
+				Components: []map[string]any{
+					{"id": "new_note", "component": "TextField", "label": "New Note", "value": map[string]any{"path": "/shared/newNote"}},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOperations() error = %v", err)
+	}
+	foundYText := false
+	for _, f := range snap.CrdtFields {
+		if f.Path == "/shared/newNote" && f.CrdtType == "Y.Text" {
+			foundYText = true
+		}
+	}
+	if !foundYText {
+		t.Fatalf("expected /shared/newNote to be stored as Y.Text, got fields %+v", snap.CrdtFields)
+	}
+
+	// Invalid op later in the batch must fail before applying earlier ops or overwriting Y.Array.
+	for _, badPath := range []string{"/shared/", "shared/", "/users", "/shared/prototype", "/shared/priorityPillars/0"} {
+		_, err = mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+			{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/shouldNotCommit", Value: badPath}},
+			{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: badPath, Value: "boom"}},
+		})
+		if err == nil {
+			t.Errorf("ApplyOperations(%q) expected error, got nil", badPath)
+		}
+	}
+	after, err := mgr.Snapshot(ctx, "arch-tradeoff")
+	if err != nil {
+		t.Fatalf("Snapshot() error = %v", err)
+	}
+	shared := after.DataModel["shared"].(map[string]any)
+	if _, leaked := shared["shouldNotCommit"]; leaked {
+		t.Fatalf("partial batch committed despite validation error: %v", shared["shouldNotCommit"])
+	}
+	if _, ok := shared["priorityPillars"].([]any); !ok {
+		t.Fatalf("priorityPillars overwritten with non-slice %T", shared["priorityPillars"])
+	}
+}
+
+func TestRoomCreationConflictPromptWarningAndHTTPGuards(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(ctx, failingPromptAgent{})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	defer func() { _ = mgr.Shutdown(ctx) }()
+
+	mux := http.NewServeMux()
+	mgr.RegisterRoutes(mux, nil)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	// Reject non-JSON Content-Type.
+	resp, err := http.Post(ts.URL+"/api/rooms", "text/plain", strings.NewReader(`{"title":"Text Room"}`))
+	if err != nil {
+		t.Fatalf("POST text/plain error = %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Fatalf("POST text/plain status = %d, want 415", resp.StatusCode)
+	}
+
+	// Reject duplicate slug with 409 Conflict.
+	resp, err = http.Post(ts.URL+"/api/rooms", "application/json", strings.NewReader(`{"title":"Launch Signoff"}`))
+	if err != nil {
+		t.Fatalf("POST duplicate room error = %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("POST duplicate room status = %d, want 409", resp.StatusCode)
+	}
+
+	// Surface initialPrompt failures via promptWarning in the 201 payload.
+	resp, err = http.Post(ts.URL+"/api/rooms", "application/json", strings.NewReader(`{"title":"Fresh Room","initialPrompt":"Add a checklist"}`))
+	if err != nil {
+		t.Fatalf("POST fresh room error = %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST fresh room status = %d, want 201", resp.StatusCode)
+	}
+	var created struct {
+		PromptWarning string `json:"promptWarning"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	if !strings.Contains(created.PromptWarning, "missing GEMINI_API_KEY") {
+		t.Fatalf("promptWarning = %q, want missing GEMINI_API_KEY", created.PromptWarning)
+	}
+
+	// Reject unregistered rooms and cross-origin WebSocket upgrades.
+	wsBase := "ws" + strings.TrimPrefix(ts.URL, "http")
+	_, wsResp, err := gws.DefaultDialer.Dial(wsBase+"/ws/rooms/unregistered-room", nil)
+	if err == nil {
+		t.Fatalf("expected unregistered room WebSocket dial to fail")
+	}
+	if wsResp == nil || wsResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unregistered room WS status = %v, want 401", wsResp)
+	}
+	headers := http.Header{"Origin": []string{"https://evil.example"}}
+	_, wsResp, err = gws.DefaultDialer.Dial(wsBase+"/ws/rooms/arch-tradeoff", headers)
+	if err == nil {
+		t.Fatalf("expected cross-origin WebSocket dial to fail")
+	}
+	if wsResp == nil || wsResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin WS status = %v, want 403", wsResp)
+	}
+}
+
+func TestConcurrentServerOperationsAreRaceFree(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(ctx, stubAgent{})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	defer func() { _ = mgr.Shutdown(ctx) }()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				if _, err := mgr.Snapshot(ctx, "arch-tradeoff"); err != nil {
+					t.Errorf("Snapshot() error = %v", err)
+				}
+				if _, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+					{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/agentSummary", Value: "concurrent"}},
+				}); err != nil {
+					t.Errorf("ApplyOperations() error = %v", err)
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for j := 0; j < 5; j++ {
+			if _, err := mgr.ResetRoom(ctx, "arch-tradeoff", "alice", "Alice"); err != nil {
+				t.Errorf("ResetRoom() error = %v", err)
+			}
+		}
+	}()
+	wg.Wait()
 }

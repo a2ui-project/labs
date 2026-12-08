@@ -405,7 +405,7 @@ export class SurfacePane {
 
   private async sendSurfaceAction(action: ActionPayload): Promise<void> {
     const roomId = this.roomId();
-    if (!roomId || this.disableNetwork()) {
+    if (!roomId || this.actionBusy() || this.disableNetwork()) {
       return;
     }
 
@@ -424,10 +424,13 @@ export class SurfacePane {
         }),
       });
       if (!resp.ok) {
-        this.actionBanner.set(`Action ${action.name} failed (${resp.status})`);
+        if (roomId === this.roomId()) {
+          this.actionBanner.set(`Action ${action.name} failed (${resp.status})`);
+        }
         return;
       }
       const data: {summary?: string; source?: string} = await resp.json();
+      if (roomId !== this.roomId()) return;
       const summary = typeof data.summary === 'string' ? data.summary : 'Updated surface';
       const source = typeof data.source === 'string' ? data.source : 'agent';
       this.actionBanner.set(summary);
@@ -438,7 +441,9 @@ export class SurfacePane {
         source,
       });
     } catch {
-      this.actionBanner.set(`Network error invoking ${action.name}`);
+      if (roomId === this.roomId()) {
+        this.actionBanner.set(`Network error invoking ${action.name}`);
+      }
     } finally {
       this.actionBusy.set(false);
     }

@@ -15,7 +15,7 @@
  */
 
 import {A2uiRendererService} from '@a2ui/angular';
-import {type DataModel, type Subscription, type SurfaceModel} from '@a2ui/web_core/v0_9';
+import {type DataModel, type SurfaceModel} from '@a2ui/web_core/v0_9';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import * as yjs from 'yjs';
 
@@ -135,7 +135,6 @@ export class YjsA2uiBinder {
   private focusedComponentId = '';
   private focusedPath = '';
 
-  private dataSub: Subscription | null = null;
   private restoreDataModelSet: (() => void) | null = null;
 
   private readonly handleStructureChange: Parameters<yjs.Map<YDataValue>['observeDeep']>[0] = (
@@ -422,6 +421,11 @@ export class YjsA2uiBinder {
           },
         },
       ]);
+      for (const existingId of Array.from(existingSurface.componentsModel.keys)) {
+        if (!this.componentsMap.has(existingId)) {
+          existingSurface.componentsModel.removeComponent(existingId);
+        }
+      }
       this.syncYDocDataToSurface();
     }
     this.emitSnapshot();
@@ -473,7 +477,7 @@ export class YjsA2uiBinder {
       const compType = typeof comp['component'] === 'string' ? comp['component'] : '';
       if (!id || !compType) continue;
 
-      const boundPath = extractBoundPath(comp, compType);
+      const boundPath = extractBoundPath(comp);
       if (!boundPath) continue;
 
       const norm = normalizePointer(boundPath);
@@ -489,10 +493,7 @@ export class YjsA2uiBinder {
         if (norm.startsWith('/me/')) {
           nextTextPaths.add(`/users/*/${norm.slice(4)}`);
         }
-      } else if (
-        compType === 'OptionSelector' ||
-        (compType === 'Chips' && comp['variant'] === 'filter-multiple')
-      ) {
+      } else if (compType === 'ChoicePicker') {
         crdtKind = 'Y.Array';
       }
 
@@ -541,19 +542,10 @@ export class YjsA2uiBinder {
       });
     };
 
-    // Secondary reactive subscription in case a caller mutates root state via signal batching.
-    this.dataSub = dm.subscribe<JsonObject>('/', () => {
-      if (!this.applyingRemoteToSurface && !this.mirroringMeToUsers && !this.disposed) {
-        this.reconcileAllLocalPathsToYDoc(surface);
-      }
-    });
+    // Local writes (including delete(), which delegates to set()) are intercepted synchronously above.
   }
 
   private detachSurfaceHooks(): void {
-    if (this.dataSub) {
-      this.dataSub.unsubscribe();
-      this.dataSub = null;
-    }
     if (this.restoreDataModelSet) {
       this.restoreDataModelSet();
       this.restoreDataModelSet = null;
@@ -725,6 +717,8 @@ export class YjsA2uiBinder {
       const existing = parent.get(seg);
       if (existing instanceof yjs.Map) {
         parent = existing;
+      } else if (existing instanceof yjs.Array) {
+        return;
       } else {
         if (value === undefined || value === null) return;
         const created = new yjs.Map<YDataValue>();
@@ -776,7 +770,8 @@ export class YjsA2uiBinder {
     }
 
     if (Array.isArray(value)) {
-      if (currentEntry instanceof yjs.Array && jsonEquals(yValueToJson(currentEntry), value)) {
+      if (currentEntry instanceof yjs.Array) {
+        this.reconcileYArray(currentEntry, value, pointer);
         return;
       }
       parent.set(leafKey, this.buildYArray(value, pointer));
@@ -800,6 +795,41 @@ export class YjsA2uiBinder {
       for (const k of Object.keys(value)) {
         this.writeValueToYDoc(`${pointer}/${escapePointerSegment(k)}`, value[k]);
       }
+    }
+  }
+
+  private reconcileYArray(
+    target: yjs.Array<YDataValue>,
+    nextItems: JsonArray,
+    basePointer: string,
+  ): void {
+    const matchedNextIndices = new Set<number>();
+    const indicesToDelete: number[] = [];
+    for (let i = 0; i < target.length; i++) {
+      const currentJson = yValueToJson(target.get(i));
+      const matchIdx =
+        currentJson === undefined
+          ? -1
+          : nextItems.findIndex(
+              (candidate, idx) => !matchedNextIndices.has(idx) && jsonEquals(currentJson, candidate),
+            );
+      if (matchIdx >= 0) {
+        matchedNextIndices.add(matchIdx);
+      } else {
+        indicesToDelete.push(i);
+      }
+    }
+    for (let i = indicesToDelete.length - 1; i >= 0; i--) {
+      target.delete(indicesToDelete[i], 1);
+    }
+    const additions: YDataValue[] = [];
+    nextItems.forEach((item, idx) => {
+      if (!matchedNextIndices.has(idx)) {
+        additions.push(this.buildDetachedYValue(item, `${basePointer}/${idx}`));
+      }
+    });
+    if (additions.length > 0) {
+      target.push(additions);
     }
   }
 
@@ -862,20 +892,11 @@ export class YjsA2uiBinder {
   }
 }
 
-function extractBoundPath(comp: JsonObject, compType: string): string {
-  const candidates =
-    compType === 'Checkbox' || compType === 'Switch'
-      ? ['checked']
-      : compType === 'OptionSelector'
-        ? ['selectedValues', 'value']
-        : ['value'];
-
-  for (const propName of candidates) {
-    const raw = comp[propName];
-    if (isJsonObject(raw)) {
-      if (typeof raw['@path'] === 'string') return raw['@path'];
-      if (typeof raw['path'] === 'string') return raw['path'];
-    }
+function extractBoundPath(comp: JsonObject): string {
+  const raw = comp['value'];
+  if (isJsonObject(raw)) {
+    if (typeof raw['@path'] === 'string') return raw['@path'];
+    if (typeof raw['path'] === 'string') return raw['path'];
   }
   return '';
 }

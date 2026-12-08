@@ -154,6 +154,7 @@ export class YjsA2uiApp implements OnInit {
     this.latestSnapshot.set(null);
     this.paneSnapshots.set(new Map());
     this.wireFrames.set([]);
+    this.activityLog.set([]);
     this.statusMessage.set('');
     this.syncUrlQuery();
     if (!this.disableNetwork()) {
@@ -168,6 +169,9 @@ export class YjsA2uiApp implements OnInit {
 
   protected setSplitMode(count: 1 | 2): void {
     this.splitCount.set(count);
+    const next = new Map(Array.from(this.paneSnapshots().entries()).filter(([idx]) => idx < count));
+    this.paneSnapshots.set(next);
+    this.latestSnapshot.set(next.get(0) ?? Array.from(next.values())[0] ?? null);
   }
 
   protected toggleInspector(): void {
@@ -216,7 +220,7 @@ export class YjsA2uiApp implements OnInit {
   }
 
   protected async resetActiveRoom(): Promise<void> {
-    if (this.disableNetwork()) return;
+    if (this.agentBusy() || this.disableNetwork()) return;
     const roomId = this.activeRoomId();
     const lead = this.panePersonas()[0];
     this.agentBusy.set(true);
@@ -230,12 +234,22 @@ export class YjsA2uiApp implements OnInit {
           actorName: lead.displayName,
         }),
       });
-      if (resp.ok) {
-        const payload: {activity?: RoomActivityItem[]} = await resp.json();
-        if (Array.isArray(payload.activity)) {
-          this.activityLog.set([...payload.activity].reverse());
+      if (!resp.ok) {
+        const message = await readErrorMessage(resp, `Failed to reset room (${resp.status})`);
+        if (roomId === this.activeRoomId()) {
+          this.statusMessage.set(message);
         }
-        this.statusMessage.set('Room reset complete across all connected Yjs peers.');
+        return;
+      }
+      const payload: {activity?: RoomActivityItem[]} = await resp.json();
+      if (roomId !== this.activeRoomId()) return;
+      if (Array.isArray(payload.activity)) {
+        this.activityLog.set([...payload.activity].reverse());
+      }
+      this.statusMessage.set('Room reset complete across all connected Yjs peers.');
+    } catch {
+      if (roomId === this.activeRoomId()) {
+        this.statusMessage.set('Network error resetting room');
       }
     } finally {
       this.agentBusy.set(false);
@@ -286,7 +300,10 @@ export class YjsA2uiApp implements OnInit {
         }),
       });
       if (!resp.ok) {
-        this.statusMessage.set(`Agent request failed (${resp.status})`);
+        const message = await readErrorMessage(resp, `Agent request failed (${resp.status})`);
+        if (roomId === this.activeRoomId()) {
+          this.statusMessage.set(message);
+        }
         return;
       }
       const data: {
@@ -294,6 +311,7 @@ export class YjsA2uiApp implements OnInit {
         source?: string;
         activity?: RoomActivityItem[];
       } = await resp.json();
+      if (roomId !== this.activeRoomId()) return;
       this.promptDraft.set('');
       const summary = typeof data.summary === 'string' ? data.summary : 'Applied updates';
       const source = typeof data.source === 'string' ? data.source : 'agent';
@@ -302,7 +320,9 @@ export class YjsA2uiApp implements OnInit {
         this.activityLog.set([...data.activity].reverse());
       }
     } catch {
-      this.statusMessage.set('Network error reaching AI Co-Editor');
+      if (roomId === this.activeRoomId()) {
+        this.statusMessage.set('Network error reaching AI Co-Editor');
+      }
     } finally {
       this.agentBusy.set(false);
     }
@@ -341,15 +361,24 @@ export class YjsA2uiApp implements OnInit {
           actorName: lead.displayName,
         }),
       });
-      if (!resp.ok) return;
-      const data: {room?: RoomSummary} = await resp.json();
+      if (!resp.ok) {
+        const message = await readErrorMessage(resp, `Failed to create room (${resp.status})`);
+        this.statusMessage.set(message);
+        return;
+      }
+      const data: {room?: RoomSummary; promptWarning?: string} = await resp.json();
       await this.refreshRoomsAndActivity();
       if (data.room?.id) {
         this.newRoomTitle.set('');
         this.newRoomPrompt.set('');
         this.createDialogOpen.set(false);
         this.selectRoom(data.room.id);
+        if (typeof data.promptWarning === 'string' && data.promptWarning) {
+          this.statusMessage.set(data.promptWarning);
+        }
       }
+    } catch {
+      this.statusMessage.set('Network error creating room');
     } finally {
       this.agentBusy.set(false);
     }
@@ -409,6 +438,7 @@ export class YjsA2uiApp implements OnInit {
       const resp = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`);
       if (!resp.ok) return;
       const data: {activity?: RoomActivityItem[]} = await resp.json();
+      if (roomId !== this.activeRoomId()) return;
       if (Array.isArray(data.activity)) {
         this.activityLog.set([...data.activity].reverse());
       }
@@ -416,4 +446,16 @@ export class YjsA2uiApp implements OnInit {
       // Ignore transient network errors.
     }
   }
+}
+
+async function readErrorMessage(resp: Response, fallback: string): Promise<string> {
+  try {
+    const body: {error?: string} = await resp.json();
+    if (typeof body.error === 'string' && body.error.trim()) {
+      return body.error.trim();
+    }
+  } catch {
+    // Ignore non-JSON error bodies.
+  }
+  return fallback;
 }
