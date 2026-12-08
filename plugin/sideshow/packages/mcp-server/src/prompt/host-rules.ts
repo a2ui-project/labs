@@ -65,11 +65,11 @@ Buttons with \`variant="primary"\` (or a sole \`"default"\` button) are one-shot
 - Markdown, LaTeX (\`$...$\`, \`$$...$$\`), and fenced \` \`\`\`mermaid \` blocks (\`flowchart\`, \`stateDiagram-v2\`, \`sequenceDiagram\`) render inside \`Text\` components; use triple-quoted strings for multi-line content.
 - Markdown links are clickable inside \`Text\` (this overrides the basic catalog's "without links" wording): \`[label](https://...)\` opens in the browser; \`file://\` and \`conversation://\` links copy the path to the clipboard when clicked. Prefer them to a borderless \`Button\` with \`openUrl\` for references, and do not put links inside a \`Button\` label.
 
-## 7. Quick v1.0 Signature Cheat Sheet
+## Quick v1.0 Signature Cheat Sheet
 
 - \`Text(text, variant?: "body"|"caption", weight?)\`: use \`"### Heading"\` in \`"body"\`; \`"h3"\`/\`"h4"\` are invalid.
 - \`ChoiceCards(options, value, variant?: "mutuallyExclusive"|"multipleSelection", direction?: "vertical"|"horizontal", weight?)\`
 - \`Slider(label?, min?, max, value, steps?, weight?, checks?)\`: pass \`_\` for \`steps\` when setting \`weight\`.
-- \`Button(child, variant?: "primary"|"borderless", action, weight?, checks?)\`
+- \`Button(child, variant?: "default"|"primary"|"borderless", action, weight?, checks?)\`
 - Compose multi-section UIs with \`sections: [{id?, block, data?}]\` plus optional \`title\`, \`subtitle\`, \`footer\`, or top-level \`dsl\` referencing \`<id>_root\`.
 `;

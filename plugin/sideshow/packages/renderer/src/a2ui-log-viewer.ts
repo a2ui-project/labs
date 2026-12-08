@@ -215,12 +215,13 @@ export class A2uiLogViewerElement extends A2uiLitElement<any, LogViewerResolvedP
     const externalQuery = typeof props.filterQuery === 'string' ? props.filterQuery : '';
     const tones = Array.isArray(props.filterTones) ? props.filterTones : [];
     const indexedEntries = rawEntries.map((entry, index) => ({entry, index}));
-    const filtered = indexedEntries.filter(({entry}) => {
-      if (filterLogEntries([entry], externalQuery, tones).length === 0) return false;
-      if (this.localQuery && filterLogEntries([entry], this.localQuery, []).length === 0)
-        return false;
-      return true;
-    });
+    const externalMatches = new Set(filterLogEntries(rawEntries, externalQuery, tones));
+    const localMatches = this.localQuery
+      ? new Set(filterLogEntries(rawEntries, this.localQuery, []))
+      : undefined;
+    const filtered = indexedEntries.filter(
+      ({entry}) => externalMatches.has(entry) && (!localMatches || localMatches.has(entry)),
+    );
     const visible = filtered.slice(0, MAX_RENDERED_ENTRIES);
     const truncated = filtered.length - visible.length;
     const maxHeight =

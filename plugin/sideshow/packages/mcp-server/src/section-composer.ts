@@ -151,7 +151,8 @@ export function rewriteBlockSource(body: string, prefix: string): string {
       if (body[i + 1] === '/') {
         let j = i + 2;
         while (j < body.length && (IDENT_CHAR_RE.test(body[j]) || body[j] === '/')) j++;
-        out.push(`$/${prefix}/${body.slice(i + 2, j)}`);
+        const sub = body.slice(i + 2, j);
+        out.push(sub ? `$/${prefix}/${sub}` : `$/${prefix}`);
         i = j;
       } else {
         let j = i + 1;
@@ -294,6 +295,19 @@ export function composeSections(
   const sendDataModel = options.sendDataModel === false ? '' : ', sendDataModel=true';
   const parts: string[] = [`surface("${surfaceId}"${sendDataModel})`];
 
+  const explicitIds = new Set<string>();
+  for (const sec of sections) {
+    if (sec.id !== undefined) {
+      if (!SECTION_ID_RE.test(sec.id)) {
+        throw new Error(`Invalid section id '${sec.id}'. ID must match ^[a-z][a-z0-9_]{0,31}$.`);
+      }
+      if (explicitIds.has(sec.id)) {
+        throw new Error(`Duplicate section id '${sec.id}' in \`sections\`.`);
+      }
+      explicitIds.add(sec.id);
+    }
+  }
+
   let autoCounter = 0;
   for (let idx = 0; idx < sections.length; idx++) {
     const sec = sections[idx];
@@ -301,7 +315,7 @@ export function composeSections(
     if (sec.id !== undefined) {
       prefix = sec.id;
     } else {
-      while (seenIds.has(`s${autoCounter}`)) autoCounter++;
+      while (explicitIds.has(`s${autoCounter}`) || seenIds.has(`s${autoCounter}`)) autoCounter++;
       prefix = `s${autoCounter++}`;
     }
     if (!SECTION_ID_RE.test(prefix)) {
@@ -380,6 +394,8 @@ export function composeSections(
     const actionName = options.footer.actionName || 'submit_composed';
     const submitLabel = options.footer.submitLabel || 'Submit';
     const payloadPairs = prefixes.map(p => `${p}: $/${p}`);
+    parts.push(`_footer_div = Divider()`);
+    rootChildren.push('_footer_div');
     if (options.footer.noteLabel) {
       if (seenIds.has('notes')) {
         throw new Error(
@@ -394,11 +410,10 @@ export function composeSections(
       payloadPairs.push('notes: $/_notes');
     }
     parts.push(
-      `_footer_div = Divider()`,
       `_submit_btn = Button(Text(${JSON.stringify(submitLabel)}), "primary", Event(${JSON.stringify(actionName)}, {${payloadPairs.join(', ')}}))`,
       `_footer_row = Row([_submit_btn], "end", "center")`,
     );
-    rootChildren.push('_footer_div', '_footer_row');
+    rootChildren.push('_footer_row');
   }
 
   parts.push(`_root_col = Column([${rootChildren.join(', ')}])`, `root = Card(_root_col)`);

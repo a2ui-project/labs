@@ -321,6 +321,14 @@ export async function resolveMessages(
   const callerDsl = typeof args.dsl === 'string' ? args.dsl.trim() : '';
   const hasTemplate = typeof args.template === 'string' && args.template.length > 0;
 
+  if (
+    !hasSections &&
+    (args.title !== undefined || args.subtitle !== undefined || args.footer !== undefined)
+  ) {
+    return errorResult(
+      '`title`, `subtitle`, and `footer` are only valid with `sections`; pass headings and submit controls in `data` or `dsl` instead.',
+    );
+  }
   if (hasSections) {
     if (hasTemplate || hasMessages || hasRawData) {
       return errorResult(

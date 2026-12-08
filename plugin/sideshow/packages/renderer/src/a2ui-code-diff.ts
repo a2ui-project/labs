@@ -280,6 +280,11 @@ export class A2uiCodeDiffElement extends A2uiLitElement<any, CodeDiffResolvedPro
         adds.push(lines[i]!);
         i++;
       }
+      if (dels.length === 0 && adds.length === 0) {
+        rows.push({left: line, right: line});
+        i++;
+        continue;
+      }
       const count = Math.max(dels.length, adds.length);
       for (let k = 0; k < count; k++) {
         rows.push({left: dels[k], right: adds[k]});

@@ -29,6 +29,7 @@ const CHARTS_CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'charts', 'catalog
 const SIDESHOW_CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'sideshow', 'catalog.json');
 const WORKER = resolve(__dirname, '..', 'python', 'express_worker.py');
 const pythonBin = process.env.SIDESHOW_PYTHON;
+const agentSdkPath = process.env.SIDESHOW_AGENT_SDK_PATH;
 
 describe('rewriteBlockSource', () => {
   it('preserves Express.g4 literals, map keys, named args, calls, ?check, @sys, and non-formatString ${/...}', () => {
@@ -141,24 +142,32 @@ describe('composeSections validation & aliasing', () => {
 
     const src = composeSections(
       'x',
-      [{id: 's0', block: 'kpi_strip'}, {block: 'code_snippet'}],
+      [{block: 'code_snippet'}, {id: 's0', block: 'kpi_strip'}],
       registry,
     );
     expect(src).toContain('s0_root');
     expect(src).toContain('s1_root');
   });
 
+  it('rejects title, subtitle, or footer when sections is omitted', async () => {
+    const res = await resolveMessages(
+      {dsl: 'root = Text("hi")', title: '### T'},
+      {templates: registry},
+    );
+    expect('isError' in res && res.isError).toBe(true);
+  });
+
   it('hides deprecated templates from renderIndex and exposes deprecationNotice', () => {
     const index = registry.renderIndex();
     for (const id of ['status_matrix', 'state_walkthrough', 'wave_sequencer']) {
-      expect(index).not.toContain(`- \`${id}\``);
+      expect(index).not.toContain(`| \`${id}\` |`);
       expect(registry.deprecationNotice(id)).toMatch(/deprecated/i);
     }
     expect(registry.deprecationNotice('patch_review')).toBeUndefined();
   });
 });
 
-describe.skipIf(!pythonBin)('composeSections real Express compilation', () => {
+describe.skipIf(!pythonBin && !agentSdkPath)('composeSections real Express compilation', () => {
   let worker: ExpressWorker;
   const registry = new TemplateRegistry([{dir: TEMPLATES_DIR, source: 'plugin'}], () => {}, [
     {dir: BLOCKS_DIR, source: 'plugin'},
@@ -167,6 +176,8 @@ describe.skipIf(!pythonBin)('composeSections real Express compilation', () => {
   beforeAll(() => {
     worker = new ExpressWorker({
       pythonBin,
+      agentSdkPath,
+      uvBin: process.env.SIDESHOW_UV,
       workerScript: WORKER,
       catalogPaths: [CATALOG, CHARTS_CATALOG, SIDESHOW_CATALOG],
       startupTimeoutMs: 60_000,

@@ -148,6 +148,29 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
       background: var(--a2ui-tone-danger-bg, rgba(239, 68, 68, 0.14));
       color: var(--a2ui-tone-danger-fg, #dc2626);
     }
+
+    .kv-delta[data-tone='info'],
+    .kv-delta[data-tone='active'] {
+      background: var(--a2ui-tone-info-bg, rgba(59, 130, 246, 0.14));
+      color: var(--a2ui-tone-info-fg, #1d4ed8);
+    }
+
+    .kv-value[data-tone='success'] {
+      color: var(--a2ui-tone-success-fg, #15803d);
+    }
+
+    .kv-value[data-tone='warning'] {
+      color: var(--a2ui-tone-warning-fg, #b45309);
+    }
+
+    .kv-value[data-tone='danger'] {
+      color: var(--a2ui-tone-danger-fg, #dc2626);
+    }
+
+    .kv-value[data-tone='info'],
+    .kv-value[data-tone='active'] {
+      color: var(--a2ui-tone-info-fg, #1d4ed8);
+    }
   `;
 
   override willUpdate(changedProperties: PropertyValues): void {
@@ -174,7 +197,8 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
       >
         ${items.map(item => {
           if (!item || typeof item !== 'object') return nothing;
-          const iconPath = item.icon ? resolveIconSvgPath(item.icon) : undefined;
+          const iconPath =
+            typeof item.icon === 'string' ? resolveIconSvgPath(item.icon) : undefined;
           return html`
             <div class="kv-card" role="listitem">
               <div class="kv-label">
@@ -191,7 +215,11 @@ export class A2uiKeyValueListElement extends A2uiLitElement<any, KeyValueListRes
                 <span>${item.label}</span>
               </div>
               <div class="kv-val-row">
-                <span class="kv-value">${item.value}</span>
+                <span
+                  class="kv-value"
+                  data-tone=${!item.delta && item.tone ? normalizeStatusTone(item.tone) : nothing}
+                  >${item.value}</span
+                >
                 ${item.delta
                   ? html`<span class="kv-delta" data-tone=${normalizeStatusTone(item.tone)}
                       >${item.delta}</span

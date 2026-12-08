@@ -222,6 +222,15 @@ def error_payload(
     if signatures:
         comp = getattr(exc, "comp_name", None)
         if not comp:
+            targeted = re.search(
+                r"(?:[Cc]omponent\s+['\"]([A-Z][A-Za-z0-9_]*)['\"]|\b([A-Z][A-Za-z0-9_]*)\s+takes\b)",
+                message,
+            )
+            if targeted:
+                candidate = targeted.group(1) or targeted.group(2)
+                if candidate in signatures:
+                    comp = candidate
+        if not comp:
             for name in signatures:
                 if re.search(r"\b" + re.escape(name) + r"\b", message):
                     comp = name

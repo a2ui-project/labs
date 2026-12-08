@@ -150,6 +150,7 @@ describe('CodeDiff and CodeBlock Web Components', () => {
                 lines: [
                   {kind: 'del', oldLine: 1, text: 'before'},
                   {kind: 'add', newLine: 1, text: 'after'},
+                  {kind: 'unknown', text: 'fallback'},
                 ],
               },
             ],
@@ -165,9 +166,10 @@ describe('CodeDiff and CodeBlock Web Components', () => {
 
     const diff = view.shadowRoot!.querySelector('a2ui-code-diff')!;
     expect(diff.shadowRoot!.querySelector('.diff-box')?.getAttribute('data-view')).toBe('split');
-    expect(diff.shadowRoot!.querySelectorAll('.diff-split-row')).toHaveLength(1);
+    expect(diff.shadowRoot!.querySelectorAll('.diff-split-row')).toHaveLength(2);
     expect(diff.shadowRoot!.textContent).toContain('before');
     expect(diff.shadowRoot!.textContent).toContain('after');
+    expect(diff.shadowRoot!.textContent).toContain('fallback');
   });
 
   it('renders <a2ui-code-block> with line numbers, truncation cap, and clipboard fallback', async () => {

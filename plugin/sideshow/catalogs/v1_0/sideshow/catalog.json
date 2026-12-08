@@ -481,7 +481,7 @@
             "type": "string",
             "enum": ["neutral", "info", "active", "success", "warning", "danger"]
           },
-          "description": "Tone chips to offer (default all 6)."
+          "description": "Tone chips to offer when activeTones is bound (default all 6)."
         },
         "weight": {
           "type": "number",

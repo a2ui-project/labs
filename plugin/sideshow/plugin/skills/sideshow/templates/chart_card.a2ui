@@ -10,5 +10,5 @@ $/series = []
 $/xAxisLabel = ""
 $/yAxisLabel = ""
 
-main_chart = Chart("horizontal-bar", $/series, $/labels, $/title, $/xAxisLabel, $/yAxisLabel, 190, false, true)
+main_chart = Chart("horizontal-bar", $/series, $/labels, $/title, $/xAxisLabel, $/yAxisLabel, 190, false, true, _, Event("inspect_chart"))
 root = Card(main_chart)

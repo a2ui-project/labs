@@ -27,7 +27,12 @@
           },
           "height": 190,
           "showLegend": false,
-          "showGrid": true
+          "showGrid": true,
+          "action": {
+            "event": {
+              "name": "inspect_chart"
+            }
+          }
         },
         {
           "id": "root",

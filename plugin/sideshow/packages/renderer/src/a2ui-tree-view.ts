@@ -132,6 +132,12 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
       color: var(--a2ui-tone-danger-fg, #dc2626);
     }
 
+    .badge[data-tone='info'],
+    .badge[data-tone='active'] {
+      background: var(--a2ui-tone-info-bg, rgba(59, 130, 246, 0.14));
+      color: var(--a2ui-tone-info-fg, #1d4ed8);
+    }
+
     .badge[data-tone='warning'] {
       background: var(--a2ui-tone-warning-bg, rgba(234, 179, 8, 0.14));
       color: var(--a2ui-tone-warning-fg, #b45309);
@@ -211,8 +217,8 @@ export class A2uiTreeViewElement extends A2uiLitElement<any, TreeViewResolvedPro
     this.requestUpdate();
   }
 
-  private renderIcon(name?: string): TemplateResult | typeof nothing {
-    if (!name) return nothing;
+  private renderIcon(name?: unknown): TemplateResult | typeof nothing {
+    if (typeof name !== 'string' || !name) return nothing;
     const svgPath = resolveIconSvgPath(name);
     if (!svgPath) return nothing;
     return html`<svg class="node-icon" data-icon=${name} viewBox="0 0 24 24" aria-hidden="true">
