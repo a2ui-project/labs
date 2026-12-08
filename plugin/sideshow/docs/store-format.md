@@ -13,6 +13,7 @@ ${PLUGIN_DATA}/conversations/
   <convId>/                   # one directory per conversation, mode 0700
     .lock                     # writer lock, present only while a writer commits
     _seq                      # decimal high-water seq for the conversation
+    _layout.json              # optional user pane layout (order, pinned, collapsed, viewMode)
     <surfaceId>.jsonl         # exactly 1 StoreLine holding the surface's full snapshot
     ...
   <convId>.jsonl              # legacy flat log (before migration)
@@ -28,13 +29,15 @@ ${PLUGIN_DATA}/conversations/
 
 These names inside `<convId>/` are never surfaces. Readers MUST ignore them:
 
-| Name                     | Purpose                                                  |
-| :----------------------- | :------------------------------------------------------- |
-| `_seq`                   | Conversation high-water seq.                             |
-| `.lock`                  | Writer lock.                                             |
-| `.lock.steal`            | Guard held by a waiter while it removes a stale `.lock`. |
-| `.<surfaceId>.tmp-<pid>` | Temporary file for a surface write before `rename`.      |
-| `._seq.tmp-<pid>`        | Temporary file for a `_seq` write before `rename`.       |
+| Name                      | Purpose                                                    |
+| :------------------------ | :--------------------------------------------------------- |
+| `_seq`                    | Conversation high-water seq.                               |
+| `_layout.json`            | Per-conversation user pane layout (`PaneLayout` v1).       |
+| `.lock`                   | Writer lock.                                               |
+| `.lock.steal`             | Guard held by a waiter while it removes a stale `.lock`.   |
+| `.<surfaceId>.tmp-<pid>`  | Temporary file for a surface write before `rename`.        |
+| `._seq.tmp-<pid>`         | Temporary file for a `_seq` write before `rename`.         |
+| `._layout.json.tmp-<pid>` | Temporary file for a `_layout.json` write before `rename`. |
 
 Readers MUST only treat files matching `^[A-Za-z0-9-][A-Za-z0-9_-]*\.jsonl$` as surface files.
 
@@ -55,8 +58,8 @@ The line is a `StoreLine`:
       "surfaceId": "monitor",
       "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
       "sendDataModel": true,
-      "components": [{"id": "root", "component": "Column", "children": []}],
-      "dataModel": {"items": []}
+      "components": [{ "id": "root", "component": "Column", "children": [] }],
+      "dataModel": { "items": [] }
     }
   }
 }
@@ -159,10 +162,31 @@ Other writers MUST NOT fold or migrate legacy files. When `<convId>.jsonl` exist
 
 The sidecar's cleanup sweep deletes `.jsonl.migrated` files after 30 days.
 
+## `_layout.json`
+
+`_layout.json` holds optional per-conversation UI layout metadata written by the sidecar (`POST /api/layout`) and read by the MCP server to protect user-pinned surfaces from implicit `stack: false` clears:
+
+```json
+{
+  "version": 1,
+  "viewMode": "stack",
+  "activeSurfaceId": "monitor",
+  "order": ["monitor", "decision"],
+  "pinned": ["monitor"],
+  "collapsed": [],
+  "updatedAt": "2026-12-08T00:00:00.000Z"
+}
+```
+
+- Writes MUST run under `.lock` using atomic write-then-rename (`._layout.json.tmp-<pid>`, mode `0600`) and MUST NOT bump `_seq`.
+- Readers MUST tolerate missing, corrupt, or unknown-field `_layout.json` files by falling back to the default layout (`viewMode: "stack"`, empty arrays).
+- When `version > 1`, older binaries MUST fall back to the default layout in memory and MUST NOT overwrite `_layout.json` on disk.
+- Surface deletions (final tombstones) eagerly prune deleted `surfaceId`s from `_layout.json` under the same `.lock` when `version === 1`.
+
 ## Stream events
 
-The sidecar streams the store to the pane over Server-Sent Events:
+The sidecar streams the store to the pane over WebSocket and Server-Sent Events:
 
-- `snapshot`: `{"lines": [StoreLine, ...]}`, the complete set of live surfaces, sorted by seq. Sent once per connection.
+- `snapshot`: `{"lines": [StoreLine, ...], "layout"?: PaneLayout}`, the complete set of live surfaces sorted by seq, plus optional persisted `layout` when `_layout.json` exists. Sent once per connection.
 - `line`: one `StoreLine`. A line whose message is `createSurface` replaces the surface. A line whose message is `deleteSurface` means the surface's file is gone.
 - `reset`: kept for one release so a pane built before this layout reconnects.
