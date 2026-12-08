@@ -15,7 +15,7 @@ For this PR:
 
 - [ ] For new projects or setup changes, my project README lists its target A2UI version, setup/run steps, and any external API Terms of Service.
 - [ ] My code changes (if any) have offline tests.
-- [ ] I ran a pre-review check for security issues, logic bugs, and A2UI best practices.
+- [ ] I ran the [`labs-review`](.agents/skills/labs-review/SKILL.md) self-check (or equivalent pre-review) for security issues, logic bugs, and A2UI best practices.
 - [ ] License checks pass (`python3 ./scripts/fix_licenses.py --check`).
 - [ ] Format checks pass (`./scripts/fix_format.sh --check`).
 

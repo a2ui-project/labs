@@ -11,5 +11,5 @@ Before opening a pull request:
    ./scripts/fix_format.sh --check
    python3 ./scripts/fix_licenses.py --check
    ```
-2. Verify that unit tests pass offline without live API keys.
+2. Run the [`labs-review`](.agents/skills/labs-review/SKILL.md) skill in Self-Check mode (or `python3 .agents/skills/labs-review/scripts/check_labs.py --mode self --include-working-tree --json`) and verify that unit tests pass offline without live API keys.
 3. For new projects, include a screenshot, short recording, or terminal output in the PR description showing the project running end to end.

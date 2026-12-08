@@ -95,18 +95,18 @@ python3 .agents/skills/labs-review/scripts/check_labs.py \
 
 ### Canonical v1 check registry
 
-| Check ID | Phase | Severity | On finding | `--all-files` |
-| :--- | :--- | :--- | :--- | :--- |
-| `preflight.install_hooks` | `preflight` | `blocker` | `fail` | no |
-| `preflight.symlinks` | `preflight` | `blocker` | `fail` | no |
-| `preflight.repo_control` | `preflight` | `blocker` | `fail` | no (`--mode pr` only) |
-| `preflight.shell_hazards` | `preflight` | `blocker` | `fail` | no |
-| `preflight.audit_required` | `preflight` | `advisory` | `warn` | no |
-| `hygiene.secrets` | `hygiene` | `blocker` | `fail` | yes |
-| `hygiene.repo_footprint` | `hygiene` | `blocker` | `fail` | no |
-| `hygiene.apache_headers` | `hygiene` | `advisory` | `warn` | yes |
-| `hygiene.dep_licenses` | `hygiene` | `advisory` | `warn` | yes |
-| `hygiene.readme_metadata` | `hygiene` | `advisory` | `warn` | no |
+| Check ID                   | Phase       | Severity   | On finding | `--all-files`         |
+| :------------------------- | :---------- | :--------- | :--------- | :-------------------- |
+| `preflight.install_hooks`  | `preflight` | `blocker`  | `fail`     | no                    |
+| `preflight.symlinks`       | `preflight` | `blocker`  | `fail`     | no                    |
+| `preflight.repo_control`   | `preflight` | `blocker`  | `fail`     | no (`--mode pr` only) |
+| `preflight.shell_hazards`  | `preflight` | `blocker`  | `fail`     | no                    |
+| `preflight.audit_required` | `preflight` | `advisory` | `warn`     | no                    |
+| `hygiene.secrets`          | `hygiene`   | `blocker`  | `fail`     | yes                   |
+| `hygiene.repo_footprint`   | `hygiene`   | `blocker`  | `fail`     | no                    |
+| `hygiene.apache_headers`   | `hygiene`   | `advisory` | `warn`     | yes                   |
+| `hygiene.dep_licenses`     | `hygiene`   | `advisory` | `warn`     | yes                   |
+| `hygiene.readme_metadata`  | `hygiene`   | `advisory` | `warn`     | no                    |
 
 What each check covers:
 
@@ -153,7 +153,7 @@ Review the diff against Tier 2 of [REVIEW_GUIDELINES.md](../../../REVIEW_GUIDELI
 2. Check A2UI usage against `$PRIMARY_ROOT/third_party/a2ui/specification/`: valid surface lifecycle, catalog and component schema conformance, and data binding. Check that projects depend on published A2UI SDKs rather than vendored forks unless the project explicitly prototypes a protocol extension.
 3. Check offline tests to see that they exercise real behavior without live LLM API keys or external network calls, rather than empty stubs.
 4. Check size and complexity so the project stays proportionate to what it demonstrates without unnecessary boilerplate.
-5. Check `samples/`, `plugin/`, and `craft/` (plus their `README.md` indexes) to find the closest existing project, if any, and note how this change overlaps or differs.
+5. For new projects only: check `samples/`, `plugin/`, and `craft/` (plus their `README.md` indexes) to find the closest existing project, if any, and note how this new project overlaps or differs. Skip overlap checks for fixes and updates to existing projects.
 
 ## Stage 4: Best-effort non-blocking local run
 
@@ -215,23 +215,23 @@ git -C "$PRIMARY_ROOT" worktree prune
 
 Emit a compact Pass/Warn/Fail scorecard summarizing every stage:
 
-| Check | Status | Notes |
-| :--- | :--- | :--- |
-| Stage 1: Preflight (`safe_to_execute`) | PASS / FAIL / SKIPPED | Summary of `preflight.*` checks |
-| Stage 1: Hygiene (secrets, footprint, licenses, README) | PASS / WARN / FAIL | Summary of `hygiene.*` checks |
-| CI / Local format and license checks | PASS / WARN / FAIL / SKIPPED | `gh pr checks` in PR mode; local scripts in Self-Check mode |
-| Stage 2: Static security audit | PASS / FAIL | Audited files and LLM-to-UI safety notes |
-| Stage 3: Semantic review | PASS / WARN / FAIL | Bugs, A2UI spec alignment, offline tests, complexity |
-| Stage 4: Local run | PASS / WARN / FAIL / SKIPPED / `skipped_unsafe` | Offline test results and setup friction |
+| Check                                                   | Status                                          | Notes                                                       |
+| :------------------------------------------------------ | :---------------------------------------------- | :---------------------------------------------------------- |
+| Stage 1: Preflight (`safe_to_execute`)                  | PASS / FAIL / SKIPPED                           | Summary of `preflight.*` checks                             |
+| Stage 1: Hygiene (secrets, footprint, licenses, README) | PASS / WARN / FAIL                              | Summary of `hygiene.*` checks                               |
+| CI / Local format and license checks                    | PASS / WARN / FAIL / SKIPPED                    | `gh pr checks` in PR mode; local scripts in Self-Check mode |
+| Stage 2: Static security audit                          | PASS / FAIL                                     | Audited files and LLM-to-UI safety notes                    |
+| Stage 3: Semantic review                                | PASS / WARN / FAIL                              | Bugs, A2UI spec alignment, offline tests, complexity        |
+| Stage 4: Local run                                      | PASS / WARN / FAIL / SKIPPED / `skipped_unsafe` | Offline test results and setup friction                     |
 
 ### PR Review mode handoff
 
 1. Provide pre-drafted GitHub review comments for `FAIL` items only. State the defect, file path, line number, and fix clearly in a few sentences. Do not draft comments for advisory `WARN` items unless the user asks for them.
-2. Ask the human reviewer at most four questions mapped to Tier 3 of [REVIEW_GUIDELINES.md](../../../REVIEW_GUIDELINES.md):
-   1. Value and uniqueness: state the closest existing project in `a2ui-labs` (or note none). Ask whether this PR adds distinct value aligned with A2UI's open, model-agnostic goals.
-   2. A2UI example quality: ask whether the A2UI patterns shown are ones maintainers want developers to copy.
-   3. Live or visual proof: ask whether the PR's screenshots, recordings, or terminal output adequately demonstrate interactive or live-API behavior.
-   4. Final verdict: ask whether to approve, request changes on the listed blockers, or close as out of scope.
+2. Ask the human reviewer only the questions from Tier 3 of [REVIEW_GUIDELINES.md](../../../REVIEW_GUIDELINES.md) that apply to the change:
+   - For all PRs:
+     1. A2UI example quality (when A2UI code changed): ask whether any new or modified A2UI patterns are ones maintainers want developers to copy.
+     2. Final verdict: ask whether to approve, request changes on the listed blockers, or close as out of scope.
+   - Additionally, for new projects only: 3. Value and uniqueness: state the closest existing project in `a2ui-labs` (or note none) and ask whether this new project adds distinct value aligned with A2UI's open, model-agnostic goals. 4. Live or visual proof: ask whether the PR's screenshots, recordings, or terminal output adequately demonstrate interactive or live-API behavior.
 3. Stop and wait for the human to approve or edit the verdict and comment text. Only after explicit human approval, post the batched review with `gh pr review`.
 
 ### Self-Check mode handoff

@@ -27,7 +27,7 @@ When adding a new project (or changing setup steps or external dependencies in a
 
 ## Tier 2: Pre-Review Agent Check
 
-Authors should run an agent review before requesting human review, and reviewers can run the same pass on incoming PRs:
+Authors should run the [`labs-review`](.agents/skills/labs-review/SKILL.md) skill in Self-Check mode before requesting human review, and reviewers can run it in PR Review mode on incoming PRs:
 
 - Audit manifests, install/build hooks, scripts, and test files statically before executing any untrusted PR code locally.
 - Check agent and UI safety: no unsanitized HTML or URL injection from LLM-generated A2UI payloads, no arbitrary shell or code execution from model outputs, and local dev servers bound to `localhost` by default.
