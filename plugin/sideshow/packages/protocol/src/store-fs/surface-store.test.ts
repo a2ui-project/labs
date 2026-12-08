@@ -36,6 +36,8 @@ import {FoldError} from '../surface-fold.js';
 import {
   conversationDir,
   isStorableSurfaceId,
+  isWatchedStoreFile,
+  layoutFile,
   legacyFile,
   migratedFile,
   migrateLegacyStore,
@@ -46,6 +48,7 @@ import {
   withConversationLock,
   withConversationLockAsync,
 } from './index.js';
+import {DEFAULT_PANE_LAYOUT} from '../pane-layout.js';
 
 const CONV = 'conv-1';
 const CATALOG = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
@@ -295,6 +298,97 @@ describe('SurfaceStore', () => {
       const line = await store.deleteSurfaceAsync(CONV, 'a', 'call_pane_submitted_1');
       expect(line?.seq).toBe(2);
       expect(await store.deleteSurfaceAsync(CONV, 'a', 'call_pane_submitted_2')).toBeNull();
+    });
+  });
+
+  describe('pane layout and pin-aware clearing', () => {
+    it('round-trips writeLayoutAsync/readLayout without bumping _seq and prunes non-live IDs', async () => {
+      store.commit(CONV, 'call_1', [create('monitor'), create('decision')]);
+      const genBefore = store.generation(CONV);
+      expect(store.readLayoutIfExists(CONV)).toBeUndefined();
+      expect(store.readLayout(CONV)).toEqual(DEFAULT_PANE_LAYOUT);
+
+      const saved = await store.writeLayoutAsync(CONV, {
+        version: 1,
+        viewMode: 'tabs',
+        activeSurfaceId: 'monitor',
+        order: ['monitor', 'stale-id', 'decision'],
+        pinned: ['monitor', 'stale-id'],
+        collapsed: ['decision'],
+        updatedAt: '',
+      });
+      expect(saved.order).toEqual(['monitor', 'decision']);
+      expect(saved.pinned).toEqual(['monitor']);
+      expect(saved.collapsed).toEqual(['decision']);
+      expect(saved.updatedAt).not.toBe('');
+      expect(store.generation(CONV)).toBe(genBefore);
+      expect(store.readLayout(CONV)).toEqual(saved);
+      expect(store.readLayoutIfExists(CONV)).toEqual(saved);
+    });
+
+    it('falls back to default layout on corrupt JSON and preserves version > 1 on disk', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      store.commit(CONV, 'call_1', [create('a')]);
+      const file = layoutFile(dataDir, CONV);
+
+      writeFileSync(file, '{not json');
+      expect(store.readLayout(CONV)).toEqual(DEFAULT_PANE_LAYOUT);
+
+      const futureJson = JSON.stringify({version: 2, viewMode: 'grid', order: ['a']});
+      writeFileSync(file, futureJson);
+      expect(store.readLayout(CONV)).toEqual(DEFAULT_PANE_LAYOUT);
+      await store.writeLayoutAsync(CONV, {
+        version: 1,
+        viewMode: 'tabs',
+        order: ['a'],
+        pinned: ['a'],
+        collapsed: [],
+        updatedAt: '',
+      });
+      expect(readFileSync(file, 'utf-8')).toBe(futureJson);
+      warn.mockRestore();
+    });
+
+    it('preserves pinned surfaces during lock-held clearUnpinnedExcept and prunes deleted IDs eagerly', async () => {
+      store.commit(CONV, 'call_1', [create('monitor'), create('old')]);
+      await store.writeLayoutAsync(CONV, {
+        version: 1,
+        viewMode: 'stack',
+        order: ['monitor', 'old'],
+        pinned: ['monitor'],
+        collapsed: ['old'],
+        updatedAt: '',
+      });
+
+      const lines = store.commit(CONV, 'call_2', [create('decision')], {
+        clearUnpinnedExcept: new Set(['decision']),
+      });
+      expect(lines.some(l => l.message.deleteSurface?.surfaceId === 'old')).toBe(true);
+      expect(lines.some(l => l.message.deleteSurface?.surfaceId === 'monitor')).toBe(false);
+      expect(store.readSnapshot(CONV).map(l => l.message.createSurface!.surfaceId).sort()).toEqual([
+        'decision',
+        'monitor',
+      ]);
+      const layoutAfterClear = store.readLayout(CONV);
+      expect(layoutAfterClear.order).toEqual(['monitor']);
+      expect(layoutAfterClear.collapsed).toEqual([]);
+      expect(layoutAfterClear.pinned).toEqual(['monitor']);
+
+      // replace: true folds deleteSurface + createSurface with no tombstone, preserving pin
+      store.commit(CONV, 'call_3', [del('monitor'), create('monitor', {v: 2})]);
+      expect(store.readLayout(CONV).pinned).toEqual(['monitor']);
+
+      // real delete prunes pin immediately so a reused surfaceId starts unpinned
+      store.deleteSurface(CONV, 'monitor', 'call_del');
+      expect(store.readLayout(CONV).pinned).toEqual([]);
+    });
+
+    it('isWatchedStoreFile matches surface files and _seq but ignores _layout.json and dot files', () => {
+      expect(isWatchedStoreFile('main.jsonl')).toBe(true);
+      expect(isWatchedStoreFile('_seq')).toBe(true);
+      expect(isWatchedStoreFile('_layout.json')).toBe(false);
+      expect(isWatchedStoreFile('._layout.json.tmp-123')).toBe(false);
+      expect(isWatchedStoreFile('.lock')).toBe(false);
     });
   });
 

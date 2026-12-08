@@ -15,6 +15,7 @@
  */
 
 import {parseStoreLine, StoreLine} from './store.js';
+import {type PaneLayout, parsePaneLayout} from './pane-layout.js';
 
 /** HTTP path serving the Server-Sent Events stream. */
 export const STREAM_SSE_PATH = '/api/stream';
@@ -45,7 +46,7 @@ export const KEEPALIVE_INTERVAL_MS = 15_000;
 /** Discriminated union of Server-Sent Events emitted by `/api/stream`. */
 export type StreamEvent =
   | {type: typeof STREAM_EVENT_LINE; line: StoreLine}
-  | {type: typeof STREAM_EVENT_SNAPSHOT; lines: StoreLine[]}
+  | {type: typeof STREAM_EVENT_SNAPSHOT; lines: StoreLine[]; layout?: PaneLayout}
   | {type: typeof STREAM_EVENT_RESET};
 
 /**
@@ -59,7 +60,9 @@ export function formatSseEvent(event: StreamEvent, id?: number | string): string
   if (event.type === STREAM_EVENT_LINE) {
     output += `data: ${JSON.stringify(event.line)}\n\n`;
   } else if (event.type === STREAM_EVENT_SNAPSHOT) {
-    output += `data: ${JSON.stringify({lines: event.lines})}\n\n`;
+    const payload =
+      event.layout !== undefined ? {lines: event.lines, layout: event.layout} : {lines: event.lines};
+    output += `data: ${JSON.stringify(payload)}\n\n`;
   } else {
     output += `data: {}\n\n`;
   }
@@ -92,6 +95,25 @@ export function parseSnapshotLineArray(rawLines: unknown[]): StoreLine[] {
 }
 
 /**
+ * Isolates optional snapshot `layout` parsing so a malformed or future-version
+ * layout field logs a warning and degrades without dropping snapshot `lines`.
+ */
+export function parseOptionalSnapshotLayout(raw: unknown): PaneLayout | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  try {
+    const parsed = parsePaneLayout(raw);
+    if (!parsed.valid) {
+      console.warn('[protocol] Ignoring invalid or unsupported snapshot layout');
+      return undefined;
+    }
+    return parsed.layout;
+  } catch (err) {
+    console.warn('[protocol] Skipping malformed snapshot layout:', err);
+    return undefined;
+  }
+}
+
+/**
  * Formats a `StreamEvent` as a JSON text frame for the WebSocket stream.
  */
 export function formatWsEvent(event: StreamEvent): string {
@@ -99,7 +121,11 @@ export function formatWsEvent(event: StreamEvent): string {
     return JSON.stringify({type: STREAM_EVENT_LINE, line: event.line});
   }
   if (event.type === STREAM_EVENT_SNAPSHOT) {
-    return JSON.stringify({type: STREAM_EVENT_SNAPSHOT, lines: event.lines});
+    return JSON.stringify(
+      event.layout !== undefined
+        ? {type: STREAM_EVENT_SNAPSHOT, lines: event.lines, layout: event.layout}
+        : {type: STREAM_EVENT_SNAPSHOT, lines: event.lines},
+    );
   }
   return JSON.stringify({type: STREAM_EVENT_RESET});
 }
@@ -128,9 +154,11 @@ export function parseWsEvent(raw: string): StreamEvent {
     if (!Array.isArray(parsed.lines)) {
       throw new Error('Snapshot WebSocket event has no lines array');
     }
+    const layout = parseOptionalSnapshotLayout(parsed.layout);
     return {
       type: STREAM_EVENT_SNAPSHOT,
       lines: parseSnapshotLineArray(parsed.lines),
+      ...(layout !== undefined ? {layout} : {}),
     };
   }
   if (parsed.type === STREAM_EVENT_RESET) {
