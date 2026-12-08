@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "sideshow": {
+      "command": "@NODE@",
+      "args": ["@PLUGIN_DIR@/mcp/dist/server.mjs"],
+      "env": {
+        "SIDESHOW_DATA": "${PLUGIN_DATA}",
+        "SIDESHOW_SIDE_CHANNEL": "1",
+        "SIDESHOW_PYTHON": "@PYTHON@",
+        "SIDESHOW_AGENT_SDK_PATH": "@AGENT_SDK_PATH@",
+        "SIDESHOW_PROTOCOL_VERSION": "@PROTOCOL_VERSION@"
+      }
+    }
+  }
+}
