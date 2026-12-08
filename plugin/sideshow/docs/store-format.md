@@ -58,8 +58,8 @@ The line is a `StoreLine`:
       "surfaceId": "monitor",
       "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
       "sendDataModel": true,
-      "components": [{ "id": "root", "component": "Column", "children": [] }],
-      "dataModel": { "items": [] }
+      "components": [{"id": "root", "component": "Column", "children": []}],
+      "dataModel": {"items": []}
     }
   }
 }
