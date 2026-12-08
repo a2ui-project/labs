@@ -27,7 +27,7 @@ export const a2uiInstructionsSchema = {
     .array(z.string())
     .optional()
     .describe(
-      'Optional list of catalog IDs or aliases to describe. Only honored by the raw-JSON fallback prompt; the Express prompt always describes the loaded catalogs (basic, charts, and status).',
+      'Optional list of catalog IDs or aliases to describe. Only honored by the raw-JSON fallback prompt; the Express prompt always describes the loaded catalogs (basic, charts, and sideshow).',
     ),
   format: z
     .enum(['express', 'json'])
@@ -41,6 +41,19 @@ export const a2uiInstructionsSchema = {
 export interface InstructionsDeps {
   worker?: ExpressWorker;
   templates?: TemplateRegistry;
+}
+
+function blockSection(templates?: TemplateRegistry): string {
+  const index = templates?.renderBlockIndex() ?? '';
+  if (!index) return '';
+  return [
+    '## 8. Composable Blocks (`sections[]`)',
+    '',
+    'Combine multiple concerns with `render_sideshow({ conversationId, surfaceId, mode, title?, sections: [{id?, block, data?}], footer?, dsl? })`.',
+    'Each block exports `<id>_root` (default `s0_root`, `s1_root`) and namespaces data under `$/<id>/...`.',
+    '',
+    index,
+  ].join('\n');
 }
 
 function templateSection(templates?: TemplateRegistry): string {
@@ -97,7 +110,12 @@ export async function handleA2uiInstructions(
   } else {
     try {
       const expressPrompt = await deps.worker.instructions();
-      promptText = [expressPrompt.trim(), HOST_RULES.trim(), templateSection(deps.templates)]
+      promptText = [
+        expressPrompt.trim(),
+        HOST_RULES.trim(),
+        templateSection(deps.templates),
+        blockSection(deps.templates),
+      ]
         .filter(Boolean)
         .join('\n\n');
     } catch (err: any) {

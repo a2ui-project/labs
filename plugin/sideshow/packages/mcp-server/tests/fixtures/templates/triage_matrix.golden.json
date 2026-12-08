@@ -228,6 +228,20 @@
         }
       ],
       "dataModel": {
+        "options": [
+          {
+            "value": "p0",
+            "label": "🎯 Must-Have"
+          },
+          {
+            "value": "p1",
+            "label": "⏭️ Fast-Follow"
+          },
+          {
+            "value": "out",
+            "label": "🚫 Out of Scope"
+          }
+        ],
         "title": "### Template 3: Scope & Edge-Case Triage Matrix",
         "intro": "Classify discovered edge cases into delivery buckets and inspect the source trace for each finding.",
         "items": [

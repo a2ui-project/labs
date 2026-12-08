@@ -19,7 +19,7 @@ import {existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'n
 import {resolve} from 'node:path';
 import {MessageProcessor} from '@a2ui/web_core/v0_9';
 import {basicCatalog as v1BasicCatalog} from '@a2ui/web_core/v1_0';
-import {chartsSchemaCatalog, statusSchemaCatalog} from '@sideshow/renderer';
+import {chartsSchemaCatalog, sideshowSchemaCatalog} from '@sideshow/renderer';
 import {ExpressWorker} from '../src/express-worker.js';
 import {TemplateRegistry} from '../src/template-registry.js';
 import {mergeRootDataUpdates} from '../src/tools/render.js';
@@ -30,7 +30,7 @@ const TEMPLATES_DIR = resolve(REPO_ROOT, 'plugin', 'skills', 'sideshow', 'templa
 const FIXTURES_DIR = resolve(__dirname, 'fixtures', 'templates');
 const CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'basic', 'catalog.json');
 const CHARTS_CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'charts', 'catalog.json');
-const STATUS_CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'status', 'catalog.json');
+const STATUS_CATALOG = resolve(REPO_ROOT, 'catalogs', 'v1_0', 'sideshow', 'catalog.json');
 const WORKER = resolve(__dirname, '..', 'python', 'express_worker.py');
 
 const pythonBin = process.env.SIDESHOW_PYTHON;
@@ -39,14 +39,20 @@ const UPDATE = process.env.UPDATE_GOLDENS === '1';
 
 const EXPECTED_TEMPLATES = [
   'assumption_ledger',
+  'chart_card',
+  'ci_failure_triage',
   'comparison_matrix',
   'confirm_gate',
   'consequence_cards',
   'contract_workbench',
   'decision_batch',
+  'eval_comparison',
   'metrics_dashboard',
+  'patch_review',
+  'pipeline_monitor',
   'plan_overview',
   'progress_board',
+  'release_checklist',
   'scorecard',
   'stack_board',
   'state_walkthrough',
@@ -97,7 +103,7 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
 
     function validate(messages: unknown[]): void {
       const processor = new MessageProcessor(
-        [v1BasicCatalog as any, chartsSchemaCatalog as any, statusSchemaCatalog as any],
+        [v1BasicCatalog as any, chartsSchemaCatalog as any, sideshowSchemaCatalog as any],
         () => {},
         {
           validationConfig: {
@@ -121,7 +127,10 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
         validate(messages);
 
         const createSurface = (messages[0] as any).createSurface;
-        expect(createSurface).toMatchObject({surfaceId: id, sendDataModel: true});
+        expect(createSurface).toMatchObject({
+          surfaceId: id,
+          sendDataModel: true,
+        });
 
         const goldenPath = resolve(FIXTURES_DIR, `${id}.golden.json`);
         const actual = JSON.stringify(messages, null, 2) + '\n';
@@ -135,7 +144,9 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
 
     it('lets caller data override a template default', async () => {
       const messages = await worker.compile(
-        registry.inflate('confirm_gate', 'g', {callerDsl: '$/title = "### Custom"'}),
+        registry.inflate('confirm_gate', 'g', {
+          callerDsl: '$/title = "### Custom"',
+        }),
         'g',
       );
       const dataModel =
@@ -162,7 +173,9 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
       const legacyCallerDsl =
         '$/items = [{status: "⏳", label: "Step 1", detail: "Waiting for review"}]';
       const messages = await worker.compile(
-        registry.inflate('progress_board', 'legacy_board', {callerDsl: legacyCallerDsl}),
+        registry.inflate('progress_board', 'legacy_board', {
+          callerDsl: legacyCallerDsl,
+        }),
         'legacy_board',
       );
       expect(() => validate(messages)).not.toThrow();
@@ -172,7 +185,9 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
       const legacyCallerDsl =
         '$/options = [{title: "**Option A**", impact: "Impact: 1 file", tradeoff: "Tradeoff: none"}]';
       const messages = await worker.compile(
-        registry.inflate('consequence_cards', 'legacy_fork', {callerDsl: legacyCallerDsl}),
+        registry.inflate('consequence_cards', 'legacy_fork', {
+          callerDsl: legacyCallerDsl,
+        }),
         'legacy_fork',
       );
       expect(() => validate(messages)).not.toThrow();
@@ -184,7 +199,9 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
         '$/choice = ["a", "b"]',
       ].join('\n');
       const forkMessages = await worker.compile(
-        registry.inflate('consequence_cards', 'combined_fork', {callerDsl: forkCallerDsl}),
+        registry.inflate('consequence_cards', 'combined_fork', {
+          callerDsl: forkCallerDsl,
+        }),
         'combined_fork',
       );
       expect(() => validate(forkMessages)).not.toThrow();
@@ -194,7 +211,9 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
         '$/choice = ["o1", "o2"]',
       ].join('\n');
       const matrixMessages = await worker.compile(
-        registry.inflate('comparison_matrix', 'combined_matrix', {callerDsl: matrixCallerDsl}),
+        registry.inflate('comparison_matrix', 'combined_matrix', {
+          callerDsl: matrixCallerDsl,
+        }),
         'combined_matrix',
       );
       expect(() => validate(matrixMessages)).not.toThrow();
@@ -223,7 +242,11 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
       expect(messages).toEqual([
         {
           version: '1.0',
-          updateDataModel: {surfaceId: 'live', path: '/title', value: '### New'},
+          updateDataModel: {
+            surfaceId: 'live',
+            path: '/title',
+            value: '### New',
+          },
         },
         {
           version: '1.0',
@@ -240,7 +263,10 @@ describe.skipIf(!pythonBin && !agentSdkPath)(
 
     it("forwards the compiler's help hint on an invalid property", async () => {
       await expect(worker.compile('root = Text("x", nope="y")', 'h')).rejects.toMatchObject({
-        detail: {kind: 'ExpressUnknownPropertyError', help: expect.stringContaining('Text')},
+        detail: {
+          kind: 'ExpressUnknownPropertyError',
+          help: expect.stringContaining('Text'),
+        },
       });
     });
 

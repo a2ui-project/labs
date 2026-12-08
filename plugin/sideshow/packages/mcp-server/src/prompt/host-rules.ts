@@ -61,7 +61,15 @@ Buttons with \`variant="primary"\` (or a sole \`"default"\` button) are one-shot
 - Event names must be literal strings: \`Event("submit_review", {items: $/items})\`. Bound event names are rejected by the v0.9 schema; bound \`context\` values are fine.
 - Inside a \`_template($/items, row)\` body, bind item fields relatively (\`$title\`), not absolutely (\`$/title\`).
 - \`Button\` takes a component child (\`Button(Text("Save"), _, Event("save"))\`), \`ChoicePicker\` and \`ChoiceCards\` values are lists even for single selection and every preset must be one of the option values (render_sideshow rejects unknown presets), and \`Slider\` needs \`max\`.
-- Use \`Table(columns, $/rows)\` from the status catalog for grids with three or more columns or typed cells (\`badge\`, \`link\`, \`progress\`, \`check\`, \`icon\`, \`number\`); keep \`Row\`/\`Column\` for two-column layouts. Never render a Markdown pipe table inside \`Text\`.
+- Use \`Table(columns, $/rows)\` from the sideshow catalog for grids with three or more columns or typed cells (\`badge\`, \`link\`, \`progress\`, \`check\`, \`icon\`, \`number\`); keep \`Row\`/\`Column\` for two-column layouts. Never render a Markdown pipe table inside \`Text\`.
 - Markdown, LaTeX (\`$...$\`, \`$$...$$\`), and fenced \` \`\`\`mermaid \` blocks (\`flowchart\`, \`stateDiagram-v2\`, \`sequenceDiagram\`) render inside \`Text\` components; use triple-quoted strings for multi-line content.
 - Markdown links are clickable inside \`Text\` (this overrides the basic catalog's "without links" wording): \`[label](https://...)\` opens in the browser; \`file://\` and \`conversation://\` links copy the path to the clipboard when clicked. Prefer them to a borderless \`Button\` with \`openUrl\` for references, and do not put links inside a \`Button\` label.
+
+## Quick v1.0 Signature Cheat Sheet
+
+- \`Text(text, variant?: "body"|"caption", weight?)\`: use \`"### Heading"\` in \`"body"\`; \`"h3"\`/\`"h4"\` are invalid.
+- \`ChoiceCards(options, value, variant?: "mutuallyExclusive"|"multipleSelection", direction?: "vertical"|"horizontal", weight?)\`
+- \`Slider(label?, min?, max, value, steps?, weight?, checks?)\`: pass \`_\` for \`steps\` when setting \`weight\`.
+- \`Button(child, variant?: "default"|"primary"|"borderless", action, weight?, checks?)\`
+- Compose multi-section UIs with \`sections: [{id?, block, data?}]\` plus optional \`title\`, \`subtitle\`, \`footer\`, or top-level \`dsl\` referencing \`<id>_root\`.
 `;

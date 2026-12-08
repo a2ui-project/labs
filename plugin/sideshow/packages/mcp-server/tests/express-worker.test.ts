@@ -21,7 +21,10 @@ import {join, resolve} from 'node:path';
 import {spawn} from 'node:child_process';
 import {MessageProcessor} from '@a2ui/web_core/v0_9';
 import {basicCatalog as v1BasicCatalog} from '@a2ui/web_core/v1_0';
-import {chartsSchemaCatalog, statusSchemaCatalog} from '@sideshow/renderer';
+import {chartsSchemaCatalog, sideshowSchemaCatalog} from '@sideshow/renderer';
+import {CatalogRegistry} from '../src/catalog-registry.js';
+import {TemplateRegistry} from '../src/template-registry.js';
+import {handleA2uiInstructions} from '../src/tools/instructions.js';
 import {
   ExpressWorker,
   ExpressWorkerError,
@@ -50,7 +53,7 @@ const STATUS_CATALOG = resolve(
   '..',
   'catalogs',
   'v1_0',
-  'status',
+  'sideshow',
   'catalog.json',
 );
 
@@ -79,7 +82,11 @@ function fakeWorker(
 describe('buildSpawnArgs', () => {
   it('prefers a resolved interpreter', () => {
     expect(
-      buildSpawnArgs({pythonBin: '/venv/bin/python', workerScript: '/w.py', catalogPath: '/c'}),
+      buildSpawnArgs({
+        pythonBin: '/venv/bin/python',
+        workerScript: '/w.py',
+        catalogPath: '/c',
+      }),
     ).toEqual({
       command: '/venv/bin/python',
       args: ['/w.py'],
@@ -202,7 +209,9 @@ describe('ExpressWorker (fake child)', () => {
   });
 
   it('fails fast without respawn-looping if the child exits during init', async () => {
-    const {worker, logs} = fakeWorker('init-exit', {startupTimeoutMs: 2000});
+    const {worker, logs} = fakeWorker('init-exit', {
+      startupTimeoutMs: 2000,
+    });
     workers.push(worker);
     expect(await worker.isAvailable()).toBe(false);
     expect(worker.unavailableMessage).toContain('Express worker exited');
@@ -266,7 +275,7 @@ describe.skipIf(!realPython && !agentSdkPath)('ExpressWorker (real Python SDK)',
       const normalizedMessages = await worker.compile(dsl, 'real', 'v1.0');
       expect((normalizedMessages[0] as any).version).toBe('1.0');
       const processor = new MessageProcessor(
-        [v1BasicCatalog as any, chartsSchemaCatalog as any, statusSchemaCatalog as any],
+        [v1BasicCatalog as any, chartsSchemaCatalog as any, sideshowSchemaCatalog as any],
         () => {},
         {
           validationConfig: {allowUnknownElements: false},
@@ -279,7 +288,50 @@ describe.skipIf(!realPython && !agentSdkPath)('ExpressWorker (real Python SDK)',
       expect(prompt).toContain('A2UI Express');
       expect(prompt).toContain('Chart');
       expect(prompt).toContain('Badge');
+      expect(prompt).toContain('CodeDiff');
       expect(prompt).not.toContain('"version": "v1.0"');
+
+      // Verify compiler-ordered signature hints in error.help
+      await expect(worker.compile('root = Button("bad", nope="x")', 'sig')).rejects.toMatchObject({
+        detail: {help: expect.stringMatching(/Signature: Button\(child/)},
+      });
+      await expect(
+        worker.compile('root = ChoiceCards([], [], "bad", "v", 1, "extra")', 'sig2'),
+      ).rejects.toMatchObject({
+        detail: {
+          help: expect.stringMatching(/Signature: ChoiceCards\(options/),
+        },
+      });
+      await expect(worker.compile('root = Table()', 'sig3')).rejects.toMatchObject({
+        detail: {
+          help: expect.stringMatching(/Signature: Table\(/),
+        },
+      });
+
+      // Verify full sideshow_instructions stays within the 51.4 KB (+15% over 44.7 KB) budget
+      const repoRoot = resolve(__dirname, '..', '..', '..');
+      const templates = new TemplateRegistry(
+        [
+          {
+            dir: resolve(repoRoot, 'plugin', 'skills', 'sideshow', 'templates'),
+            source: 'plugin',
+          },
+        ],
+        () => {},
+        [
+          {
+            dir: resolve(repoRoot, 'plugin', 'skills', 'sideshow', 'blocks'),
+            source: 'plugin',
+          },
+        ],
+      );
+      const instr = await handleA2uiInstructions({}, new CatalogRegistry(), {
+        worker,
+        templates,
+      });
+      const fullText = instr.content[0].text;
+      expect(fullText).toContain('Composable Blocks');
+      expect(Buffer.byteLength(fullText, 'utf-8')).toBeLessThanOrEqual(52_600);
     } finally {
       worker.dispose();
     }

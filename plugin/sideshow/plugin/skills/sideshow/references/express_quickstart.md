@@ -44,21 +44,21 @@ Links: Markdown links are clickable inside `Text`. `[label](https://...)` opens 
 ref = Text("Review [PR 3339](https://github.com/a2ui-project/a2ui/pull/3339) and the [notes](file:///tmp/review-notes.md).")
 ```
 
-Table: Status catalog component for tabular data with 3 or more columns or typed cells (`badge`, `progress`, `link`, `check`, `icon`). Column definitions are static.
+Table: Sideshow catalog component for tabular data with 3 or more columns or typed cells (`badge`, `progress`, `link`, `check`, `icon`). Column definitions are static.
 
 ```text
 $/rows = [{feature: "Router", status: {text: "stable", tone: "success"}, coverage: {value: 95, max: 100}}]
 tbl = Table([{key: "feature", label: "Feature"}, {key: "status", label: "Status", kind: "badge"}, {key: "coverage", label: "Coverage", kind: "progress"}], $/rows, dense=true)
 ```
 
-Stepper: Status catalog component for ordered milestone lifecycles. Completed steps render with success tone; current step renders with active pulse or the given tone; future steps render neutral.
+Stepper: Sideshow catalog component for ordered milestone lifecycles. Completed steps render with success tone; current step renders with active pulse or the given tone; future steps render neutral.
 
 ```text
 $/steps = [{label: "Plan"}, {label: "Review"}, {label: "CI"}, {label: "Merge"}]
 step_bar = Stepper($/steps, $/current_step, "active")
 ```
 
-ChoiceCards: Status catalog component for single- or multi-select choices where each option has a description, recommendation badge, or quiet toggle. Unlike `ChoicePicker`, `options` can bind to the data model.
+ChoiceCards: Sideshow catalog component for single- or multi-select choices where each option has a description, recommendation badge, or quiet toggle. Unlike `ChoicePicker`, `options` can bind to the data model.
 
 ```text
 $/q1/options = [{value: "a", label: "A · Current", description: "Matches `version-badge`.", badge: "Recommended", tone: "success"}, {value: "b", label: "B · Latest"}, {value: "defer", label: "Defer", quiet: true}]

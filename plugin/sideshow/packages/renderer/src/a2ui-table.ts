@@ -65,6 +65,8 @@ export interface TableResolvedProps {
   selected?: number | null;
   setSelected?: (value: number | null) => void;
   action?: () => Promise<void>;
+  filterQuery?: string;
+  filterTones?: string[];
   weight?: number;
   accessibility?: {
     label?: string;
@@ -108,6 +110,58 @@ function normalizeTableColumn(entry: unknown): TableColumn | undefined {
     align: enumOrUndefined<TableColumnAlign>(entry.align, ALIGN_SET),
     width: typeof entry.width === 'string' ? entry.width : undefined,
   };
+}
+
+/**
+ * Filters indexed table rows client-side by substring query and optional semantic tone set,
+ * preserving each row's original index for stable selection.
+ */
+export function filterTableRows(
+  rows: TableIndexedRow[],
+  columns: TableColumn[],
+  query?: string,
+  tones?: string[],
+): TableIndexedRow[] {
+  const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  const toneSet =
+    Array.isArray(tones) && tones.length > 0 ? new Set(tones.map(normalizeStatusTone)) : undefined;
+  if (!q && !toneSet) return rows;
+
+  return rows.filter(({row}) => {
+    if (toneSet) {
+      const rowTones = new Set<StatusTone>();
+      for (const col of columns) {
+        const cell = row[col.key];
+        if (isRecord(cell) && typeof cell.tone === 'string') {
+          rowTones.add(normalizeStatusTone(cell.tone));
+        } else if (col.kind === 'badge' && cell !== undefined && cell !== null) {
+          rowTones.add('neutral');
+        }
+      }
+      if (typeof row.tone === 'string') {
+        rowTones.add(normalizeStatusTone(row.tone));
+      }
+      if (rowTones.size === 0) {
+        rowTones.add('neutral');
+      }
+      if (!Array.from(rowTones).some(t => toneSet.has(t))) {
+        return false;
+      }
+    }
+    if (!q) return true;
+    const text = columns
+      .map(col => {
+        const cell = row[col.key];
+        if (cell === null || cell === undefined) return '';
+        if (isRecord(cell)) {
+          return `${cell.text ?? ''} ${cell.label ?? ''} ${cell.url ?? ''}`;
+        }
+        return String(cell);
+      })
+      .join(' ')
+      .toLowerCase();
+    return text.includes(q);
+  });
 }
 
 /**
@@ -669,7 +723,12 @@ export class A2uiTableElement extends A2uiLitElement<any, TableResolvedProps> {
     if (!props) return nothing;
 
     const columns = normalizeTableColumns(props.columns);
-    const rows = this.sortedRows(props, columns);
+    const rows = filterTableRows(
+      this.sortedRows(props, columns),
+      columns,
+      props.filterQuery,
+      props.filterTones,
+    );
     const sortable = props.sortable === true;
     const interactive =
       typeof props.action === 'function' ||

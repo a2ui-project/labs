@@ -19,7 +19,7 @@ import HTMLElementConfig from 'happy-dom/lib/config/HTMLElementConfig.js';
 import {
   SideshowView,
   createProcessor,
-  STATUS_CATALOG_ID,
+  SIDESHOW_CATALOG_ID,
   TableApi,
   TableColumnSchema,
   normalizeTableColumns,
@@ -90,7 +90,7 @@ function tableMessages(surfaceId: string, opts: TableSurfaceOptions) {
   const table: Record<string, unknown> = {
     id: 'grid',
     component: 'Table',
-    catalogId: STATUS_CATALOG_ID,
+    catalogId: SIDESHOW_CATALOG_ID,
     columns: opts.columns ?? COLUMNS,
     rows: {'@path': '/rows'},
   };

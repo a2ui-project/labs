@@ -110,6 +110,9 @@ class WorkerState:
         self.prompt_generator = ExpressPromptGenerator(
             self.catalogs, version=self.default_version
         )
+        self.signatures: dict[str, str] = _extract_component_signatures(
+            self.prompt_generator.generate()
+        )
         return {
             "catalogId": self.catalogs[0].catalog_id,
             "catalogIds": [c.catalog_id for c in self.catalogs],
@@ -193,13 +196,51 @@ def strip_sentinels(dsl: str) -> str:
     return text.strip("\n")
 
 
-def error_payload(exc: BaseException) -> dict[str, Any]:
-    """Maps an exception to the wire error shape, extracting line/column and help when present."""
+_SIG_LINE_RE = re.compile(r"^\s*[•*-]\s*([A-Z][A-Za-z0-9_]*)\(([^\n]*)\)")
+
+
+def _extract_component_signatures(prompt_text: str) -> dict[str, str]:
+    """Extracts 1-line compiler-ordered component signatures from the Express prompt."""
+    sigs: dict[str, str] = {}
+    for line in prompt_text.splitlines():
+        m = _SIG_LINE_RE.match(line)
+        if m:
+            sigs[m.group(1)] = f"{m.group(1)}({m.group(2)})"
+    return sigs
+
+
+def error_payload(
+    exc: BaseException, signatures: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Maps an exception to the wire error shape, extracting line/column, help, and signature."""
     message = str(exc)
     payload: dict[str, Any] = {"kind": type(exc).__name__, "message": message}
+    help_parts: list[str] = []
     help_message = getattr(exc, "help_message", None)
     if isinstance(help_message, str) and help_message and help_message not in message:
-        payload["help"] = help_message
+        help_parts.append(help_message)
+    if signatures:
+        comp = getattr(exc, "comp_name", None)
+        if not comp:
+            targeted = re.search(
+                r"(?:[Cc]omponent\s+['\"]([A-Z][A-Za-z0-9_]*)['\"]|\b([A-Z][A-Za-z0-9_]*)\s+takes\b)",
+                message,
+            )
+            if targeted:
+                candidate = targeted.group(1) or targeted.group(2)
+                if candidate in signatures:
+                    comp = candidate
+        if not comp:
+            for name in signatures:
+                if re.search(r"\b" + re.escape(name) + r"\b", message):
+                    comp = name
+                    break
+        if isinstance(comp, str) and comp in signatures:
+            sig_line = f"Signature: {signatures[comp]}"
+            if sig_line not in message and all(sig_line not in p for p in help_parts):
+                help_parts.append(sig_line)
+    if help_parts:
+        payload["help"] = "\n".join(help_parts)
     line = getattr(exc, "line", None)
     column = getattr(exc, "column", None)
     if line is None:
@@ -254,7 +295,11 @@ def handle(state: WorkerState, request: dict[str, Any]) -> dict[str, Any]:
             "error": {"kind": "UnknownOp", "message": f"Unknown op '{op}'"},
         }
     except Exception as exc:  # noqa: BLE001 - every failure must become a response line
-        return {"id": request_id, "ok": False, "error": error_payload(exc)}
+        return {
+            "id": request_id,
+            "ok": False,
+            "error": error_payload(exc, getattr(state, "signatures", None)),
+        }
 
 
 def serve(state: WorkerState) -> int:

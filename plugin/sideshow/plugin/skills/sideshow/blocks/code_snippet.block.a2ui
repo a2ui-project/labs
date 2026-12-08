@@ -1,0 +1,12 @@
+// @sideshow kind=block id=code_snippet export=root
+// @summary Copyable monospace code block with optional caption.
+// @data /title /code /language /caption
+
+$/title = ""
+$/code = ""
+$/language = ""
+$/caption = ""
+
+code_el = CodeBlock($/code, $/language, $/title, true, true)
+code_cap = Text($/caption, "caption")
+root = Column([code_el, code_cap])

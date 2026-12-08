@@ -20,11 +20,13 @@ import path from 'node:path';
 /** Target rendering surface declared by a template's `@sideshow surface=...` header. */
 export type TemplateSurface = 'inline' | 'pane' | 'either';
 
-/** Parsed metadata and file location for a registered `.a2ui` template. */
+/** Parsed metadata and file location for a registered `.a2ui` template or `.block.a2ui` block. */
 export interface TemplateEntry {
   id: string;
   path: string;
   source: 'user' | 'plugin';
+  kind: 'template' | 'block';
+  exportVar?: string;
   surface: TemplateSurface;
   summary: string;
   /** Data keys declared by the `// @data` header line, as written. */
@@ -37,6 +39,13 @@ export interface TemplateEntry {
   customize: string[];
 }
 
+/** Templates transitioning to composable blocks (remain callable with a deprecation note). */
+export const DEPRECATED_TEMPLATE_BLOCKS: Readonly<Record<string, string>> = {
+  status_matrix: 'status_grid',
+  state_walkthrough: 'transition_tabs',
+  wave_sequencer: 'wave_dag',
+};
+
 const TEMPLATE_ID_RE = /^[a-z][a-z0-9_]*$/;
 const HEADER_LINE_RE = /^\s*\/\/\s*@(\w+)\s*(.*)$/;
 /** Matches a `surface(...)` or `deleteSurface(...)` statement at the start of a line. */
@@ -48,6 +57,8 @@ const SURFACE_STATEMENT_RE = /^\s*(?:surface|deleteSurface)\s*\(/m;
  */
 export function parseTemplateHeader(source: string): {
   id?: string;
+  kind?: 'template' | 'block';
+  exportVar?: string;
   surface: TemplateSurface;
   summary: string;
   dataKeys: string[];
@@ -61,6 +72,8 @@ export function parseTemplateHeader(source: string): {
     customize: [] as string[],
   } as {
     id?: string;
+    kind?: 'template' | 'block';
+    exportVar?: string;
     surface: TemplateSurface;
     summary: string;
     dataKeys: string[];
@@ -77,6 +90,8 @@ export function parseTemplateHeader(source: string): {
         for (const token of rest.split(/\s+/)) {
           const [k, v] = token.split('=');
           if (k === 'id' && v) result.id = v;
+          if (k === 'kind' && (v === 'template' || v === 'block')) result.kind = v;
+          if (k === 'export' && v) result.exportVar = v;
           if (k === 'surface' && (v === 'inline' || v === 'pane' || v === 'either')) {
             result.surface = v;
           }
@@ -200,18 +215,21 @@ export function checkTemplateData(
  */
 export class TemplateRegistry {
   private entries = new Map<string, TemplateEntry>();
+  private blocks = new Map<string, TemplateEntry>();
   private loaded = false;
 
   constructor(
     private readonly dirs: Array<{dir: string; source: 'user' | 'plugin'}>,
     private readonly log: (line: string) => void = line =>
       console.error(`[template-registry] ${line}`),
+    private readonly blockDirs: Array<{dir: string; source: 'user' | 'plugin'}> = [],
   ) {}
 
-  /** Re-reads the template directories on the next lookup. */
+  /** Re-reads the template and block directories on the next lookup. */
   invalidate(): void {
     this.loaded = false;
     this.entries = new Map();
+    this.blocks = new Map();
   }
 
   list(): TemplateEntry[] {
@@ -219,14 +237,34 @@ export class TemplateRegistry {
     return Array.from(this.entries.values()).sort((a, b) => a.id.localeCompare(b.id));
   }
 
+  listBlocks(): TemplateEntry[] {
+    this.ensureLoaded();
+    return Array.from(this.blocks.values()).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
   resolve(id: string): TemplateEntry | undefined {
     this.ensureLoaded();
     if (!this.entries.has(id)) {
-      // A miss may be a template dropped into a user directory after the first scan.
       this.invalidate();
       this.ensureLoaded();
     }
     return this.entries.get(id);
+  }
+
+  resolveBlock(id: string): TemplateEntry | undefined {
+    this.ensureLoaded();
+    if (!this.blocks.has(id)) {
+      this.invalidate();
+      this.ensureLoaded();
+    }
+    return this.blocks.get(id);
+  }
+
+  /** Returns a deprecation warning if `id` is transitioning to a composable block. */
+  deprecationNotice(id: string): string | undefined {
+    const replacement = DEPRECATED_TEMPLATE_BLOCKS[id];
+    if (!replacement) return undefined;
+    return `Note: template '${id}' is deprecated; prefer composing with block '${replacement}' via \`sections: [{block: "${replacement}", data: {...}}]\`.`;
   }
 
   /**
@@ -260,9 +298,9 @@ export class TemplateRegistry {
     return parts.join('\n') + '\n';
   }
 
-  /** Markdown index of the registered templates, suitable for `sideshow_instructions`. */
+  /** Markdown index of active registered templates (hides deprecated ones), suitable for `sideshow_instructions`. */
   renderIndex(): string {
-    const entries = this.list();
+    const entries = this.list().filter(e => !(e.id in DEPRECATED_TEMPLATE_BLOCKS));
     if (entries.length === 0) return '';
     const lines = [
       '| Template id | Surface | Summary | Data keys | Action | Customize |',
@@ -276,46 +314,70 @@ export class TemplateRegistry {
     return lines.join('\n');
   }
 
+  /** Compact 1-line-per-block Markdown index for `sideshow_instructions`. */
+  renderBlockIndex(): string {
+    const entries = this.listBlocks();
+    if (entries.length === 0) return '';
+    const lines = ['| Block id | Summary | Data keys |', '| :--- | :--- | :--- |'];
+    for (const e of entries) {
+      lines.push(
+        `| \`${e.id}\` | ${e.summary || ''} | ${e.dataKeys.map(k => `\`${k}\``).join(' ')} |`,
+      );
+    }
+    return lines.join('\n');
+  }
+
   private ensureLoaded(): void {
     if (this.loaded) return;
     this.loaded = true;
-    // Load lower-priority directories first so higher-priority ones overwrite.
     for (const {dir, source} of [...this.dirs].reverse()) {
-      this.loadDir(dir, source);
+      this.loadDir(dir, source, 'template');
+    }
+    for (const {dir, source} of [...this.blockDirs].reverse()) {
+      this.loadDir(dir, source, 'block');
     }
   }
 
-  private loadDir(dir: string, source: 'user' | 'plugin'): void {
+  private loadDir(
+    dir: string,
+    source: 'user' | 'plugin',
+    expectedKind: 'template' | 'block',
+  ): void {
     let names: string[];
     try {
       names = fs.readdirSync(dir);
     } catch {
       return; // missing directory is fine
     }
+    const suffix = expectedKind === 'block' ? '.block.a2ui' : '.a2ui';
+    const target = expectedKind === 'block' ? this.blocks : this.entries;
     for (const name of names) {
-      if (!name.endsWith('.a2ui')) continue;
+      if (!name.endsWith(suffix)) continue;
+      if (expectedKind === 'template' && name.endsWith('.block.a2ui')) continue;
       const filePath = path.join(dir, name);
       let text: string;
       try {
         text = fs.readFileSync(filePath, 'utf-8');
       } catch (err: any) {
-        this.log(`skipping unreadable template ${filePath}: ${err?.message || err}`);
+        this.log(`skipping unreadable ${expectedKind} ${filePath}: ${err?.message || err}`);
         continue;
       }
       const header = parseTemplateHeader(text);
-      const id = header.id ?? name.replace(/\.a2ui$/, '');
+      const id = header.id ?? name.slice(0, -suffix.length);
       if (!TEMPLATE_ID_RE.test(id)) {
-        this.log(`skipping template ${filePath}: invalid id '${id}'`);
+        this.log(`skipping ${expectedKind} ${filePath}: invalid id '${id}'`);
         continue;
       }
-      const previous = this.entries.get(id);
+      const previous = target.get(id);
       if (previous) {
-        this.log(`template '${id}' from ${filePath} shadows ${previous.path}`);
+        this.log(`${expectedKind} '${id}' from ${filePath} shadows ${previous.path}`);
       }
-      this.entries.set(id, {
+      target.set(id, {
         id,
         path: filePath,
         source,
+        kind: expectedKind,
+        exportVar: header.exportVar,
         surface: header.surface,
         summary: header.summary,
         dataKeys: header.dataKeys,
