@@ -148,6 +148,7 @@ export class SurfaceStore {
       throw new Error('Invalid PaneLayout payload');
     }
     const dir = conversationDir(this.dataDir, conversationId);
+    migrateLegacyStore(this.dataDir, conversationId, this.opts);
     return withConversationLockAsync(
       dir,
       () => writeLayoutUnderLock(dir, parsed.layout),

@@ -1196,5 +1196,43 @@ describe('SideshowView', () => {
       ) as HTMLButtonElement;
       expect(closeBtn).not.toBeNull();
     });
+
+    it('caches derived surface titles across layout changes until markSurfaceUpdated is called', async () => {
+      const processor = createProcessor();
+      createV1TitleSurface(processor, 's1', '### Alpha');
+      createV1TitleSurface(processor, 's2', '### Beta');
+
+      element.manageableSurfaces = true;
+      element.processor = processor;
+      element.layout = makeLayout({viewMode: 'tabs', activeSurfaceId: 's1'});
+      await element.updateComplete;
+
+      const tabTitleOf = (id: string) =>
+        element.shadowRoot!.querySelector(
+          `.a2ui-deck-tab[data-surface-id="${id}"] .a2ui-deck-tab-title`,
+        )?.textContent;
+
+      expect(tabTitleOf('s1')).toBe('Alpha');
+
+      // Mutate data model without bumping titleRevision; switching tabs reuses cached title
+      processor.processMessages([
+        {
+          version: '1.0',
+          updateDataModel: {
+            surfaceId: 's1',
+            path: '/title',
+            value: '### Alpha Updated',
+          },
+        } as any,
+      ]);
+      element.layout = makeLayout({viewMode: 'tabs', activeSurfaceId: 's2'});
+      await element.updateComplete;
+      expect(tabTitleOf('s1')).toBe('Alpha');
+
+      // Calling markSurfaceUpdated invalidates the title cache and re-derives the new title
+      element.markSurfaceUpdated('s1');
+      await element.updateComplete;
+      expect(tabTitleOf('s1')).toBe('Alpha Updated');
+    });
   });
 });

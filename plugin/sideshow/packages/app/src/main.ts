@@ -168,8 +168,8 @@ async function postLayout(
       body: JSON.stringify({conversationId, layout}),
       ...(keepalive ? {keepalive: true} : {}),
     });
-    if (!resp?.ok) {
-      console.warn(`[main] Saving layout failed: HTTP ${resp?.status}`);
+    if (!resp.ok) {
+      console.warn(`[main] Saving layout failed: HTTP ${resp.status}`);
       return false;
     }
     return true;

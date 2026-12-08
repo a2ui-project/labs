@@ -130,8 +130,8 @@ export function orderSurfaceIds(visibleIds: readonly string[], layout: PaneLayou
     const bPinned = pinnedSet.has(b);
     if (aPinned !== bPinned) return aPinned ? -1 : 1;
 
-    const aOrder = orderIndex.get(a) ?? Number.POSITIVE_INFINITY;
-    const bOrder = orderIndex.get(b) ?? Number.POSITIVE_INFINITY;
+    const aOrder = orderIndex.get(a) ?? Number.MAX_SAFE_INTEGER;
+    const bOrder = orderIndex.get(b) ?? Number.MAX_SAFE_INTEGER;
     if (aOrder !== bOrder) return aOrder - bOrder;
 
     return (creationIndex.get(a) ?? 0) - (creationIndex.get(b) ?? 0);

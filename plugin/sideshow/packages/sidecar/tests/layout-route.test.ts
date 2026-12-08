@@ -15,6 +15,7 @@
  */
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {EventEmitter} from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -241,6 +242,38 @@ describe('handleLayoutUpdate', () => {
       });
       expect(res.status).toBe(500);
       expect(JSON.parse(res.body)).toEqual({error: 'disk full'});
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('handles request stream errors without throwing unhandled errors', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const req = new EventEmitter() as unknown as http.IncomingMessage;
+      let statusCode = 0;
+      let body = '';
+      const res = {
+        writableEnded: false,
+        writeHead(status: number) {
+          statusCode = status;
+          return this;
+        },
+        end(chunk?: string) {
+          body = chunk ?? '';
+          this.writableEnded = true;
+          return this;
+        },
+        once() {
+          return this;
+        },
+      } as unknown as http.ServerResponse;
+
+      handleLayoutUpdate(req, res, {dataDir: tmpDir, store});
+      req.emit('error', new Error('aborted'));
+
+      expect(statusCode).toBe(400);
+      expect(JSON.parse(body)).toEqual({error: 'Request stream aborted'});
     } finally {
       errSpy.mockRestore();
     }

@@ -468,6 +468,25 @@ describe('SurfaceStore', () => {
       expect(store.readSnapshot(CONV).map(l => l.seq)).toEqual([6, 7]);
     });
 
+    it('migrates a legacy flat file before writing _layout.json in writeLayoutAsync', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const saved = await store.writeLayoutAsync(CONV, {
+        version: 1,
+        viewMode: 'tabs',
+        activeSurfaceId: 'keep',
+        order: ['keep', 'gone'],
+        pinned: ['keep', 'gone'],
+        collapsed: [],
+        updatedAt: '',
+      });
+      expect(existsSync(legacyFile(dataDir, CONV))).toBe(false);
+      expect(existsSync(migratedFile(dataDir, CONV))).toBe(true);
+      expect(saved.order).toEqual(['keep']);
+      expect(saved.pinned).toEqual(['keep']);
+      expect(saved.activeSurfaceId).toBe('keep');
+      expect(store.readLayout(CONV).pinned).toEqual(['keep']);
+    });
+
     it('defers migration on read while another writer holds the lock', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const busy = new SurfaceStore(dataDir, {lockTimeoutMs: 20});

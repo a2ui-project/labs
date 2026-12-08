@@ -944,6 +944,7 @@ export class SideshowView extends LitElement {
     }
 
     if (!this.surfaceIds.includes(id)) {
+      this.cachedTitles.delete(id);
       this.surfaceIds = [...this.surfaceIds, id];
       this.maybeAutoFocusNewSurface(id);
       this.dispatchEvent(
@@ -964,6 +965,7 @@ export class SideshowView extends LitElement {
       this.manageableSurfaces &&
       resolveActiveSurfaceId(orderedBefore, layout.activeSurfaceId) === id;
 
+    this.cachedTitles.delete(id);
     this.surfaceIds = this.surfaceIds.filter(s => s !== id);
     this.removeUnreadSurface(id);
     this.unsubmitSurface(id);
@@ -1391,11 +1393,28 @@ export class SideshowView extends LitElement {
     `;
   }
 
+  private cachedTitles = new Map<string, string>();
+  private cachedTitleRevision = -1;
+  private cachedTitleProcessor?: MessageProcessor<any>;
+
   private buildSurfaceTitles(orderedIds: readonly string[]): Map<string, string> {
+    if (!this.manageableSurfaces) return new Map();
+    if (
+      this.cachedTitleProcessor !== this.processor ||
+      this.cachedTitleRevision !== this.titleRevision
+    ) {
+      this.cachedTitles = new Map();
+      this.cachedTitleProcessor = this.processor;
+      this.cachedTitleRevision = this.titleRevision;
+    }
     const titles = new Map<string, string>();
-    if (!this.manageableSurfaces) return titles;
     for (const id of orderedIds) {
-      titles.set(id, deriveSurfaceTitle(this.processor?.getSurface(id), id));
+      let title = this.cachedTitles.get(id);
+      if (title === undefined) {
+        title = deriveSurfaceTitle(this.processor?.getSurface(id), id);
+        this.cachedTitles.set(id, title);
+      }
+      titles.set(id, title);
     }
     return titles;
   }

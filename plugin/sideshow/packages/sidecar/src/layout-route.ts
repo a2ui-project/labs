@@ -129,11 +129,19 @@ export function handleLayoutUpdate(
   const chunks: Buffer[] = [];
   let bytesReceived = 0;
 
+  req.on('error', err => {
+    console.error('[layout-route] Request stream error:', err);
+    if (!res.writableEnded) {
+      sendJson(res, 400, {error: 'Request stream aborted'});
+    }
+  });
+
   req.on('data', (chunk: Buffer | string) => {
     if (res.writableEnded) return;
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     bytesReceived += buf.length;
     if (bytesReceived > MAX_BODY_BYTES) {
+      req.pause();
       // Destroy the request only once the 413 is flushed, so it is not cut off.
       res.once('finish', () => req.destroy());
       sendJson(res, 413, {error: 'Payload Too Large: Maximum size 8KB'});
