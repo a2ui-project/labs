@@ -135,7 +135,8 @@ fun interface GeminiTransport {
     /**
      * Posts [body] to [url] and emits the lines of the streamed response.
      *
-     * The flow fails with a [GeminiApiException] if the server responds with an HTTP error.
+     * The flow fails with a [GeminiApiException] if the server responds with an HTTP error, or if
+     * [apiKey] has a character that can't be sent.
      */
     fun streamEvents(url: String, apiKey: String, body: String): Flow<String>
 }
@@ -160,6 +161,8 @@ const val PriorityServiceTier = "priority"
 
 private const val DefaultModel = "gemini-3.5-flash-lite"
 private const val InteractionsUrl = "https://generativelanguage.googleapis.com/v1beta/interactions"
+private const val InvalidApiKeyMessage =
+    "The API key has a character that isn't allowed, such as a line break"
 private const val MaxRetries = 3
 private val InitialRetryDelay = 1.seconds
 
@@ -245,7 +248,12 @@ internal object HttpUrlConnectionTransport : GeminiTransport {
             connection.readTimeout = 60_000
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("x-goog-api-key", apiKey)
+            try {
+                connection.setRequestProperty("x-goog-api-key", apiKey)
+            } catch (e: IllegalArgumentException) {
+                // Without the message of the exception, which has the key.
+                throw GeminiApiException(InvalidApiKeyMessage)
+            }
             connection.outputStream.use { it.write(body.toByteArray()) }
 
             val status = connection.responseCode

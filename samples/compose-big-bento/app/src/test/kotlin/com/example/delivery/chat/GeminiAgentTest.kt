@@ -233,6 +233,20 @@ class GeminiAgentTest {
     }
 }
 
+@RunWith(JUnit4::class)
+class HttpUrlConnectionTransportTest {
+    /** A key that was pasted with a line break, for example. It fails before it connects. */
+    @Test
+    fun streamEvents_apiKeyThatCantBeSent_failsWithoutTheKeyInTheMessage() = runTest {
+        val events = HttpUrlConnectionTransport.streamEvents("https://localhost/", "AIza\nSy", "{}")
+
+        val error = assertFailsWith<GeminiApiException> { events.collect() }
+
+        assertThat(error).hasMessageThat().doesNotContain("AIza")
+        assertThat(error.isRetryable).isFalse()
+    }
+}
+
 /** A [GeminiTransport] that records requests and answers each with the next of [responses]. */
 private class FakeGeminiTransport(vararg responses: Flow<String>) : GeminiTransport {
     private val responses = ArrayDeque(responses.asList())
