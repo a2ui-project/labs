@@ -145,6 +145,9 @@ class GeminiAgentTest {
         assertFailsWith<GeminiApiException> { agent.streamReply("Hi").collect() }
 
         assertThat(transport.requests).hasSize(4)
+        // It waited 1, 2 and 4 seconds, each up to half shorter or longer.
+        assertThat(testScheduler.currentTime).isAtLeast(3_500L)
+        assertThat(testScheduler.currentTime).isAtMost(10_500L)
     }
 
     @Test

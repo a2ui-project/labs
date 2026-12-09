@@ -20,6 +20,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.pow
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -120,7 +121,12 @@ class GeminiAgent(
             .retryWhen { cause, attempt ->
                 val shouldRetry =
                     cause is GeminiApiException && cause.isRetryable && attempt < MaxRetries
-                if (shouldRetry) delay(InitialRetryDelay * 2.0.pow(attempt.toInt()))
+                if (shouldRetry) {
+                    // Each wait is up to half shorter or longer, so that the clients that the
+                    // server turned away together don't all come back together.
+                    val backoff = InitialRetryDelay * 2.0.pow(attempt.toInt())
+                    delay(backoff * Random.nextDouble(0.5, 1.5))
+                }
                 shouldRetry
             }
 
