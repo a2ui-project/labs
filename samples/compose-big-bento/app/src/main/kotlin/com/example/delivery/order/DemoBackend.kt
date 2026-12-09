@@ -30,6 +30,7 @@ import kotlin.math.roundToInt
  * | `arrived` | Sets the status to delivered |
  * | `arrived` again from the same surface | Dropped |
  * | `timeUp` after an `answer` from the same surface, or the reverse | Dropped |
+ * | `answer` or `timeUp` again, before the agent has replied to the first | Dropped |
  */
 class DemoBackend(private val store: DemoOrderStore) {
     /** The surfaces whose countdown has announced the arrival of the order. */
@@ -38,6 +39,9 @@ class DemoBackend(private val store: DemoOrderStore) {
     /** The event that settled each quiz round's surface: `answer` or `timeUp`. */
     private val settledRounds = mutableMapOf<String, String>()
 
+    /** The surfaces of the settled rounds that the agent hasn't replied to yet. */
+    private val roundsWithTheAgent = mutableSetOf<String>()
+
     /**
      * Applies [event] to the order.
      *
@@ -45,7 +49,9 @@ class DemoBackend(private val store: DemoOrderStore) {
      *   - An order arrives once. A countdown at zero dispatches `arrived` again when the renderer
      *     composes it anew, which the Material `Card` does while it swaps its child.
      *   - A quiz round ends with the first of `answer` and `timeUp`. The other one is dropped, so
-     *     that the agent doesn't judge a round twice.
+     *     that the agent doesn't judge a round twice. So is the same one again, until
+     *     [onAgentReplied]: it's a second tap on the round's button, or the `timeUp` that the
+     *     countdown dispatches again when it's composed anew.
      */
     fun apply(event: A2uiClientEventMessage): Boolean {
         when (event.type) {
@@ -66,16 +72,25 @@ class DemoBackend(private val store: DemoOrderStore) {
             "answer",
             "timeUp" -> {
                 val settledBy = settledRounds.getOrPut(event.surfaceId) { event.type }
-                return settledBy == event.type
+                return settledBy == event.type && roundsWithTheAgent.add(event.surfaceId)
             }
         }
         return true
+    }
+
+    /**
+     * Notes that the agent has replied to [event], or has failed to. From then on, the same event
+     * of a quiz round is sent again: if the reply failed, it's how the user tries again.
+     */
+    fun onAgentReplied(event: A2uiClientEventMessage) {
+        if (event.type == settledRounds[event.surfaceId]) roundsWithTheAgent -= event.surfaceId
     }
 
     /** Forgets the surfaces of the previous chat. */
     fun startNewChat() {
         arrivedSurfaces.clear()
         settledRounds.clear()
+        roundsWithTheAgent.clear()
     }
 
     private fun A2uiClientEventMessage.text(key: String): String? =

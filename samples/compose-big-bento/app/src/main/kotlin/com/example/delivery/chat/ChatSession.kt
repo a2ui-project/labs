@@ -168,6 +168,8 @@ class ChatSession(
                     chunks = agent.streamReply(turn),
                     recording = prompt?.let { ReplyRecording(it, timeSource) },
                 )
+                // Also if the reply failed: the same action again is then the user's next try.
+                inputs.mapNotNull { it.action }.forEach(backend::onAgentReplied)
             }
         }
 
@@ -410,7 +412,8 @@ class ChatSession(
         val json = message.toAgentInput()
         addMessage(clientMessageOf(message, json))
         val repairTarget = (message as? A2uiClientErrorMessage)?.repairTarget
-        agentInputs.trySend(AgentInput(json, listOfNotNull(repairTarget)))
+        val action = message as? A2uiClientEventMessage
+        agentInputs.trySend(AgentInput(json, listOfNotNull(repairTarget), action = action))
     }
 
     /**
@@ -547,11 +550,13 @@ class ChatSession(
      * What the app sends to the agent, as [text]: a prompt, or A2UI client messages, one per line.
      *
      * @property repairTargets the parts of the agent's UI that the errors in [text] are about
+     * @property action the user action that [text] is, if it's one
      */
     private class AgentInput(
         val text: String,
         val repairTargets: List<String> = emptyList(),
         val isPrompt: Boolean = false,
+        val action: A2uiClientEventMessage? = null,
     )
 
     /** An [error] that is held back, as [json], and the ID of its message in the chat. */

@@ -327,6 +327,30 @@ class DemoBackendTest {
     }
 
     @Test
+    fun answerAgain_orTimeUpAgain_beforeTheAgentHasReplied_isDropped() {
+        assertThat(backend.apply(event("answer", "quiz", "answer" to listOf("The bell")))).isTrue()
+        // A second tap on the button.
+        assertThat(backend.apply(event("answer", "quiz", "answer" to listOf("The bell")))).isFalse()
+
+        assertThat(backend.apply(event("timeUp", "quiz-2"))).isTrue()
+        // The countdown at zero is composed anew.
+        assertThat(backend.apply(event("timeUp", "quiz-2"))).isFalse()
+    }
+
+    /** The reply may have failed: the user taps the button again. */
+    @Test
+    fun answerAgain_afterTheAgentHasReplied_isSent() {
+        val answer = event("answer", "quiz", "answer" to listOf("The bell"))
+        backend.apply(answer)
+
+        backend.onAgentReplied(answer)
+
+        assertThat(backend.apply(answer)).isTrue()
+        // The round still ends with the event that ended it first.
+        assertThat(backend.apply(event("timeUp", "quiz"))).isFalse()
+    }
+
+    @Test
     fun anotherRound_inANewSurface_endsWithItsOwnAnswerOrTimeUp() {
         backend.apply(event("answer", "quiz"))
         backend.apply(event("timeUp", "quiz"))

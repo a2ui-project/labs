@@ -422,6 +422,25 @@ class ChatSessionTest {
     }
 
     @Test
+    fun quizAnswer_tappedTwice_goesToTheAgentOnce_andAgainAfterTheReply() = runTest {
+        val transport = FakeGeminiTransport()
+        val chat = createChatSession(transport)
+        val answer = event("answer", surfaceId = "quiz", "answer" to listOf("The bell"))
+
+        chat.sendClientMessage(answer)
+        runCurrent() // The agent starts its reply.
+        chat.sendClientMessage(answer) // A second tap.
+        advanceUntilIdle()
+
+        assertThat(transport.requests).hasSize(1)
+
+        chat.sendClientMessage(answer) // After the reply: the user tries again.
+        advanceUntilIdle()
+
+        assertThat(transport.requests).hasSize(2)
+    }
+
+    @Test
     fun holdErrors_showsErrorsAsHeld_neverHoldsActions_andSendsTheHeldErrorsInOrder() = runTest {
         val transport = FakeGeminiTransport()
         val chat = createChatSession(transport)
