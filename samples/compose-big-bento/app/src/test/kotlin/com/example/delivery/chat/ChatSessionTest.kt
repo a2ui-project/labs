@@ -117,6 +117,65 @@ class ChatSessionTest {
     }
 
     @Test
+    fun errorOfAReplayedReply_thatArrivesAfterTheReplay_isNotSentToTheAgent() = runTest {
+        val transport = FakeGeminiTransport()
+        val chat = createChatSession(transport)
+        chat.sendPrompt("Where's my order?")
+        advanceUntilIdle()
+        chat.clear()
+        chat.replayLastReply()
+        advanceUntilIdle()
+
+        // The renderer reports it when it has processed the last message of the replay.
+        chat.sendClientMessage(error("VALIDATION_FAILED", "/components/timer"))
+        advanceUntilIdle()
+
+        assertThat(transport.requests).hasSize(1)
+        assertThat(chat.uiState.value.messages.filterIsInstance<ClientMessage>()).isEmpty()
+
+        // The conversation goes on from the replayed reply, and the agent gets the errors of
+        // its next reply.
+        chat.sendClientMessage(event("nextRound", surfaceId = "quiz"))
+        advanceUntilIdle()
+        chat.sendClientMessage(error("VALIDATION_FAILED", "/components/timer"))
+        advanceUntilIdle()
+
+        assertThat(transport.requests).hasSize(3)
+    }
+
+    @Test
+    fun errorOfTheLastStepOfAReplay_isNeitherSentToTheAgentNorHeld() = runTest {
+        val createSurface =
+            """{"version":"v0.9","createSurface":{"surfaceId":"order","catalogId":"basic"}}"""
+        val reply = JsonPrimitive("On its way.\n<a2ui-json>\n[$createSurface]\n</a2ui-json>")
+        var requests = 0
+        val transport = GeminiTransport { _, _, _ ->
+            flow {
+                requests++
+                emit("""data: {"interaction": {"id": "interaction-1"}}""")
+                emit("""data: {"delta": {"type": "text", "text": $reply}}""")
+            }
+        }
+        val chat = createChatSession(transport)
+        chat.sendPrompt("Where's my order?")
+        advanceUntilIdle()
+        chat.clear()
+        chat.setHoldErrors(true)
+        chat.replayStepByStep()
+        chat.nextReplayStep()
+        runCurrent()
+        assertThat(chat.uiState.value.isAgentReplying).isFalse()
+
+        chat.sendClientMessage(error("VALIDATION_FAILED", "/components/timer"))
+        advanceUntilIdle()
+
+        assertThat(chat.uiState.value.heldErrorCount).isEqualTo(0)
+        chat.setHoldErrors(false)
+        advanceUntilIdle()
+        assertThat(requests).isEqualTo(1)
+    }
+
+    @Test
     fun clear_duringASlowReplay_stopsIt_andLeavesALaterReplayAlone() = runTest {
         val transport = FakeGeminiTransport()
         val chat = createChatSession(transport)

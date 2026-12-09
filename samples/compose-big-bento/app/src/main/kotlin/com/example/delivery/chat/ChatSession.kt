@@ -134,6 +134,14 @@ class ChatSession(
     private val isReplaying: Boolean
         get() = slowReplay?.isActive == true || stepReplay != null
 
+    /**
+     * Whether the chat's last reply is a replayed one. The agent isn't part of a replay, so it
+     * doesn't get the errors of that reply: not during the replay, and not when the renderer
+     * reports them after it, as it does for the last message, or for a photo that fails to load.
+     * The agent's next turn turns this off.
+     */
+    private var isLastReplyReplayed = false
+
     /** The agent's turns in this chat. [clear] stops them, and starts them anew. */
     private var agentTurns: Job = replyToAgentInputs()
 
@@ -148,6 +156,7 @@ class ChatSession(
                     repairAttempts[target] = (repairAttempts[target] ?: 0) + 1
                 }
                 recentErrors.clear()
+                isLastReplyReplayed = false
                 // The context is as fresh as the turn: the fake backend has already applied the
                 // actions in it. The first turn after a reset of the order starts its delivery
                 // clock, so the order is due 34 minutes after the first prompt.
@@ -202,6 +211,8 @@ class ChatSession(
      * An action goes to the fake backend first, which can drop it. While [ChatUiState.holdErrors]
      * is on, an error waits instead, until [setHoldErrors] turns it off: the chat shows it as held.
      * Actions are never held.
+     *
+     * During a replay, neither is sent. The errors of a replayed reply aren't sent after it either.
      */
     fun sendClientMessage(message: A2uiClientToServerMessage) {
         val json = message.toAgentInput()
@@ -220,6 +231,10 @@ class ChatSession(
             }
             is A2uiClientErrorMessage -> {
                 Log.w(LogTag, "Rendering error: $json")
+                if (isLastReplyReplayed) {
+                    Log.d(LogTag, "Not sending an error of a replayed reply")
+                    return
+                }
                 if (!shouldSendError(message, json)) return
                 if (state.value.holdErrors) {
                     holdError(message, json)
@@ -299,6 +314,7 @@ class ChatSession(
         if (isReplaying || state.value.isAgentReplying) return
         addMessage(UserPrompt(nextMessageId++, recording.prompt))
         agent.conversationId = recording.conversationId
+        isLastReplyReplayed = true
         val replay =
             scope.launch(start = CoroutineStart.LAZY) {
                 streamAgentReply(recording.replay(ReplaySlowdown))
@@ -320,6 +336,7 @@ class ChatSession(
         agent.conversationId = recording.conversationId
         val replyId = nextMessageId++
         addMessage(AgentReply(replyId, text = recording.text, isStreaming = false))
+        isLastReplyReplayed = true
         if (recording.messages.isEmpty()) return
         stepReplay = StepReplayRun(replyId, recording.messages)
         state.update { it.copy(stepReplay = StepReplay(applied = 0, recording.messages.size)) }
@@ -362,6 +379,7 @@ class ChatSession(
         repairAttempts.clear()
         heldErrors.clear()
         stepReplay = null
+        isLastReplyReplayed = false
         state.update {
             it.copy(
                 messages = emptyList(),
