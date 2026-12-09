@@ -75,20 +75,34 @@ object AppContext {
             )
             put("now", LocalDateTime.format(now.atZone(zone)))
         }
-        return "$OpeningTag\n$context\n$ClosingTag"
+        // With "<" as its JSON escape, an address that the user typed can't end the block.
+        return "$OpeningTag\n${context.toString().replace("<", "\\u003c")}\n$ClosingTag"
     }
 
-    /** Puts [contextBlock] in front of the [turn] that the app sends to the model. */
+    /**
+     * Puts [contextBlock] in front of the [turn] that the app sends to the model. It's the only
+     * block of the result: [strip] removes the ones that [turn] has.
+     */
     fun prepend(contextBlock: String, turn: String): String = "$contextBlock\n${strip(turn)}"
 
-    /** Removes the block from the start of [text], if it has one. */
-    fun strip(text: String): String = text.replace(LeadingBlock, "")
+    /** Removes the blocks and their tags from [text], wherever they are. */
+    fun strip(text: String): String {
+        var stripped = text.replace(Block, "")
+        // The tags without a block too, and the tags that removing those puts together, as in
+        // "<app-<app-context>context>".
+        while (Tag.containsMatchIn(stripped)) stripped = stripped.replace(Tag, "")
+        return stripped
+    }
 
     private const val OpeningTag = "<app-context>"
     private const val ClosingTag = "</app-context>"
 
-    private val LeadingBlock =
-        Regex("""^\s*$OpeningTag.*?$ClosingTag\s*""", RegexOption.DOT_MATCHES_ALL)
+    private val Block =
+        Regex(
+            """$OpeningTag.*?$ClosingTag\s*""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        )
+    private val Tag = Regex("$OpeningTag|$ClosingTag", RegexOption.IGNORE_CASE)
 
     private val ContextJson = Json {
         encodeDefaults = true
