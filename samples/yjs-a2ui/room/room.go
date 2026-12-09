@@ -145,7 +145,10 @@ func NewManager(ctx context.Context, agent AgentResponder) (*Manager, error) {
 	}
 	// Serialize inbound peer updates with Manager read-compute-transact calls (lock order: roomMu -> doc.mu).
 	ws.OnPeerUpdate = func(info websocket.PeerUpdateInfo, apply func() error) error {
-		unlock := m.lockRoom(info.Room)
+		unlock, _, ok := m.lockKnownRoom(info.Room)
+		if !ok {
+			return fmt.Errorf("unknown room %q", info.Room)
+		}
 		defer unlock()
 		return apply()
 	}
@@ -158,10 +161,11 @@ func NewManager(ctx context.Context, agent AgentResponder) (*Manager, error) {
 		m.seeds[id] = seed
 		m.roomOrder = append(m.roomOrder, id)
 		m.builtIn[id] = true
+		m.roomLocks[id] = &sync.Mutex{}
 		if err := m.ensureSeeded(ctx, id, seed); err != nil {
 			return nil, fmt.Errorf("seeding built-in room %q: %w", id, err)
 		}
-		m.appendActivity(id, "yjs-a2ui-server", "Room Server", "seed", fmt.Sprintf("Initialized A2UI v1.0 surface %q in Y.Doc", seed.SurfaceID), "ygo")
+		m.appendActivity(id, "yjs-a2ui-server", "Room Server", "seed", fmt.Sprintf("Initialized A2UI v0.9 surface %q in Y.Doc", seed.SurfaceID), "ygo")
 	}
 	return m, nil
 }
@@ -176,21 +180,30 @@ func (m *Manager) WebSocketHandler() http.Handler {
 	return m.ws
 }
 
-// lockRoom acquires the per-room mutex; callers must not hold m.mu or doc.mu.
-func (m *Manager) lockRoom(roomID string) func() {
+// lockKnownRoom acquires the per-room mutex for an existing room without allocating locks for unknown IDs.
+// Callers must not hold m.mu or doc.mu.
+func (m *Manager) lockKnownRoom(roomID string) (func(), SurfaceSeed, bool) {
 	m.mu.Lock()
-	rmMu, ok := m.roomLocks[roomID]
+	seed, ok := m.seeds[roomID]
 	if !ok {
+		m.mu.Unlock()
+		return nil, SurfaceSeed{}, false
+	}
+	rmMu, exists := m.roomLocks[roomID]
+	if !exists {
 		rmMu = &sync.Mutex{}
 		m.roomLocks[roomID] = rmMu
 	}
 	m.mu.Unlock()
 	rmMu.Lock()
-	return rmMu.Unlock
+	return rmMu.Unlock, seed, true
 }
 
 func (m *Manager) ensureSeeded(ctx context.Context, roomID string, seed SurfaceSeed) error {
-	unlock := m.lockRoom(roomID)
+	unlock, _, ok := m.lockKnownRoom(roomID)
+	if !ok {
+		return fmt.Errorf("unknown room %q", roomID)
+	}
 	defer unlock()
 	return m.ensureSeededLocked(ctx, roomID, seed)
 }
@@ -211,19 +224,17 @@ func (m *Manager) ensureSeededLocked(ctx context.Context, roomID string, seed Su
 
 // Snapshot reads the current A2UI surface state from the room's Y.Doc.
 func (m *Manager) Snapshot(ctx context.Context, roomID string) (SurfaceSnapshot, error) {
-	unlock := m.lockRoom(roomID)
+	unlock, seed, ok := m.lockKnownRoom(roomID)
+	if !ok {
+		return SurfaceSnapshot{}, fmt.Errorf("unknown room %q", roomID)
+	}
 	defer unlock()
-	return m.snapshotLocked(ctx, roomID)
+	return m.snapshotLocked(ctx, roomID, seed)
 }
 
-func (m *Manager) snapshotLocked(ctx context.Context, roomID string) (SurfaceSnapshot, error) {
-	m.mu.RLock()
-	seed, known := m.seeds[roomID]
-	m.mu.RUnlock()
-	if known {
-		if err := m.ensureSeededLocked(ctx, roomID, seed); err != nil {
-			return SurfaceSnapshot{}, err
-		}
+func (m *Manager) snapshotLocked(ctx context.Context, roomID string, seed SurfaceSeed) (SurfaceSnapshot, error) {
+	if err := m.ensureSeededLocked(ctx, roomID, seed); err != nil {
+		return SurfaceSnapshot{}, err
 	}
 	doc := m.ws.GetDoc(roomID)
 	if doc == nil {
@@ -232,14 +243,18 @@ func (m *Manager) snapshotLocked(ctx context.Context, roomID string) (SurfaceSna
 	return ReadSurfaceSnapshot(doc), nil
 }
 
-// ApplyOperations applies A2UI v1.0 operations to roomID as a native Yjs CRDT peer.
-func (m *Manager) ApplyOperations(ctx context.Context, roomID string, ops []A2uiOperation) (SurfaceSnapshot, error) {
-	unlock := m.lockRoom(roomID)
+// ApplyOperations applies A2UI operations to roomID as a native Yjs CRDT peer.
+// When baseData is non-nil (e.g. an agent's pre-RPC snapshot), Y.Text edits are 3-way merged against live text.
+func (m *Manager) ApplyOperations(ctx context.Context, roomID string, ops []A2uiOperation, baseData map[string]any) (SurfaceSnapshot, error) {
+	unlock, seed, ok := m.lockKnownRoom(roomID)
+	if !ok {
+		return SurfaceSnapshot{}, fmt.Errorf("unknown room %q", roomID)
+	}
 	defer unlock()
 	if len(ops) > 0 {
 		var opErr error
 		err := m.ws.Apply(ctx, roomID, func(doc *crdt.Doc, transact func(func(*crdt.Transaction))) {
-			opErr = ApplyA2uiOperations(doc, transact, ops)
+			opErr = ApplyA2uiOperations(doc, transact, ops, baseData)
 		})
 		if opErr != nil {
 			return SurfaceSnapshot{}, opErr
@@ -248,17 +263,13 @@ func (m *Manager) ApplyOperations(ctx context.Context, roomID string, ops []A2ui
 			return SurfaceSnapshot{}, err
 		}
 	}
-	return m.snapshotLocked(ctx, roomID)
+	return m.snapshotLocked(ctx, roomID, seed)
 }
 
 // ResetRoom restores a room's Y.Doc to its initial template seed while keeping peers connected.
 func (m *Manager) ResetRoom(ctx context.Context, roomID, actorID, actorName string) (SurfaceSnapshot, error) {
-	unlock := m.lockRoom(roomID)
-	m.mu.RLock()
-	seed, ok := m.seeds[roomID]
-	m.mu.RUnlock()
+	unlock, seed, ok := m.lockKnownRoom(roomID)
 	if !ok {
-		unlock()
 		return SurfaceSnapshot{}, fmt.Errorf("unknown room %q", roomID)
 	}
 	var resetErr error
@@ -273,7 +284,7 @@ func (m *Manager) ResetRoom(ctx context.Context, roomID, actorID, actorName stri
 		unlock()
 		return SurfaceSnapshot{}, err
 	}
-	snap, err := m.snapshotLocked(ctx, roomID)
+	snap, err := m.snapshotLocked(ctx, roomID, seed)
 	unlock()
 	if err != nil {
 		return SurfaceSnapshot{}, err
@@ -302,13 +313,19 @@ func (m *Manager) CreateRoom(ctx context.Context, roomID, title, description, in
 		m.mu.Unlock()
 		return RoomMeta{}, SurfaceSnapshot{}, "", fmt.Errorf("%w (%d)", ErrTooManyRooms, maxRooms)
 	}
+	rmMu := &sync.Mutex{}
 	m.seeds[cleanID] = seed
 	m.roomOrder = append(m.roomOrder, cleanID)
+	m.roomLocks[cleanID] = rmMu
 	m.mu.Unlock()
 
-	if err := m.ensureSeeded(ctx, cleanID, seed); err != nil {
+	// Seed under the new room's mutex so concurrent reads wait until the room is ready.
+	rmMu.Lock()
+	if err := m.ensureSeededLocked(ctx, cleanID, seed); err != nil {
+		_ = m.ws.CloseRoom(cleanID, true)
 		m.mu.Lock()
 		delete(m.seeds, cleanID)
+		delete(m.roomLocks, cleanID)
 		for i, id := range m.roomOrder {
 			if id == cleanID {
 				m.roomOrder = append(m.roomOrder[:i], m.roomOrder[i+1:]...)
@@ -316,14 +333,15 @@ func (m *Manager) CreateRoom(ctx context.Context, roomID, title, description, in
 			}
 		}
 		m.mu.Unlock()
+		rmMu.Unlock()
 		return RoomMeta{}, SurfaceSnapshot{}, "", err
 	}
-	m.appendActivity(cleanID, actorID, actorName, "create", fmt.Sprintf("Created collaborative room %q", seed.Title), "ygo")
-
-	snap, err := m.Snapshot(ctx, cleanID)
+	snap, err := m.snapshotLocked(ctx, cleanID, seed)
+	rmMu.Unlock()
 	if err != nil {
 		return RoomMeta{}, SurfaceSnapshot{}, "", err
 	}
+	m.appendActivity(cleanID, actorID, actorName, "create", fmt.Sprintf("Created collaborative room %q", seed.Title), "ygo")
 	var promptWarning string
 	if strings.TrimSpace(initialPrompt) != "" && m.agent != nil {
 		res, promptErr := m.agent.RespondToPrompt(ctx, PromptInvocation{
@@ -337,7 +355,7 @@ func (m *Manager) CreateRoom(ctx context.Context, roomID, title, description, in
 			promptWarning = fmt.Sprintf("Initial prompt was not applied: %v", promptErr)
 			log.Printf("room %q: %s", cleanID, promptWarning)
 			m.appendActivity(cleanID, "yjs-a2ui-agent", "AI Co-Editor", "warning", promptWarning, "agent")
-		} else if updatedSnap, applyErr := m.ApplyOperations(ctx, cleanID, res.Operations); applyErr != nil {
+		} else if updatedSnap, applyErr := m.ApplyOperations(ctx, cleanID, res.Operations, snap.DataModel); applyErr != nil {
 			promptWarning = fmt.Sprintf("Initial prompt operations failed: %v", applyErr)
 			log.Printf("room %q: %s", cleanID, promptWarning)
 			m.appendActivity(cleanID, "yjs-a2ui-agent", "AI Co-Editor", "warning", promptWarning, "agent")
@@ -573,7 +591,7 @@ func (m *Manager) handleRoomAction(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	updatedSnap, err := m.ApplyOperations(r.Context(), roomID, turn.Operations)
+	updatedSnap, err := m.ApplyOperations(r.Context(), roomID, turn.Operations, snap.DataModel)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -630,7 +648,7 @@ func (m *Manager) handleRoomPrompt(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	updatedSnap, err := m.ApplyOperations(r.Context(), roomID, turn.Operations)
+	updatedSnap, err := m.ApplyOperations(r.Context(), roomID, turn.Operations, snap.DataModel)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return

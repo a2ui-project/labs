@@ -125,6 +125,8 @@ export class YjsA2uiBinder {
   private activeSurfaceId = '';
   private lastComponentsSignature = '';
   private textFieldPaths = new Set<string>();
+  private singleSelectPaths = new Set<string>();
+  private multiSelectPaths = new Set<string>();
   private controls: BoundControlDescriptor[] = [];
   private controlById = new Map<string, BoundControlDescriptor>();
 
@@ -215,7 +217,12 @@ export class YjsA2uiBinder {
     const clean = labelText.trim();
     if (!clean) return undefined;
     for (const ctrl of this.controls) {
-      if (ctrl.label && (ctrl.label === clean || clean.startsWith(ctrl.label))) {
+      if (ctrl.label && ctrl.label === clean) {
+        return ctrl;
+      }
+    }
+    for (const ctrl of this.controls) {
+      if (ctrl.label && clean.startsWith(ctrl.label)) {
         return ctrl;
       }
     }
@@ -403,7 +410,6 @@ export class YjsA2uiBinder {
       const createdSurface = this.renderer.surfaceGroup.getSurface(surfaceId);
       if (createdSurface) {
         this.attachSurfaceHooks(createdSurface);
-        this.ensureDefaultLocalViewportState(createdSurface);
         this.syncYDocDataToSurface();
       }
       this.emitSnapshot();
@@ -469,8 +475,17 @@ export class YjsA2uiBinder {
 
   private updateControlCatalog(components: readonly JsonObject[]): void {
     const nextTextPaths = new Set<string>();
+    const nextSingleSelectPaths = new Set<string>();
+    const nextMultiSelectPaths = new Set<string>();
     const nextControls: BoundControlDescriptor[] = [];
     const nextById = new Map<string, BoundControlDescriptor>();
+
+    const addBoundPath = (target: Set<string>, norm: string) => {
+      target.add(norm);
+      if (norm.startsWith('/me/')) {
+        target.add(`/users/*/${norm.slice(4)}`);
+      }
+    };
 
     for (const comp of components) {
       const id = typeof comp['id'] === 'string' ? comp['id'] : '';
@@ -489,12 +504,15 @@ export class YjsA2uiBinder {
         crdtKind = 'LocalOnly';
       } else if (compType === 'TextField') {
         crdtKind = 'Y.Text';
-        nextTextPaths.add(norm);
-        if (norm.startsWith('/me/')) {
-          nextTextPaths.add(`/users/*/${norm.slice(4)}`);
-        }
+        addBoundPath(nextTextPaths, norm);
       } else if (compType === 'ChoicePicker') {
-        crdtKind = 'Y.Array';
+        if (comp['variant'] === 'multipleSelection') {
+          crdtKind = 'Y.Array';
+          addBoundPath(nextMultiSelectPaths, norm);
+        } else {
+          crdtKind = 'Y.Map(LWW)';
+          addBoundPath(nextSingleSelectPaths, norm);
+        }
       }
 
       const descriptor: BoundControlDescriptor = {
@@ -509,6 +527,8 @@ export class YjsA2uiBinder {
     }
 
     this.textFieldPaths = nextTextPaths;
+    this.singleSelectPaths = nextSingleSelectPaths;
+    this.multiSelectPaths = nextMultiSelectPaths;
     this.controls = nextControls;
     this.controlById = nextById;
   }
@@ -549,18 +569,6 @@ export class YjsA2uiBinder {
     if (this.restoreDataModelSet) {
       this.restoreDataModelSet();
       this.restoreDataModelSet = null;
-    }
-  }
-
-  private ensureDefaultLocalViewportState(surface: SurfaceModel): void {
-    const existing = surface.dataModel.get<JsonValue | undefined>('/local/sectionFilter');
-    if (existing === undefined) {
-      this.applyingRemoteToSurface = true;
-      try {
-        surface.dataModel.set('/local/sectionFilter', 'all');
-      } finally {
-        this.applyingRemoteToSurface = false;
-      }
     }
   }
 
@@ -614,51 +622,36 @@ export class YjsA2uiBinder {
     pointer: string,
     nextVal: JsonValue | undefined,
   ): void {
+    const effectiveNext =
+      Array.isArray(nextVal) && this.isMultiSelectPath(pointer)
+        ? deduplicatePrimitiveStrings(nextVal)
+        : nextVal;
     const prevVal = dm.get<JsonValue | undefined>(pointer);
-    if (jsonEquals(prevVal, nextVal)) {
+    if (jsonEquals(prevVal, effectiveNext)) {
       return;
     }
-    if (isJsonObject(prevVal) && isJsonObject(nextVal)) {
+    if (isJsonObject(prevVal) && isJsonObject(effectiveNext)) {
       for (const prevKey of Object.keys(prevVal)) {
-        if (!Object.prototype.hasOwnProperty.call(nextVal, prevKey)) {
+        if (!Object.prototype.hasOwnProperty.call(effectiveNext, prevKey)) {
           dm.delete(`${pointer}/${escapePointerSegment(prevKey)}`);
         }
       }
-      for (const nextKey of Object.keys(nextVal)) {
+      for (const nextKey of Object.keys(effectiveNext)) {
         this.applyJsonDiffToDataModel(
           dm,
           `${pointer}/${escapePointerSegment(nextKey)}`,
-          nextVal[nextKey],
+          effectiveNext[nextKey],
         );
       }
       return;
     }
-    dm.set(pointer, cloneJsonValue(nextVal));
+    dm.set(pointer, cloneJsonValue(effectiveNext));
   }
 
   private handleLocalDataModelWrite(surface: SurfaceModel, rawPath: string): void {
     const norm = normalizePointer(rawPath);
     if (norm === '/local' || norm.startsWith('/local/')) {
-      // Strictly viewport-local UI state — never propagate to Y.Doc!
-      // If a user re-clicks the active `filter-single` chip (`""`), restore `'all'`
-      // on the next microtask so `"All Sections"` re-highlights and cards never hide.
-      if (norm === '/local/sectionFilter') {
-        const filterVal = surface.dataModel.get<JsonValue | undefined>(norm);
-        if (filterVal === '' || filterVal === undefined || filterVal === null) {
-          queueMicrotask(() => {
-            if (this.disposed) return;
-            // Tick before and after so MaterialChips' linkedSignal observes `'' -> 'all'`.
-            this.options.onAfterSurfaceSync?.();
-            this.applyingRemoteToSurface = true;
-            try {
-              surface.dataModel.set('/local/sectionFilter', 'all');
-            } finally {
-              this.applyingRemoteToSurface = false;
-            }
-            this.options.onAfterSurfaceSync?.();
-          });
-        }
-      }
+      // Strictly viewport-local UI state — never propagate to Y.Doc.
       return;
     }
     if (norm === '/') {
@@ -681,9 +674,13 @@ export class YjsA2uiBinder {
     }
 
     const nextVal = surface.dataModel.get<JsonValue | undefined>(norm);
+    let applied = true;
     this.doc.transact(() => {
-      this.writeValueToYDoc(crdtPointer, nextVal);
+      applied = this.writeValueToYDoc(crdtPointer, nextVal);
     }, LOCAL_BINDER_ORIGIN);
+    if (!applied) {
+      this.syncYDocDataToSurface();
+    }
     this.emitSnapshot();
   }
 
@@ -707,9 +704,9 @@ export class YjsA2uiBinder {
     }, LOCAL_BINDER_ORIGIN);
   }
 
-  private writeValueToYDoc(pointer: string, value: JsonValue | undefined): void {
+  private writeValueToYDoc(pointer: string, value: JsonValue | undefined): boolean {
     const segments = parsePointerSegments(pointer);
-    if (segments.length === 0) return;
+    if (segments.length === 0) return false;
 
     let parent = this.dataMap;
     for (let i = 0; i < segments.length - 1; i++) {
@@ -718,9 +715,9 @@ export class YjsA2uiBinder {
       if (existing instanceof yjs.Map) {
         parent = existing;
       } else if (existing instanceof yjs.Array) {
-        return;
+        return false;
       } else {
-        if (value === undefined || value === null) return;
+        if (value === undefined || value === null) return true;
         const created = new yjs.Map<YDataValue>();
         parent.set(seg, created);
         parent = created;
@@ -734,13 +731,13 @@ export class YjsA2uiBinder {
       if (parent.has(leafKey)) {
         parent.delete(leafKey);
       }
-      return;
+      return true;
     }
 
     if (typeof value === 'string') {
       if (currentEntry instanceof yjs.Text) {
         const oldStr = currentEntry.toJSON();
-        if (oldStr === value) return;
+        if (oldStr === value) return true;
         const diff = computeStringEditDiff(oldStr, value);
         if (diff.deleteCount > 0) {
           currentEntry.delete(diff.index, diff.deleteCount);
@@ -748,7 +745,7 @@ export class YjsA2uiBinder {
         if (diff.insertText.length > 0) {
           currentEntry.insert(diff.index, diff.insertText);
         }
-        return;
+        return true;
       }
       if (this.shouldUseYText(pointer)) {
         const yt = new yjs.Text();
@@ -756,26 +753,31 @@ export class YjsA2uiBinder {
           yt.insert(0, value);
         }
         parent.set(leafKey, yt);
-        return;
+        return true;
       }
-      if (currentEntry === value) return;
+      if (currentEntry === value) return true;
       parent.set(leafKey, value);
-      return;
+      return true;
     }
 
     if (typeof value === 'number' || typeof value === 'boolean') {
-      if (currentEntry === value) return;
+      if (currentEntry === value) return true;
       parent.set(leafKey, value);
-      return;
+      return true;
     }
 
     if (Array.isArray(value)) {
       if (currentEntry instanceof yjs.Array) {
+        if (this.isSingleSelectPath(pointer)) {
+          if (jsonEquals(yValueToJson(currentEntry), value)) return true;
+          parent.set(leafKey, this.buildYArray(value, pointer));
+          return true;
+        }
         this.reconcileYArray(currentEntry, value, pointer);
-        return;
+        return true;
       }
       parent.set(leafKey, this.buildYArray(value, pointer));
-      return;
+      return true;
     }
 
     if (isJsonObject(value)) {
@@ -786,16 +788,19 @@ export class YjsA2uiBinder {
           }
         }
         for (const k of Object.keys(value)) {
+          if (k === '') continue;
           this.writeValueToYDoc(`${pointer}/${escapePointerSegment(k)}`, value[k]);
         }
-        return;
+        return true;
       }
       const nestedMap = new yjs.Map<YDataValue>();
       parent.set(leafKey, nestedMap);
       for (const k of Object.keys(value)) {
+        if (k === '') continue;
         this.writeValueToYDoc(`${pointer}/${escapePointerSegment(k)}`, value[k]);
       }
     }
+    return true;
   }
 
   private reconcileYArray(
@@ -865,12 +870,24 @@ export class YjsA2uiBinder {
   }
 
   private shouldUseYText(pointer: string): boolean {
-    if (this.textFieldPaths.has(pointer)) return true;
+    return this.matchesBoundPath(pointer, this.textFieldPaths);
+  }
+
+  private isSingleSelectPath(pointer: string): boolean {
+    return this.matchesBoundPath(pointer, this.singleSelectPaths);
+  }
+
+  private isMultiSelectPath(pointer: string): boolean {
+    return this.matchesBoundPath(pointer, this.multiSelectPaths);
+  }
+
+  private matchesBoundPath(pointer: string, paths: ReadonlySet<string>): boolean {
+    if (paths.has(pointer)) return true;
     if (pointer.startsWith('/users/')) {
       const rest = pointer.slice('/users/'.length);
       const slashIdx = rest.indexOf('/');
       if (slashIdx > 0) {
-        return this.textFieldPaths.has(`/users/*${rest.slice(slashIdx)}`);
+        return paths.has(`/users/*${rest.slice(slashIdx)}`);
       }
     }
     return false;
@@ -890,6 +907,16 @@ export class YjsA2uiBinder {
     this.dataMap.unobserveDeep(this.handleDataDeepChange);
     this.awareness.off('change', this.handleAwarenessChange);
   }
+}
+
+function deduplicatePrimitiveStrings(items: JsonArray): JsonArray {
+  const seen = new Set<string>();
+  return items.filter(item => {
+    if (typeof item !== 'string') return true;
+    if (seen.has(item)) return false;
+    seen.add(item);
+    return true;
+  });
 }
 
 function extractBoundPath(comp: JsonObject): string {

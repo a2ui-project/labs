@@ -104,6 +104,9 @@ func TestBuiltInRoomsSeedAndClassifyTextFieldsAsYText(t *testing.T) {
 	if typesByPath["/users/alice/vote"] != "Y.Array" {
 		t.Errorf("/users/alice/vote CRDT type = %q, want Y.Array", typesByPath["/users/alice/vote"])
 	}
+	if typesByPath["/users/alice/rationale"] != "Y.Text" {
+		t.Errorf("/users/alice/rationale CRDT type = %q, want Y.Text", typesByPath["/users/alice/rationale"])
+	}
 	if typesByPath["/shared/latencyBudgetMs"] != "Y.Map(LWW)" {
 		t.Errorf("/shared/latencyBudgetMs CRDT type = %q, want Y.Map(LWW)", typesByPath["/shared/latencyBudgetMs"])
 	}
@@ -341,7 +344,7 @@ func TestApplyOperationsOrderingAndValidation(t *testing.T) {
 				},
 			},
 		},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("ApplyOperations() error = %v", err)
 	}
@@ -355,14 +358,37 @@ func TestApplyOperationsOrderingAndValidation(t *testing.T) {
 		t.Fatalf("expected /shared/newNote to be stored as Y.Text, got fields %+v", snap.CrdtFields)
 	}
 
-	// Invalid op later in the batch must fail before applying earlier ops or overwriting Y.Array.
-	for _, badPath := range []string{"/shared/", "shared/", "/users", "/shared/prototype", "/shared/priorityPillars/0"} {
+	// Invalid op later in the batch must fail before applying earlier ops or overwriting non-maps.
+	for _, badPath := range []string{
+		"/shared/",
+		"shared/",
+		"//shared",
+		"/users",
+		"/me/vote",
+		"/shared/prototype",
+		"/shared/priorityPillars/0",
+		"/shared/proposalSummary/text",
+		"/shared/latencyBudgetMs/nested",
+	} {
 		_, err = mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
 			{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/shouldNotCommit", Value: badPath}},
 			{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: badPath, Value: "boom"}},
-		})
+		}, nil)
 		if err == nil {
 			t.Errorf("ApplyOperations(%q) expected error, got nil", badPath)
+		}
+	}
+	// Nested forbidden or empty keys in a value map must fail before committing earlier ops.
+	for _, badVal := range []any{
+		map[string]any{"ok": 1, "prototype": "x"},
+		map[string]any{"": "empty-key"},
+	} {
+		_, err = mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+			{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/shouldNotCommit", Value: "nested"}},
+			{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/metaObj", Value: badVal}},
+		}, nil)
+		if err == nil {
+			t.Errorf("ApplyOperations(nested %+v) expected error, got nil", badVal)
 		}
 	}
 	after, err := mgr.Snapshot(ctx, "arch-tradeoff")
@@ -375,6 +401,9 @@ func TestApplyOperationsOrderingAndValidation(t *testing.T) {
 	}
 	if _, ok := shared["priorityPillars"].([]any); !ok {
 		t.Fatalf("priorityPillars overwritten with non-slice %T", shared["priorityPillars"])
+	}
+	if _, ok := shared["proposalSummary"].(string); !ok {
+		t.Fatalf("proposalSummary overwritten with non-string %T", shared["proposalSummary"])
 	}
 }
 
@@ -468,7 +497,7 @@ func TestConcurrentServerOperationsAreRaceFree(t *testing.T) {
 				}
 				if _, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
 					{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/agentSummary", Value: "concurrent"}},
-				}); err != nil {
+				}, nil); err != nil {
 					t.Errorf("ApplyOperations() error = %v", err)
 				}
 			}
@@ -484,4 +513,203 @@ func TestConcurrentServerOperationsAreRaceFree(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestOrphanCardAttachmentPreservesLiveRootAndIgnoresChildRefs(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(ctx, stubAgent{})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	defer func() { _ = mgr.Shutdown(ctx) }()
+
+	// Two UpdateComponents ops in one turn + nested Card via "child" must attach only true orphans.
+	snap1, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{
+			UpdateComponents: &UpdateComponentsPayload{
+				SurfaceID: "arch_tradeoff_surface",
+				Components: []map[string]any{
+					{"id": "card_a", "component": "Card", "child": "nested_card"},
+					{"id": "nested_card", "component": "Card", "child": "nested_text"},
+					{"id": "nested_text", "component": "Text", "text": "Nested"},
+				},
+			},
+		},
+		{
+			UpdateComponents: &UpdateComponentsPayload{
+				SurfaceID: "arch_tradeoff_surface",
+				Components: []map[string]any{
+					{"id": "card_b", "component": "Card", "child": "b_text"},
+					{"id": "b_text", "component": "Text", "text": "Second"},
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("ApplyOperations(turn 1) error = %v", err)
+	}
+
+	// Second turn emitting a stale root without card_a/card_b must preserve live root children.
+	snap2, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{
+			UpdateComponents: &UpdateComponentsPayload{
+				SurfaceID: "arch_tradeoff_surface",
+				Components: []map[string]any{
+					{"id": "root", "component": "Column", "children": []any{"shared_spec_card", "card_c"}},
+					{"id": "card_c", "component": "Card", "child": "c_text"},
+					{"id": "c_text", "component": "Text", "text": "Third"},
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("ApplyOperations(turn 2) error = %v", err)
+	}
+	_ = snap1
+	var rootChildren []any
+	for _, c := range snap2.Components {
+		if c["id"] == "root" {
+			rootChildren, _ = c["children"].([]any)
+		}
+	}
+	has := make(map[string]int)
+	for _, item := range rootChildren {
+		if s, ok := item.(string); ok {
+			has[s]++
+		}
+	}
+	for _, want := range []string{"shared_spec_card", "my_vote_card", "agent_synthesis_card", "card_a", "card_b", "card_c"} {
+		if has[want] != 1 {
+			t.Errorf("root children count for %q = %d, want 1 (all=%v)", want, has[want], rootChildren)
+		}
+	}
+	if has["nested_card"] != 0 {
+		t.Errorf("nested_card referenced via 'child' was wrongly duplicated into root: %v", rootChildren)
+	}
+}
+
+func TestThreeWayYTextMergePreservesConcurrentPeerEdits(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(ctx, stubAgent{})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	defer func() { _ = mgr.Shutdown(ctx) }()
+
+	// Seed a known base string.
+	baseSnap, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/proposalSummary", Value: "A B C"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("seed proposalSummary error = %v", err)
+	}
+
+	// Simulate human typing appending " [Alice]" while agent RPC is in flight.
+	if _, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/proposalSummary", Value: "A B C [Alice]"}},
+	}, nil); err != nil {
+		t.Fatalf("human append error = %v", err)
+	}
+
+	// Agent edits "B" -> "X" based on baseSnap ("A B C"): Alice's suffix must survive.
+	afterEdit, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/proposalSummary", Value: "A X C"}},
+	}, baseSnap.DataModel)
+	if err != nil {
+		t.Fatalf("agent 3-way edit error = %v", err)
+	}
+	got := afterEdit.DataModel["shared"].(map[string]any)["proposalSummary"].(string)
+	if got != "A X C [Alice]" {
+		t.Fatalf("proposalSummary = %q, want %q", got, "A X C [Alice]")
+	}
+
+	// Agent echoing base string unchanged must no-op and preserve live edits.
+	afterEcho, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "arch_tradeoff_surface", Path: "/shared/proposalSummary", Value: "A B C"}},
+	}, baseSnap.DataModel)
+	if err != nil {
+		t.Fatalf("agent echo error = %v", err)
+	}
+	if echoed := afterEcho.DataModel["shared"].(map[string]any)["proposalSummary"].(string); echoed != "A X C [Alice]" {
+		t.Fatalf("proposalSummary after echo = %q, want %q", echoed, "A X C [Alice]")
+	}
+}
+
+func TestUnknownRoomDoesNotLeakMutexOrCreateRoom(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(ctx, stubAgent{})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	defer func() { _ = mgr.Shutdown(ctx) }()
+
+	beforeLocks := len(mgr.roomLocks)
+	if _, err := mgr.Snapshot(ctx, "nonexistent-room"); err == nil {
+		t.Fatalf("Snapshot(nonexistent-room) expected error")
+	}
+	if _, err := mgr.ApplyOperations(ctx, "nonexistent-room", []A2uiOperation{
+		{UpdateDataModel: &UpdateDataModelPayload{SurfaceID: "x", Path: "/shared/a", Value: "1"}},
+	}, nil); err == nil {
+		t.Fatalf("ApplyOperations(nonexistent-room) expected error")
+	}
+	if len(mgr.roomLocks) != beforeLocks {
+		t.Fatalf("roomLocks grew from %d to %d for unknown room", beforeLocks, len(mgr.roomLocks))
+	}
+	if mgr.ws.GetDoc("nonexistent-room") != nil {
+		t.Fatalf("unknown room unexpectedly created in ygo server")
+	}
+}
+
+func TestGoInPlaceYArrayReconciliationAndSingleSelectAtomicReplace(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(ctx, stubAgent{})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	defer func() { _ = mgr.Shutdown(ctx) }()
+
+	doc := mgr.ws.GetDoc("arch-tradeoff")
+	sharedRaw, _ := doc.GetMap(rootDataKey).Get("shared")
+	pillarsBefore, _ := sharedRaw.(*crdt.YMap).Get("priorityPillars")
+	arrBefore := pillarsBefore.(*crdt.YArray)
+
+	if _, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{UpdateDataModel: &UpdateDataModelPayload{
+			SurfaceID: "arch_tradeoff_surface",
+			Path:      "/shared/priorityPillars",
+			Value:     []any{"low_latency", "offline_merge"},
+		}},
+	}, nil); err != nil {
+		t.Fatalf("ApplyOperations(priorityPillars) error = %v", err)
+	}
+	pillarsAfter, _ := sharedRaw.(*crdt.YMap).Get("priorityPillars")
+	if pillarsAfter != arrBefore {
+		t.Fatalf("expected multi-select Y.Array to be mutated in place, got replaced instance")
+	}
+	gotPillars := arrBefore.ToSlice()
+	if len(gotPillars) != 2 || gotPillars[0] != "low_latency" || gotPillars[1] != "offline_merge" {
+		t.Fatalf("priorityPillars = %v, want [low_latency offline_merge]", gotPillars)
+	}
+
+	// Single-select ChoicePicker (/users/alice/vote) replaces the Y.Array atomically.
+	usersRaw, _ := doc.GetMap(rootDataKey).Get("users")
+	aliceRaw, _ := usersRaw.(*crdt.YMap).Get("alice")
+	voteBefore, _ := aliceRaw.(*crdt.YMap).Get("vote")
+	if _, err := mgr.ApplyOperations(ctx, "arch-tradeoff", []A2uiOperation{
+		{UpdateDataModel: &UpdateDataModelPayload{
+			SurfaceID: "arch_tradeoff_surface",
+			Path:      "/users/alice/vote",
+			Value:     []any{"server_rpc"},
+		}},
+	}, nil); err != nil {
+		t.Fatalf("ApplyOperations(vote) error = %v", err)
+	}
+	voteAfter, _ := aliceRaw.(*crdt.YMap).Get("vote")
+	if voteAfter == voteBefore {
+		t.Fatalf("expected single-select ChoicePicker Y.Array to be atomically replaced")
+	}
+	gotVote := voteAfter.(*crdt.YArray).ToSlice()
+	if len(gotVote) != 1 || gotVote[0] != "server_rpc" {
+		t.Fatalf("alice vote = %v, want [server_rpc]", gotVote)
+	}
 }

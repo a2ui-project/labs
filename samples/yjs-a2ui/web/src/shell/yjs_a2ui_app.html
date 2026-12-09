@@ -105,6 +105,7 @@
       <input
         type="text"
         class="text-input"
+        aria-label="New room title"
         placeholder="Room title (e.g. Q4 Capacity Triage)"
         [value]="newRoomTitle()"
         (input)="updateNewRoomTitle($event)"
@@ -112,6 +113,7 @@
       <input
         type="text"
         class="text-input prompt-wide"
+        aria-label="Optional initial agent prompt"
         placeholder="Optional initial prompt for Yjs + A2UI Agent (e.g. Add a GPU quota slider and sign-off checklist)"
         [value]="newRoomPrompt()"
         (input)="updateNewRoomPrompt($event)"
@@ -169,7 +171,7 @@
         </button>
       }
       @if (statusMessage()) {
-        <span class="composer-status">{{ statusMessage() }}</span>
+        <span class="composer-status" role="status" aria-live="polite">{{ statusMessage() }}</span>
       }
     </div>
 

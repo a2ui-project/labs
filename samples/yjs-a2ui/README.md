@@ -1,6 +1,6 @@
 # Multi-User A2UI + Yjs CRDT Collaboration
 
-An experimental prototype exploring multi-user [A2UI](https://a2ui.org/) surfaces by binding an unmodified `@a2ui/angular` BasicCatalog surface bidirectionally to [Yjs](https://yjs.dev/) (`Y.Doc` + `y-protocols/awareness`) and a Go [`ygo`](https://github.com/reearth/ygo) WebSocket server.
+An experimental prototype exploring multi-user [A2UI](https://a2ui.org/) surfaces by binding unmodified `@a2ui/angular` BasicCatalog components (`DataModel.set` intercepted) bidirectionally to [Yjs](https://yjs.dev/) (`Y.Doc` + `y-protocols/awareness`) and a Go [`ygo`](https://github.com/reearth/ygo) WebSocket server.
 
 ## Overview
 
@@ -19,7 +19,12 @@ Stock A2UI assumes a 1:1 `Agent <-> Renderer` loop. This experiment binds `@a2ui
 
 ## Demos
 
-> Note: This sample is an experimental prototype demo and is not intended for production use.
+> Note: This sample is an experimental prototype demo and is not intended for production use. It trusts client-supplied `actorId` values with no per-user ACLs and is meant for local development and trusted peers only.
+
+## Known SDK Workarounds
+
+- **`DataModel.set` interception** (`web/src/binder/yjs_a2ui_binder.ts`): `@a2ui/web_core`'s `DataModel` does not yet expose an origin-tagged write observer, so the binder intercepts `dm.set` via `Object.defineProperty` (relying on `delete()` delegating to `set()`).
+- **DOM focus attribution** (`web/src/viewport/surface_pane.ts`): `@a2ui/angular` does not yet stamp a `data-a2ui-component-id` attribute on rendered component hosts, so `SurfacePane` maps focused inputs via rendered label text and host tag order.
 
 ### Single-User Side-by-Side Demo
 

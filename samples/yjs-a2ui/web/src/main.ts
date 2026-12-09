@@ -15,9 +15,8 @@
 import {provideZonelessChangeDetection} from '@angular/core';
 import {bootstrapApplication} from '@angular/platform-browser';
 
-import {provideIsolatedA2uiRenderer} from './catalog/catalog';
 import {YjsA2uiApp} from './shell/yjs_a2ui_app';
 
 void bootstrapApplication(YjsA2uiApp, {
-  providers: [provideZonelessChangeDetection(), ...provideIsolatedA2uiRenderer()],
+  providers: [provideZonelessChangeDetection()],
 });

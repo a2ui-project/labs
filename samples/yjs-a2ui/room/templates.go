@@ -104,6 +104,7 @@ func archTradeoffSeed() SurfaceSeed {
 			"component": "Column",
 			"children": []any{
 				"shared_spec_card",
+				"my_vote_card",
 				"agent_synthesis_card",
 			},
 		},
@@ -177,6 +178,44 @@ func archTradeoffSeed() SurfaceSeed {
 			"component": "CheckBox",
 			"label":     "Offline merge verified",
 			"value":     map[string]any{"path": "/shared/checkOfflineMerge"},
+		},
+	)
+
+	comps = append(comps, cardWithHeader(
+		"my_vote_card",
+		"My Vote (/me/* -> /users/<actorId>/*)",
+		"Switch personas in a pane header to swap /me bindings; team tally updates live via formatString.",
+		[]any{"my_vote_picker", "my_rationale_field", "team_votes_tally"},
+	)...)
+	comps = append(comps,
+		map[string]any{
+			"id":           "my_vote_picker",
+			"component":    "ChoicePicker",
+			"displayStyle": "chips",
+			"variant":      "mutuallyExclusive",
+			"label":        "My Architecture Recommendation",
+			"value":        map[string]any{"path": "/me/vote"},
+			"options": []any{
+				map[string]any{"label": "Pure Yjs CRDT", "value": "yjs_crdt"},
+				map[string]any{"label": "Hybrid CRDT + RPC", "value": "hybrid_crdt_rpc"},
+				map[string]any{"label": "Server RPC Only", "value": "server_rpc"},
+			},
+		},
+		map[string]any{
+			"id":        "my_rationale_field",
+			"component": "TextField",
+			"label":     "My Rationale (Y.Text under /me/rationale)",
+			"value":     map[string]any{"path": "/me/rationale"},
+		},
+		map[string]any{
+			"id":        "team_votes_tally",
+			"component": "Text",
+			"text": map[string]any{
+				"call": "formatString",
+				"args": map[string]any{
+					"value": "Live votes — Alice: ${/users/alice/vote/0} | Bob: ${/users/bob/vote/0} | Charlie: ${/users/charlie/vote/0} | Diana: ${/users/diana/vote/0}",
+				},
+			},
 		},
 	)
 

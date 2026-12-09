@@ -29,7 +29,7 @@ const systemPrompt = `You are an AI co-pilot participating as a live Yjs CRDT pe
 CRITICAL MULTIPLAYER CRDT RULES:
 1. Multiple humans (e.g. alice, bob, charlie) may be typing into TextFields or toggling controls right now.
 2. NEVER emit an updateDataModel at path "/" or "/shared" or "/users" that wipes sibling keys. Always emit granular leaf JSON Pointers (e.g. "/shared/agentSummary", "/shared/actionItem1Title", "/shared/latencyBudgetMs"). For array fields (such as ChoicePicker values), replace the whole array path rather than targeting indexed subpaths like "/shared/priorityPillars/0".
-3. NEVER write to "/local/..." paths (those are private per-viewport filters).
+3. NEVER write to "/local/..." paths (those are private per-viewport filters) or "/me/..." paths (write per-user data under "/users/<actorId>/..." instead).
 4. When adding UI components via updateComponents, ALWAYS use exact A2UI v0.9 BasicCatalog schemas:
    - Card: {"id": "...", "component": "Card", "child": "body_col_id"} (uses single "child" string ID)
    - Column / Row: {"id": "...", "component": "Column"|"Row", "children": ["id1", "id2"]}
@@ -151,7 +151,7 @@ var allowedPropsByComponent = map[string]map[string]bool{
 	},
 	"ChoicePicker": {
 		"label": true, "variant": true, "displayStyle": true, "value": true,
-		"options": true, "checks": true,
+		"options": true, "filterable": true, "checks": true,
 	},
 	"Column": {
 		"children": true, "justify": true, "align": true,
@@ -172,7 +172,7 @@ var allowedPropsByComponent = map[string]map[string]bool{
 		"text": true, "variant": true,
 	},
 	"TextField": {
-		"label": true, "value": true, "variant": true, "checks": true,
+		"label": true, "value": true, "variant": true, "validationRegexp": true, "checks": true,
 	},
 }
 
@@ -206,7 +206,6 @@ func sanitizeLLMOperations(raw string, snap room.SurfaceSnapshot) (room.AgentTur
 					validComps = append(validComps, normalized)
 				}
 			}
-			validComps = ensureOrphanCardsAttachedToRoot(validComps, snap.Components)
 			if len(validComps) > 0 {
 				outOp.UpdateComponents = &room.UpdateComponentsPayload{
 					SurfaceID:  snap.SurfaceID,
@@ -231,77 +230,6 @@ func sanitizeLLMOperations(raw string, snap room.SurfaceSnapshot) (room.AgentTur
 	}, true
 }
 
-func ensureOrphanCardsAttachedToRoot(incoming []map[string]any, existing []map[string]any) []map[string]any {
-	existingIDs := make(map[string]bool, len(existing))
-	referencedChildren := make(map[string]bool)
-	var existingRootChildren []any
-
-	recordChildren := func(comp map[string]any) {
-		if list, ok := comp["children"].([]any); ok {
-			for _, item := range list {
-				if cid, ok := item.(string); ok && cid != "" {
-					referencedChildren[cid] = true
-				}
-			}
-		}
-	}
-
-	for _, comp := range existing {
-		id, _ := comp["id"].(string)
-		if id != "" {
-			existingIDs[id] = true
-		}
-		if id == "root" {
-			if list, ok := comp["children"].([]any); ok {
-				existingRootChildren = append(existingRootChildren, list...)
-			}
-		}
-		recordChildren(comp)
-	}
-
-	incomingRootIdx := -1
-	for i, comp := range incoming {
-		id, _ := comp["id"].(string)
-		if id == "root" {
-			incomingRootIdx = i
-		}
-		recordChildren(comp)
-	}
-
-	var orphanCardIDs []string
-	for _, comp := range incoming {
-		id, _ := comp["id"].(string)
-		compType, _ := comp["component"].(string)
-		if id != "" && id != "root" && compType == "Card" && !existingIDs[id] && !referencedChildren[id] {
-			orphanCardIDs = append(orphanCardIDs, id)
-		}
-	}
-	if len(orphanCardIDs) == 0 {
-		return incoming
-	}
-
-	if incomingRootIdx >= 0 {
-		rootComp := incoming[incomingRootIdx]
-		children, _ := rootComp["children"].([]any)
-		for _, cid := range orphanCardIDs {
-			children = append(children, cid)
-		}
-		rootComp["children"] = children
-		return incoming
-	}
-
-	mergedRootChildren := append([]any{}, existingRootChildren...)
-	for _, cid := range orphanCardIDs {
-		mergedRootChildren = append(mergedRootChildren, cid)
-	}
-	rootPatch := map[string]any{
-		"id":        "root",
-		"component": "Column",
-		"children":  mergedRootChildren,
-	}
-	return append([]map[string]any{rootPatch}, incoming...)
-}
-
 var (
 	validButtonVariants = map[string]bool{
 		"default":    true,
@@ -322,6 +250,18 @@ var (
 		"h5":      true,
 		"caption": true,
 		"body":    true,
+	}
+	validChoicePickerVariants = map[string]bool{
+		"multipleSelection": true,
+		"mutuallyExclusive": true,
+	}
+	validChoicePickerDisplayStyles = map[string]bool{
+		"checkbox": true,
+		"chips":    true,
+	}
+	validDividerAxes = map[string]bool{
+		"horizontal": true,
+		"vertical":   true,
 	}
 )
 
@@ -346,13 +286,33 @@ func normalizeBasicCatalogComponent(comp map[string]any) (map[string]any, bool) 
 				}
 			}
 		}
+		if child, ok := raw["child"].(string); !ok || strings.TrimSpace(child) == "" {
+			return nil, false
+		}
 	case "Column", "Row":
 		if child, ok := raw["child"].(string); ok && child != "" && raw["children"] == nil {
 			raw["children"] = []any{child}
 		}
 	case "Button":
+		if child, ok := raw["child"].(string); !ok || strings.TrimSpace(child) == "" {
+			return nil, false
+		}
+		if _, hasAction := raw["action"].(map[string]any); !hasAction {
+			return nil, false
+		}
 		if v, ok := raw["variant"].(string); ok && !validButtonVariants[v] {
 			delete(raw, "variant")
+		}
+	case "ChoicePicker":
+		if v, ok := raw["variant"].(string); ok && !validChoicePickerVariants[v] {
+			delete(raw, "variant")
+		}
+		if ds, ok := raw["displayStyle"].(string); ok && !validChoicePickerDisplayStyles[ds] {
+			delete(raw, "displayStyle")
+		}
+	case "Divider":
+		if axis, ok := raw["axis"].(string); ok && !validDividerAxes[axis] {
+			delete(raw, "axis")
 		}
 	case "Text":
 		if raw["text"] == nil {

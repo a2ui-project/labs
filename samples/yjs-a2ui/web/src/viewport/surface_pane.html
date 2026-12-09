@@ -58,7 +58,7 @@
   </header>
 
   @if (actionBanner()) {
-    <div class="action-status-bar" [class.busy]="actionBusy()">
+    <div class="action-status-bar" [class.busy]="actionBusy()" role="status" aria-live="polite">
       <span>{{ actionBanner() }}</span>
     </div>
   }

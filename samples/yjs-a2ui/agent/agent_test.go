@@ -83,14 +83,14 @@ func TestSanitizeLLMOperationsRejectsRootWipesAndValidatesBasicCatalog(t *testin
 		t.Fatalf("len(Operations) = %d, want 2 (root and /local writes filtered)", len(res.Operations))
 	}
 	comps := res.Operations[1].UpdateComponents.Components
-	if len(comps) != 3 || comps[0]["id"] != "root" {
-		t.Fatalf("expected [root c1 t1], got %+v", comps)
+	if len(comps) != 2 {
+		t.Fatalf("expected [c1 t1], got %+v", comps)
 	}
-	if comps[1]["child"] != "t1" {
-		t.Fatalf("Card child = %v, want t1", comps[1]["child"])
+	if comps[0]["child"] != "t1" {
+		t.Fatalf("Card child = %v, want t1", comps[0]["child"])
 	}
-	if comps[2]["variant"] != "body" {
-		t.Fatalf("Text variant = %v, want body", comps[2]["variant"])
+	if comps[1]["variant"] != "body" {
+		t.Fatalf("Text variant = %v, want body", comps[1]["variant"])
 	}
 }
 
@@ -128,7 +128,7 @@ func TestRespondToPromptAppendsValidCollaborativeCardIntoYDoc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RespondToPrompt() error = %v", err)
 	}
-	snapAfter, err := mgr.ApplyOperations(ctx, "arch-tradeoff", res.Operations)
+	snapAfter, err := mgr.ApplyOperations(ctx, "arch-tradeoff", res.Operations, snapBefore.DataModel)
 	if err != nil {
 		t.Fatalf("ApplyOperations() error = %v", err)
 	}
@@ -137,12 +137,11 @@ func TestRespondToPromptAppendsValidCollaborativeCardIntoYDoc(t *testing.T) {
 	}
 }
 
-func TestSanitizeLLMOperationsStripsStrictUnknownPropsAndAttachesOrphanCards(t *testing.T) {
+func TestSanitizeLLMOperationsStripsStrictUnknownProps(t *testing.T) {
 	snap := room.SurfaceSnapshot{
 		SurfaceID: "arch_tradeoff_surface",
 		Components: []map[string]any{
 			{"id": "root", "component": "Column", "children": []any{"existing_banner"}},
-			{"id": "existing_banner", "component": "Banner", "text": "Ready"},
 		},
 	}
 	raw := `{
@@ -161,30 +160,23 @@ func TestSanitizeLLMOperationsStripsStrictUnknownPropsAndAttachesOrphanCards(t *
 		t.Fatalf("sanitizeLLMOperations() returned ok=false")
 	}
 	comps := res.Operations[0].UpdateComponents.Components
-	if len(comps) != 4 {
-		t.Fatalf("len(Components) = %d, want 4 (prepended root + 3 components)", len(comps))
+	if len(comps) != 3 {
+		t.Fatalf("len(Components) = %d, want 3", len(comps))
 	}
-	if comps[0]["id"] != "root" {
-		t.Fatalf("expected prepended root component, got %+v", comps[0])
+	if _, hasDesc := comps[0]["description"]; hasDesc {
+		t.Errorf("Card kept disallowed strict property 'description': %+v", comps[0])
 	}
-	rootChildren, _ := comps[0]["children"].([]any)
-	if len(rootChildren) != 2 || rootChildren[0] != "existing_banner" || rootChildren[1] != "orphan_card" {
-		t.Fatalf("root children = %+v, want [existing_banner orphan_card]", rootChildren)
+	if comps[1]["child"] != "btn_1_text" {
+		t.Errorf("Button child = %v, want btn_1_text", comps[1]["child"])
 	}
-	if _, hasDesc := comps[1]["description"]; hasDesc {
-		t.Errorf("Card kept disallowed strict property 'description': %+v", comps[1])
+	if comps[1]["variant"] != "primary" {
+		t.Errorf("Button variant = %v, want primary", comps[1]["variant"])
 	}
-	if comps[2]["child"] != "btn_1_text" {
-		t.Errorf("Button child = %v, want btn_1_text", comps[2]["child"])
+	if _, hasExtra := comps[1]["extraKey"]; hasExtra {
+		t.Errorf("Button kept unknown property 'extraKey': %+v", comps[1])
 	}
-	if comps[2]["variant"] != "primary" {
-		t.Errorf("Button variant = %v, want primary", comps[2]["variant"])
-	}
-	if _, hasExtra := comps[2]["extraKey"]; hasExtra {
-		t.Errorf("Button kept unknown property 'extraKey': %+v", comps[2])
-	}
-	if _, hasHelper := comps[3]["helperText"]; hasHelper {
-		t.Errorf("Slider kept unknown property 'helperText': %+v", comps[3])
+	if _, hasHelper := comps[2]["helperText"]; hasHelper {
+		t.Errorf("Slider kept unknown property 'helperText': %+v", comps[2])
 	}
 }
 
@@ -196,15 +188,21 @@ func TestSanitizeLLMOperationsNormalizesProtectedPathsAndV09Variants(t *testing.
 			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "/shared/", "value": null}},
 			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "shared", "value": "wipe"}},
 			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "shared/", "value": "wipe"}},
+			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "//shared", "value": "wipe"}},
 			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "/users/", "value": null}},
+			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "/me/vote", "value": ["yjs_crdt"]}},
 			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "///", "value": null}},
 			{"updateDataModel": {"surfaceId": "arch_tradeoff_surface", "path": "local/sectionFilter", "value": "votes"}},
 			{"updateComponents": {"surfaceId": "arch_tradeoff_surface", "components": [
 				{"id": "c1", "component": "Card", "children": ["tf1"], "catalogId": "bad", "metadata": {}, "visible": true},
-				{"id": "tf1", "component": "TextField", "label": "Notes", "variant": "longText", "value": {"path": "/shared/notes"}},
+				{"id": "c_empty", "component": "Card"},
+				{"id": "tf1", "component": "TextField", "label": "Notes", "variant": "longText", "validationRegexp": "^[a-z]+$", "value": {"path": "/shared/notes"}},
 				{"id": "tf_bad", "component": "TextField", "label": "Bad", "variant": "outlined", "value": {"path": "/shared/bad"}},
-				{"id": "btn_borderless", "component": "Button", "variant": "borderless", "child": "t1"},
-				{"id": "btn_bad", "component": "Button", "variant": "toggle", "child": "t1"},
+				{"id": "btn_borderless", "component": "Button", "variant": "borderless", "child": "t1", "action": {"event": {"name": "go"}}},
+				{"id": "btn_bad", "component": "Button", "variant": "toggle", "child": "t1", "action": {"event": {"name": "go"}}},
+				{"id": "btn_no_action", "component": "Button", "child": "t1"},
+				{"id": "cp1", "component": "ChoicePicker", "variant": "bogus", "displayStyle": "bogus", "filterable": true, "value": {"path": "/shared/tags"}, "options": []},
+				{"id": "div1", "component": "Divider", "axis": "diagonal"},
 				{"id": "t1", "component": "Text", "text": "Go", "variant": "invalid"}
 			]}}
 		]
@@ -224,13 +222,19 @@ func TestSanitizeLLMOperationsNormalizesProtectedPathsAndV09Variants(t *testing.
 	if byID["c1"]["child"] != "tf1" {
 		t.Errorf("Card child = %v, want tf1", byID["c1"]["child"])
 	}
+	if _, exists := byID["c_empty"]; exists {
+		t.Errorf("expected childless Card to be rejected")
+	}
+	if _, exists := byID["btn_no_action"]; exists {
+		t.Errorf("expected actionless Button to be rejected")
+	}
 	for _, legacy := range []string{"catalogId", "metadata", "visible", "children"} {
 		if _, exists := byID["c1"][legacy]; exists {
 			t.Errorf("Card retained legacy property %q: %+v", legacy, byID["c1"])
 		}
 	}
-	if byID["tf1"]["variant"] != "longText" {
-		t.Errorf("TextField variant = %v, want longText", byID["tf1"]["variant"])
+	if byID["tf1"]["variant"] != "longText" || byID["tf1"]["validationRegexp"] != "^[a-z]+$" {
+		t.Errorf("TextField props = %+v, want variant=longText and validationRegexp", byID["tf1"])
 	}
 	if _, exists := byID["tf_bad"]["variant"]; exists {
 		t.Errorf("TextField retained invalid variant: %+v", byID["tf_bad"])
@@ -240,6 +244,18 @@ func TestSanitizeLLMOperationsNormalizesProtectedPathsAndV09Variants(t *testing.
 	}
 	if _, exists := byID["btn_bad"]["variant"]; exists {
 		t.Errorf("Button retained invalid variant: %+v", byID["btn_bad"])
+	}
+	if byID["cp1"]["filterable"] != true {
+		t.Errorf("ChoicePicker lost filterable: %+v", byID["cp1"])
+	}
+	if _, exists := byID["cp1"]["variant"]; exists {
+		t.Errorf("ChoicePicker retained invalid variant: %+v", byID["cp1"])
+	}
+	if _, exists := byID["cp1"]["displayStyle"]; exists {
+		t.Errorf("ChoicePicker retained invalid displayStyle: %+v", byID["cp1"])
+	}
+	if _, exists := byID["div1"]["axis"]; exists {
+		t.Errorf("Divider retained invalid axis: %+v", byID["div1"])
 	}
 	if _, exists := byID["t1"]["variant"]; exists {
 		t.Errorf("Text retained invalid variant: %+v", byID["t1"])

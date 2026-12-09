@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -200,20 +201,24 @@ type normalizedDataOp struct {
 }
 
 // ApplyA2uiOperations applies granular component and data-model updates to doc.
-// Data pointers are validated up front before mutation, and component updates run
-// before data writes so initial strings for newly added TextFields become Y.Text.
-func ApplyA2uiOperations(doc *crdt.Doc, transact TransactFunc, ops []A2uiOperation) error {
+// Data pointers and nested keys are validated up front before mutation, component
+// updates are merged once against the live doc (attaching orphan Cards to root),
+// and data writes run afterward so newly added TextFields initialize as Y.Text.
+func ApplyA2uiOperations(doc *crdt.Doc, transact TransactFunc, ops []A2uiOperation, baseData map[string]any) error {
 	dataOps := make([]normalizedDataOp, 0, len(ops))
 	for _, op := range ops {
 		if op.UpdateDataModel == nil {
 			continue
 		}
 		ptr := NormalizePointer(op.UpdateDataModel.Path)
-		if ptr == "/local" || strings.HasPrefix(ptr, "/local/") {
+		if (ptr == "/local" || strings.HasPrefix(ptr, "/local/")) && !strings.Contains(ptr, "//") {
 			// /local/* is strictly client-local viewport state; never write it to shared Y.Doc.
 			continue
 		}
 		if err := validateDataPointer(doc, ptr); err != nil {
+			return err
+		}
+		if err := validateValueKeys(op.UpdateDataModel.Value); err != nil {
 			return err
 		}
 		dataOps = append(dataOps, normalizedDataOp{
@@ -221,17 +226,25 @@ func ApplyA2uiOperations(doc *crdt.Doc, transact TransactFunc, ops []A2uiOperati
 			value:   op.UpdateDataModel.Value,
 		})
 	}
+	var allComps []map[string]any
 	for _, op := range ops {
 		if op.UpdateComponents != nil && len(op.UpdateComponents.Components) > 0 {
-			applyUpdateComponents(doc, transact, op.UpdateComponents.Components)
+			allComps = append(allComps, op.UpdateComponents.Components...)
 		}
+	}
+	if len(allComps) > 0 {
+		liveComps := ReadSurfaceSnapshot(doc).Components
+		allComps = ensureOrphanCardsAttachedToRoot(allComps, liveComps)
+		applyUpdateComponents(doc, transact, allComps)
 	}
 	if len(dataOps) == 0 {
 		return nil
 	}
-	textPaths := CollectTextFieldPaths(ReadSurfaceSnapshot(doc).Components)
+	snapComps := ReadSurfaceSnapshot(doc).Components
+	textPaths := CollectTextFieldPaths(snapComps)
+	singleSelectPaths := CollectSingleSelectPaths(snapComps)
 	for _, op := range dataOps {
-		if err := SetDataAtPointer(doc, transact, op.pointer, op.value, textPaths); err != nil {
+		if err := SetDataAtPointer(doc, transact, op.pointer, op.value, textPaths, singleSelectPaths, baseData); err != nil {
 			return err
 		}
 	}
@@ -239,33 +252,149 @@ func ApplyA2uiOperations(doc *crdt.Doc, transact TransactFunc, ops []A2uiOperati
 }
 
 func validateDataPointer(doc *crdt.Doc, ptr string) error {
-	if ptr == "/" || ptr == "/shared" || ptr == "/users" {
+	if ptr == "/" || ptr == "/shared" || ptr == "/users" || ptr == "/me" || strings.HasPrefix(ptr, "/me/") {
 		return fmt.Errorf("refusing to overwrite protected namespace %q", ptr)
 	}
 	segments, err := parsePointerSegments(ptr)
 	if err != nil {
 		return err
 	}
-	return ensureNoArrayTraversal(doc.GetMap(rootDataKey), segments)
+	return ensureMapTraversal(doc.GetMap(rootDataKey), segments)
 }
 
-func ensureNoArrayTraversal(root *crdt.YMap, segments []string) error {
+func ensureMapTraversal(root *crdt.YMap, segments []string) error {
 	parent := root
 	for i := 0; i < len(segments)-1; i++ {
 		nextVal, ok := parent.Get(segments[i])
 		if !ok {
 			return nil
 		}
-		if _, isArr := nextVal.(*crdt.YArray); isArr {
-			return fmt.Errorf("cannot traverse Y.Array at %q with segment %q", "/"+strings.Join(segments[:i+1], "/"), segments[i+1])
-		}
 		nextMap, isMap := nextVal.(*crdt.YMap)
 		if !isMap {
-			return nil
+			return fmt.Errorf("cannot traverse non-map %T at %q with segment %q", nextVal, "/"+strings.Join(segments[:i+1], "/"), segments[i+1])
 		}
 		parent = nextMap
 	}
 	return nil
+}
+
+func validateValueKeys(v any) error {
+	if obj, ok := toStringKeyedMap(v); ok {
+		for k, child := range obj {
+			if k == "" || isForbiddenSegment(k) {
+				return fmt.Errorf("forbidden object key %q", k)
+			}
+			if err := validateValueKeys(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if slice, ok := toAnySlice(v); ok {
+		for _, elem := range slice {
+			if err := validateValueKeys(elem); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func ensureOrphanCardsAttachedToRoot(incoming []map[string]any, existing []map[string]any) []map[string]any {
+	existingIDs := make(map[string]bool, len(existing))
+	referencedChildren := make(map[string]bool)
+	var existingRoot map[string]any
+	var existingRootChildren []any
+
+	recordChildren := func(comp map[string]any) {
+		if cid, ok := comp["child"].(string); ok && cid != "" {
+			referencedChildren[cid] = true
+		}
+		if list, ok := comp["children"].([]any); ok {
+			for _, item := range list {
+				if cid, ok := item.(string); ok && cid != "" {
+					referencedChildren[cid] = true
+				}
+			}
+		}
+	}
+
+	for _, comp := range existing {
+		id, _ := comp["id"].(string)
+		if id != "" {
+			existingIDs[id] = true
+		}
+		if id == "root" {
+			existingRoot = comp
+			if list, ok := comp["children"].([]any); ok {
+				existingRootChildren = append(existingRootChildren, list...)
+			}
+		}
+		recordChildren(comp)
+	}
+
+	incomingRootIdx := -1
+	for i, comp := range incoming {
+		id, _ := comp["id"].(string)
+		if id == "root" {
+			incomingRootIdx = i
+		}
+		recordChildren(comp)
+	}
+
+	var orphanCardIDs []string
+	seenOrphans := make(map[string]bool)
+	for _, comp := range incoming {
+		id, _ := comp["id"].(string)
+		compType, _ := comp["component"].(string)
+		if id != "" && id != "root" && compType == "Card" && !existingIDs[id] && !referencedChildren[id] && !seenOrphans[id] {
+			seenOrphans[id] = true
+			orphanCardIDs = append(orphanCardIDs, id)
+		}
+	}
+	if len(orphanCardIDs) == 0 {
+		return incoming
+	}
+
+	appendUnique := func(base []any, extras []string) []any {
+		seen := make(map[string]bool, len(base))
+		out := make([]any, 0, len(base)+len(extras))
+		for _, item := range base {
+			if s, ok := item.(string); ok && s != "" {
+				if seen[s] {
+					continue
+				}
+				seen[s] = true
+			}
+			out = append(out, item)
+		}
+		for _, cid := range extras {
+			if !seen[cid] {
+				seen[cid] = true
+				out = append(out, cid)
+			}
+		}
+		return out
+	}
+
+	if incomingRootIdx >= 0 {
+		rootComp := make(map[string]any, len(incoming[incomingRootIdx])+1)
+		maps.Copy(rootComp, incoming[incomingRootIdx])
+		children, _ := rootComp["children"].([]any)
+		rootComp["children"] = appendUnique(children, orphanCardIDs)
+		out := append([]map[string]any{}, incoming...)
+		out[incomingRootIdx] = rootComp
+		return out
+	}
+
+	rootPatch := make(map[string]any, len(existingRoot)+3)
+	maps.Copy(rootPatch, existingRoot)
+	rootPatch["id"] = "root"
+	if _, ok := rootPatch["component"].(string); !ok {
+		rootPatch["component"] = "Column"
+	}
+	rootPatch["children"] = appendUnique(existingRootChildren, orphanCardIDs)
+	return append([]map[string]any{rootPatch}, incoming...)
 }
 
 // applyUpdateComponents reads existing keys outside transact because ygo's
@@ -288,8 +417,31 @@ func applyUpdateComponents(doc *crdt.Doc, transact TransactFunc, comps []map[str
 		existingRaw, exists := compRoot.Get(id)
 		existingMap, isMap := existingRaw.(*crdt.YMap)
 		var existingKeys []string
+		var existingRootChildrenArr *crdt.YArray
+		var rootChildAdditions []any
 		if exists && isMap {
 			existingKeys = existingMap.Keys()
+			if id == "root" {
+				if rawChildren, hasChildren := existingMap.Get("children"); hasChildren {
+					if arr, ok := rawChildren.(*crdt.YArray); ok {
+						if incomingChildren, ok := toAnySlice(comp["children"]); ok {
+							existingRootChildrenArr = arr
+							liveSeen := make(map[string]bool)
+							for _, item := range arr.ToSlice() {
+								if s, ok := item.(string); ok && s != "" {
+									liveSeen[s] = true
+								}
+							}
+							for _, item := range incomingChildren {
+								if s, ok := item.(string); ok && s != "" && !liveSeen[s] {
+									liveSeen[s] = true
+									rootChildAdditions = append(rootChildAdditions, s)
+								}
+							}
+						}
+					}
+				}
+			}
 		}
 		appendOrder := !seenOrder[id]
 		if appendOrder {
@@ -298,16 +450,24 @@ func applyUpdateComponents(doc *crdt.Doc, transact TransactFunc, comps []map[str
 
 		transact(func(txn *crdt.Transaction) {
 			if isMap {
-				nextKeys := make(map[string]bool, len(comp))
-				for k := range comp {
-					nextKeys[k] = true
-				}
-				for _, oldKey := range existingKeys {
-					if !nextKeys[oldKey] {
-						existingMap.Delete(txn, oldKey)
+				if id != "root" {
+					nextKeys := make(map[string]bool, len(comp))
+					for k := range comp {
+						nextKeys[k] = true
+					}
+					for _, oldKey := range existingKeys {
+						if !nextKeys[oldKey] {
+							existingMap.Delete(txn, oldKey)
+						}
 					}
 				}
 				for _, k := range sortedMapKeys(comp) {
+					if id == "root" && k == "children" && existingRootChildrenArr != nil {
+						if len(rootChildAdditions) > 0 {
+							existingRootChildrenArr.Push(txn, rootChildAdditions)
+						}
+						continue
+					}
 					existingMap.Set(txn, k, buildPrelimForData(txn, comp[k], "", nil))
 				}
 			} else {
@@ -327,6 +487,8 @@ func SetDataAtPointer(
 	pointer string,
 	value any,
 	textPaths map[string]bool,
+	singleSelectPaths map[string]bool,
+	baseData map[string]any,
 ) error {
 	norm := NormalizePointer(pointer)
 	if norm == "/" {
@@ -337,7 +499,7 @@ func SetDataAtPointer(
 		// Apply top-level keys individually rather than wiping sibling namespaces like /users.
 		for _, k := range sortedMapKeys(obj) {
 			childPtr := "/" + escapePointerSegment(k)
-			if err := SetDataAtPointer(doc, transact, childPtr, obj[k], textPaths); err != nil {
+			if err := SetDataAtPointer(doc, transact, childPtr, obj[k], textPaths, singleSelectPaths, baseData); err != nil {
 				return err
 			}
 		}
@@ -358,7 +520,7 @@ func SetDataAtPointer(
 		if existingMap := resolveExistingMapAtSegments(doc.GetMap(rootDataKey), segments); existingMap != nil {
 			for _, k := range sortedMapKeys(nestedObj) {
 				childPtr := norm + "/" + escapePointerSegment(k)
-				if err := SetDataAtPointer(doc, transact, childPtr, nestedObj[k], textPaths); err != nil {
+				if err := SetDataAtPointer(doc, transact, childPtr, nestedObj[k], textPaths, singleSelectPaths, baseData); err != nil {
 					return err
 				}
 			}
@@ -374,12 +536,9 @@ func SetDataAtPointer(
 		if !ok {
 			break
 		}
-		if _, isArr := nextVal.(*crdt.YArray); isArr {
-			return fmt.Errorf("cannot traverse Y.Array at %q with segment %q", "/"+strings.Join(segments[:i+1], "/"), segments[i+1])
-		}
 		nextMap, isYMap := nextVal.(*crdt.YMap)
 		if !isYMap {
-			break
+			return fmt.Errorf("cannot traverse non-map %T at %q with segment %q", nextVal, "/"+strings.Join(segments[:i+1], "/"), segments[i+1])
 		}
 		parentMap = nextMap
 		matchedDepth = i + 1
@@ -387,7 +546,7 @@ func SetDataAtPointer(
 
 	leafSeg := segments[len(segments)-1]
 
-	// If we reached the immediate parent Y.Map, check for in-place Y.Text diffing or deletion.
+	// If we reached the immediate parent Y.Map, check for in-place Y.Text/Y.Array diffing or deletion.
 	if matchedDepth == len(segments)-1 {
 		existingLeaf, hasLeaf := parentMap.Get(leafSeg)
 		if value == nil {
@@ -405,12 +564,89 @@ func SetDataAtPointer(
 					return nil
 				}
 				idx, delLen, insStr := ComputeUTF16TextDiff(oldStr, strVal)
+				if baseStr, hasBase := lookupBaseString(baseData, segments); hasBase {
+					if baseStr == strVal {
+						return nil // Agent echoed unchanged text; preserve concurrent human edits.
+					}
+					if baseStr != oldStr {
+						aIdx, aDel, aIns := ComputeUTF16TextDiff(baseStr, strVal)
+						lIdx, lDel, lIns := ComputeUTF16TextDiff(baseStr, oldStr)
+						switch {
+						case aIdx+aDel <= lIdx:
+							idx, delLen, insStr = aIdx, aDel, aIns
+						case aIdx >= lIdx+lDel:
+							idx = aIdx + runeSliceUTF16Len([]rune(lIns)) - lDel
+							delLen, insStr = aDel, aIns
+						default:
+							return nil // Overlapping edit; keep live human typing.
+						}
+					}
+				}
 				transact(func(txn *crdt.Transaction) {
 					if delLen > 0 {
 						existingText.Delete(txn, idx, delLen)
 					}
 					if insStr != "" {
 						existingText.Insert(txn, idx, insStr, nil)
+					}
+				})
+				return nil
+			}
+		}
+		if slice, isSlice := toAnySlice(value); isSlice {
+			if existingArr, isYArr := existingLeaf.(*crdt.YArray); isYArr {
+				cur := existingArr.ToSlice()
+				if isSingleSelectPath(norm, singleSelectPaths) {
+					if reflect.DeepEqual(normalizeJSONValue(cur), normalizeJSONValue(slice)) {
+						return nil
+					}
+					transact(func(txn *crdt.Transaction) {
+						parentMap.Set(txn, leafSeg, buildPrelimForData(txn, slice, norm, textPaths))
+					})
+					return nil
+				}
+				matchedNext := make([]bool, len(slice))
+				var toDelete []int
+				for i, curItem := range cur {
+					normCur := normalizeJSONValue(curItem)
+					found := false
+					for j, nextItem := range slice {
+						if !matchedNext[j] && reflect.DeepEqual(normCur, normalizeJSONValue(nextItem)) {
+							matchedNext[j] = true
+							found = true
+							break
+						}
+					}
+					if !found {
+						toDelete = append(toDelete, i)
+					}
+				}
+				var addIndices []int
+				for j := range slice {
+					if !matchedNext[j] {
+						addIndices = append(addIndices, j)
+					}
+				}
+				if len(toDelete) == 0 && len(addIndices) == 0 {
+					return nil
+				}
+				transact(func(txn *crdt.Transaction) {
+					for i := len(toDelete) - 1; i >= 0; i-- {
+						existingArr.Delete(txn, toDelete[i], 1)
+					}
+					for _, j := range addIndices {
+						elemPtr := norm + "/" + strconv.Itoa(j)
+						built := buildPrelimForData(txn, slice[j], elemPtr, textPaths)
+						switch st := built.(type) {
+						case *crdt.YMap:
+							existingArr.PushType(txn, st)
+						case *crdt.YArray:
+							existingArr.PushType(txn, st)
+						case *crdt.YText:
+							existingArr.PushType(txn, st)
+						default:
+							existingArr.Push(txn, []any{built})
+						}
 					}
 				})
 				return nil
@@ -546,16 +782,78 @@ func shouldUseYText(pointer string, val any, textPaths map[string]bool) bool {
 	if _, ok := val.(string); !ok || len(textPaths) == 0 {
 		return false
 	}
-	if textPaths[pointer] {
+	return matchesBoundPath(pointer, textPaths)
+}
+
+// CollectSingleSelectPaths returns normalized JSON Pointers bound to mutuallyExclusive ChoicePickers.
+func CollectSingleSelectPaths(components []map[string]any) map[string]bool {
+	paths := make(map[string]bool)
+	for _, comp := range components {
+		compType, _ := comp["component"].(string)
+		if compType != "ChoicePicker" {
+			continue
+		}
+		variant, _ := comp["variant"].(string)
+		if variant != "" && variant != "mutuallyExclusive" {
+			continue
+		}
+		valObj, ok := toStringKeyedMap(comp["value"])
+		if !ok {
+			continue
+		}
+		rawPath, _ := valObj["@path"].(string)
+		if rawPath == "" {
+			rawPath, _ = valObj["path"].(string)
+		}
+		if rawPath == "" {
+			continue
+		}
+		norm := NormalizePointer(rawPath)
+		paths[norm] = true
+		if after, ok := strings.CutPrefix(norm, "/me/"); ok {
+			paths["/users/*/"+after] = true
+		}
+	}
+	return paths
+}
+
+func isSingleSelectPath(pointer string, singleSelectPaths map[string]bool) bool {
+	if len(singleSelectPaths) == 0 {
+		return false
+	}
+	return matchesBoundPath(pointer, singleSelectPaths)
+}
+
+func matchesBoundPath(pointer string, paths map[string]bool) bool {
+	if paths[pointer] {
 		return true
 	}
 	if after, ok := strings.CutPrefix(pointer, "/users/"); ok {
 		if slash := strings.IndexByte(after, '/'); slash > 0 {
 			wildcard := "/users/*" + after[slash:]
-			return textPaths[wildcard]
+			return paths[wildcard]
 		}
 	}
 	return false
+}
+
+func lookupBaseString(baseData map[string]any, segments []string) (string, bool) {
+	if baseData == nil || len(segments) == 0 {
+		return "", false
+	}
+	var cur any = baseData
+	for _, seg := range segments {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return "", false
+		}
+		cur, ok = m[seg]
+		if !ok {
+			return "", false
+		}
+	}
+	s, ok := cur.(string)
+	return s, ok
 }
 
 // ComputeUTF16TextDiff computes the minimal single-span `(utf16Index, utf16DeleteLen, insertStr)`
@@ -598,6 +896,9 @@ func runeSliceUTF16Len(runes []rune) int {
 func buildMapPrelim(txn *crdt.Transaction, m map[string]any, basePtr string, textPaths map[string]bool) *crdt.YMap {
 	ym := crdt.NewMapPrelim()
 	for _, k := range sortedMapKeys(m) {
+		if k == "" || isForbiddenSegment(k) {
+			continue
+		}
 		childPtr := ""
 		if basePtr != "" || textPaths != nil {
 			childPtr = basePtr + "/" + escapePointerSegment(k)
@@ -766,10 +1067,19 @@ func NormalizePointer(ptr string) string {
 	return trimmed
 }
 
-// IsProtectedDataPath reports whether ptr targets root, "/shared", "/users", or "/local" state.
+// IsProtectedDataPath reports whether ptr targets root, "/shared", "/users", "/me", "/local", or contains empty segments.
 func IsProtectedDataPath(ptr string) bool {
 	norm := NormalizePointer(ptr)
-	return norm == "/" || norm == "/shared" || norm == "/users" || norm == "/local" || strings.HasPrefix(norm, "/local/")
+	return norm == "/" ||
+		norm == "/shared" ||
+		norm == "/users" ||
+		norm == "/me" || strings.HasPrefix(norm, "/me/") ||
+		norm == "/local" || strings.HasPrefix(norm, "/local/") ||
+		strings.Contains(norm, "//")
+}
+
+func isForbiddenSegment(seg string) bool {
+	return seg == "__proto__" || seg == "constructor" || seg == "prototype"
 }
 
 func parsePointerSegments(ptr string) ([]string, error) {
@@ -780,8 +1090,11 @@ func parsePointerSegments(ptr string) ([]string, error) {
 	rawParts := strings.Split(norm[1:], "/")
 	segs := make([]string, 0, len(rawParts))
 	for _, p := range rawParts {
+		if p == "" {
+			return nil, fmt.Errorf("empty pointer segment in %q", ptr)
+		}
 		unescaped := strings.ReplaceAll(strings.ReplaceAll(p, "~1", "/"), "~0", "~")
-		if unescaped == "__proto__" || unescaped == "constructor" || unescaped == "prototype" {
+		if isForbiddenSegment(unescaped) {
 			return nil, fmt.Errorf("forbidden pointer segment %q", unescaped)
 		}
 		segs = append(segs, unescaped)
@@ -876,6 +1189,9 @@ func normalizeJSONNumbersMap(in map[string]any) map[string]any {
 }
 
 func normalizeJSONValue(v any) any {
+	if f, ok := toFloat64(v); ok {
+		return f
+	}
 	switch typed := v.(type) {
 	case map[string]any:
 		return normalizeJSONNumbersMap(typed)

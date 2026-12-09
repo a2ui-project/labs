@@ -87,6 +87,7 @@ export function cloneJsonValue(val: JsonValue | undefined): JsonValue | undefine
   }
   const out: JsonObject = {};
   for (const key of Object.keys(val)) {
+    if (FORBIDDEN_SEGMENTS.has(key)) continue;
     out[key] = cloneJsonValue(val[key]);
   }
   return out;
@@ -169,6 +170,7 @@ export function yValueToJson(val: YDataValue | undefined): JsonValue | undefined
   if (val instanceof yjs.Map) {
     const out: JsonObject = {};
     for (const [k, child] of val.entries()) {
+      if (FORBIDDEN_SEGMENTS.has(k)) continue;
       const converted = yValueToJson(child);
       if (converted !== undefined) {
         out[k] = converted;

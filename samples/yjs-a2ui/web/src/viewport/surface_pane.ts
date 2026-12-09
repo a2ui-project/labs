@@ -63,6 +63,7 @@ type SelectionDir = 'forward' | 'backward' | 'none';
 interface TrackedInputSelection {
   readonly element: HTMLInputElement | HTMLTextAreaElement;
   readonly boundPath: string;
+  readonly value: string;
   readonly start: number;
   readonly end: number;
   readonly direction: SelectionDir;
@@ -139,6 +140,7 @@ export class SurfacePane {
   private activeRoom = '';
   private trackedSelection: TrackedInputSelection | null = null;
   private pendingRestore: PendingSelectionRestore | null = null;
+  private actionAbort: AbortController | null = null;
   private flushingDom = false;
 
   constructor() {
@@ -251,6 +253,7 @@ export class SurfacePane {
     this.trackedSelection = {
       element: el,
       boundPath,
+      value: el.value,
       start,
       end,
       direction: normalizeDirection(el.selectionDirection),
@@ -278,8 +281,13 @@ export class SurfacePane {
     const ctrl = this.resolveControlFromTarget(active);
     const boundPath = tracked?.boundPath ?? ctrl?.boundPath ?? '';
 
-    let relStart = tracked?.relStart ?? null;
-    let relEnd = tracked?.relEnd ?? null;
+    const selectionFresh =
+      tracked !== null &&
+      tracked.start === start &&
+      tracked.end === end &&
+      tracked.value === active.value;
+    let relStart = selectionFresh ? tracked.relStart : null;
+    let relEnd = selectionFresh ? tracked.relEnd : null;
     if ((relStart === null || relEnd === null) && boundPath) {
       const ytext = this.binder.resolveYText(boundPath);
       if (ytext !== null && ytext.toJSON() === active.value) {
@@ -331,7 +339,7 @@ export class SurfacePane {
       if (ytext !== null && restore.relStart && restore.relEnd) {
         const absStart = yjs.createAbsolutePositionFromRelativePosition(restore.relStart, this.doc);
         const absEnd = yjs.createAbsolutePositionFromRelativePosition(restore.relEnd, this.doc);
-        if (absStart && absEnd && absStart.type === ytext) {
+        if (absStart && absEnd && absStart.type === ytext && absEnd.type === ytext) {
           nextStart = clampIndex(absStart.index, afterValue.length);
           nextEnd = clampIndex(absEnd.index, afterValue.length);
         }
@@ -409,48 +417,69 @@ export class SurfacePane {
       return;
     }
 
+    const actorId = this.actorId();
+    const actorName = this.displayName();
+    const controller = new AbortController();
+    this.actionAbort = controller;
     this.actionBusy.set(true);
     this.actionBanner.set(`Running ${action.name}...`);
     try {
       const resp = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/action`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
+        signal: controller.signal,
         body: JSON.stringify({
-          actorId: this.actorId(),
-          actorName: this.displayName(),
+          actorId,
+          actorName,
           actionName: action.name,
           sourceComponentId: action.sourceComponentId,
           context: action.context,
         }),
       });
       if (!resp.ok) {
-        if (roomId === this.roomId()) {
-          this.actionBanner.set(`Action ${action.name} failed (${resp.status})`);
+        let message = `Action ${action.name} failed (${resp.status})`;
+        try {
+          const body: {error?: string} = await resp.json();
+          if (typeof body.error === 'string' && body.error.trim()) {
+            message = body.error.trim();
+          }
+        } catch {
+          // Non-JSON error body; keep status fallback.
+        }
+        if (!controller.signal.aborted && roomId === this.roomId()) {
+          this.actionBanner.set(message);
         }
         return;
       }
       const data: {summary?: string; source?: string} = await resp.json();
-      if (roomId !== this.roomId()) return;
+      if (controller.signal.aborted || roomId !== this.roomId()) return;
       const summary = typeof data.summary === 'string' ? data.summary : 'Updated surface';
       const source = typeof data.source === 'string' ? data.source : 'agent';
       this.actionBanner.set(summary);
       this.actionDispatched.emit({
         actionName: action.name,
-        actorId: this.actorId(),
+        actorId,
         summary,
         source,
       });
     } catch {
+      if (controller.signal.aborted) return;
       if (roomId === this.roomId()) {
         this.actionBanner.set(`Network error invoking ${action.name}`);
       }
     } finally {
-      this.actionBusy.set(false);
+      if (this.actionAbort === controller) {
+        this.actionAbort = null;
+        this.actionBusy.set(false);
+      }
     }
   }
 
   private teardownSession(): void {
     const prevSurfaceId = this.binder?.surfaceId ?? '';
+    this.actionAbort?.abort();
+    this.actionAbort = null;
+    this.actionBusy.set(false);
     this.trackedSelection = null;
     this.pendingRestore = null;
     if (this.socket) {

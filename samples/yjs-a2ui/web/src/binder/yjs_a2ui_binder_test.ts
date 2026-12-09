@@ -17,6 +17,7 @@
 import '@angular/compiler';
 import {beforeAll, describe, expect, it} from 'vitest';
 import {A2uiRendererService} from '@a2ui/angular';
+import {DataContext} from '@a2ui/web_core/v0_9';
 import {createEnvironmentInjector, EnvironmentInjector} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 import {BrowserTestingModule, platformBrowserTesting} from '@angular/platform-browser/testing';
@@ -207,7 +208,7 @@ describe('YjsA2uiBinder', () => {
 
     // 3. /local/sectionFilter stayed private to Alice's viewport and never leaked to Bob!
     expect(surfaceA.dataModel.get<string>('/local/sectionFilter')).toBe('votes');
-    expect(surfaceB.dataModel.get<string>('/local/sectionFilter')).toBe('all');
+    expect(surfaceB.dataModel.get<string>('/local/sectionFilter')).toBeUndefined();
 
     // 4. Awareness propagates active component focus between peers.
     binderA.setFocusedComponent('shared_notes');
@@ -233,7 +234,7 @@ describe('YjsA2uiBinder', () => {
     expect(transformIndexAcrossEdit(8, 'Hello beautiful world', 'Hello world')).toBe(6);
   });
 
-  it('evaluates v1.0 formatString expressions cleanly, resolves Y.Text handles, and restores empty /local/sectionFilter', async () => {
+  it('evaluates v0.9 formatString expressions cleanly, resolves Y.Text handles, and isolates /local/*', () => {
     const renderer = createRenderer();
 
     const surfaceErrors: string[] = [];
@@ -281,17 +282,18 @@ describe('YjsA2uiBinder', () => {
 
     const surface = renderer.surfaceGroup.getSurface('test_collab_surface')!;
     const formattedModel = surface.componentsModel.get('formatted_tally')!;
-    expect(formattedModel.properties['text']).toBeDefined();
+    const resolvedText = new DataContext(surface, '/').resolveDynamicValue<string>(
+      formattedModel.properties['text'],
+    );
+    expect(resolvedText).toBe('Spec: Base spec | Alice: APPROVE');
     expect(surfaceErrors).toEqual([]);
 
     expect(binder.resolveYText('/shared/notes')?.toJSON()).toBe('Base spec');
     expect(binder.resolveYText('/me/rationale')?.toJSON()).toBe('Initial Alice note');
     expect(binder.findControlAtOrder('ChoicePicker', 1)?.componentId).toBe('local_filter');
 
-    surface.dataModel.set('/local/sectionFilter', '');
-    await Promise.resolve();
-
-    expect(surface.dataModel.get<string>('/local/sectionFilter')).toBe('all');
+    surface.dataModel.set('/local/sectionFilter', 'votes');
+    expect(surface.dataModel.get<string>('/local/sectionFilter')).toBe('votes');
     expect(doc.getMap<YDataValue>('data').has('local')).toBe(false);
 
     errSub.unsubscribe();
@@ -300,7 +302,7 @@ describe('YjsA2uiBinder', () => {
     doc.destroy();
   });
 
-  it('rejects forbidden pointer segments, merges ChoicePicker Y.Array edits in place, and prunes removed components', () => {
+  it('guards forbidden keys, merges multi-select Y.Array, keeps single-select atomic, and prunes removed components', () => {
     expect(parsePointerSegments('/shared/prototype')).toEqual([]);
     expect(getJsonAtPointer({shared: {ok: true}}, '/shared/prototype')).toBeUndefined();
 
@@ -310,17 +312,54 @@ describe('YjsA2uiBinder', () => {
     const docB = new yjs.Doc();
     seedRoomDoc(docA);
     docA.transact(() => {
+      const components = docA.getMap<YDataValue>('components');
+      const order = docA.getArray<string>('componentOrder');
+      components.set(
+        'shared_pillars',
+        jsonObjToYMap({
+          id: 'shared_pillars',
+          component: 'ChoicePicker',
+          variant: 'multipleSelection',
+          displayStyle: 'chips',
+          label: 'Pillars',
+          value: {path: '/shared/pillars'},
+          options: [
+            {label: 'Latency', value: 'latency'},
+            {label: 'Security', value: 'security'},
+            {label: 'Cost', value: 'cost'},
+          ],
+        }),
+      );
+      components.set(
+        'shared_notes_internal',
+        jsonObjToYMap({
+          id: 'shared_notes_internal',
+          component: 'TextField',
+          label: 'Shared Notes (Internal)',
+          value: {path: '/shared/internalNotes'},
+        }),
+      );
+      components.set(
+        'extra_text',
+        jsonObjToYMap({id: 'extra_text', component: 'Text', text: 'Temp'}),
+      );
+      order.push(['shared_pillars', 'shared_notes_internal', 'extra_text']);
+
       const shared = docA.getMap<YDataValue>('data').get('shared');
       if (shared instanceof yjs.Map) {
         const pillars = new yjs.Array<YDataValue>();
         pillars.push(['latency']);
         shared.set('pillars', pillars);
       }
-      docA.getMap<YDataValue>('components').set(
-        'extra_text',
-        jsonObjToYMap({id: 'extra_text', component: 'Text', text: 'Temp'}),
-      );
-      docA.getArray<string>('componentOrder').push(['extra_text']);
+      const users = docA.getMap<YDataValue>('data').get('users');
+      if (users instanceof yjs.Map) {
+        const alice = users.get('alice');
+        if (alice instanceof yjs.Map) {
+          const voteArr = new yjs.Array<YDataValue>();
+          voteArr.push(['APPROVE']);
+          alice.set('vote', voteArr);
+        }
+      }
     });
     yjs.applyUpdate(docB, yjs.encodeStateAsUpdate(docA));
 
@@ -337,17 +376,22 @@ describe('YjsA2uiBinder', () => {
       doc: docB,
       awareness: awarenessB,
       renderer: rendererB,
-      actorId: 'bob',
-      displayName: 'Bob',
+      actorId: 'alice',
+      displayName: 'Alice B',
     });
 
     const voteCtrl = binderA.getSnapshot().controls.find(c => c.componentId === 'my_vote');
-    expect(voteCtrl?.crdtKind).toBe('Y.Array');
+    const pillarsCtrl = binderA.getSnapshot().controls.find(c => c.componentId === 'shared_pillars');
+    expect(voteCtrl?.crdtKind).toBe('Y.Map(LWW)');
+    expect(pillarsCtrl?.crdtKind).toBe('Y.Array');
+    expect(binderA.findControlByLabel('Shared Notes (Internal)')?.componentId).toBe(
+      'shared_notes_internal',
+    );
 
     const surfaceA = rendererA.surfaceGroup.getSurface('test_collab_surface')!;
     const surfaceB = rendererB.surfaceGroup.getSurface('test_collab_surface')!;
 
-    // Forbidden segment and array-index traversal must not overwrite parent containers.
+    // Forbidden segment and array-index traversal must not overwrite parent containers or diverge locally.
     expect(binderA.resolveYText('/shared/notes/prototype')).toBeNull();
     expect(() => surfaceA.dataModel.set('/shared/prototype', 'bad')).toThrow();
     surfaceA.dataModel.set('/shared/pillars/0', 'clobber');
@@ -356,16 +400,43 @@ describe('YjsA2uiBinder', () => {
     expect(sharedMapA instanceof yjs.Map ? sharedMapA.get('pillars') : null).toBeInstanceOf(
       yjs.Array,
     );
+    expect(surfaceA.dataModel.get<string[]>('/shared/pillars')).toEqual(['latency']);
 
-    // Concurrent chip additions merge inside the shared Y.Array.
+    // Empty-string object key must not overwrite its parent Y.Map.
+    surfaceA.dataModel.set('/shared/meta', {'': 'bad', ok: 'kept'});
+    const metaAfter = docA.getMap<YDataValue>('data').get('shared');
+    expect(metaAfter instanceof yjs.Map ? metaAfter.get('meta') : null).toBeInstanceOf(yjs.Map);
+    expect(surfaceA.dataModel.get<string>('/shared/meta/ok')).toBe('kept');
+
+    // Concurrent multi-select chip additions merge inside the shared Y.Array (and dedupe identical items).
     surfaceA.dataModel.set('/shared/pillars', ['latency', 'security']);
-    surfaceB.dataModel.set('/shared/pillars', ['latency', 'cost']);
-    const updateA = yjs.encodeStateAsUpdate(docA);
-    const updateB = yjs.encodeStateAsUpdate(docB);
-    yjs.applyUpdate(docA, updateB, 'remote');
-    yjs.applyUpdate(docB, updateA, 'remote');
+    surfaceB.dataModel.set('/shared/pillars', ['latency', 'security', 'cost']);
+    yjs.applyUpdate(docA, yjs.encodeStateAsUpdate(docB), 'remote');
+    yjs.applyUpdate(docB, yjs.encodeStateAsUpdate(docA), 'remote');
     const mergedA = surfaceA.dataModel.get<string[]>('/shared/pillars') ?? [];
     expect([...mergedA].sort()).toEqual(['cost', 'latency', 'security']);
+
+    // Concurrent single-select ChoicePicker writes converge atomically to length 1.
+    surfaceA.dataModel.set('/me/vote', ['REJECT']);
+    surfaceB.dataModel.set('/me/vote', ['APPROVE']);
+    yjs.applyUpdate(docA, yjs.encodeStateAsUpdate(docB), 'remote');
+    yjs.applyUpdate(docB, yjs.encodeStateAsUpdate(docA), 'remote');
+    const voteA = surfaceA.dataModel.get<string[]>('/me/vote') ?? [];
+    const voteB = surfaceB.dataModel.get<string[]>('/me/vote') ?? [];
+    expect(voteA).toHaveLength(1);
+    expect(voteA).toEqual(voteB);
+
+    // Remote Y.Doc update injecting forbidden keys must not break subsequent live syncing.
+    docB.transact(() => {
+      const sharedB = docB.getMap<YDataValue>('data').get('shared');
+      if (sharedB instanceof yjs.Map) {
+        sharedB.set('prototype', 'poison');
+        sharedB.set('__proto__', 'poison');
+        sharedB.set('healthy', 'synced');
+      }
+    });
+    expect(() => yjs.applyUpdate(docA, yjs.encodeStateAsUpdate(docB), 'remote')).not.toThrow();
+    expect(surfaceA.dataModel.get<string>('/shared/healthy')).toBe('synced');
 
     // Deleting a component from Y.Doc prunes it from SurfaceModel.componentsModel.
     docB.transact(() => {

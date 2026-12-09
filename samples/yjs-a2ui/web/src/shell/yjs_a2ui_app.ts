@@ -110,6 +110,9 @@ export class YjsA2uiApp implements OnInit {
   protected readonly newRoomTitle = signal<string>('');
   protected readonly newRoomPrompt = signal<string>('');
 
+  private roomMutationAbort: AbortController | null = null;
+  private activityLoadSeq = 0;
+
   protected readonly activeRoom = computed<RoomSummary | undefined>(() =>
     this.rooms().find(r => r.id === this.activeRoomId()),
   );
@@ -131,8 +134,8 @@ export class YjsA2uiApp implements OnInit {
         const prev = byActor.get(p.actorId);
         if (
           !prev ||
-          p.focusedLabel.length > prev.focusedLabel.length ||
-          p.updatedAt > prev.updatedAt
+          p.updatedAt > prev.updatedAt ||
+          (p.updatedAt === prev.updatedAt && p.focusedLabel.length > prev.focusedLabel.length)
         ) {
           byActor.set(p.actorId, p);
         }
@@ -150,6 +153,10 @@ export class YjsA2uiApp implements OnInit {
 
   protected selectRoom(roomId: string): void {
     if (!roomId || roomId === this.activeRoomId()) return;
+    this.roomMutationAbort?.abort();
+    this.roomMutationAbort = null;
+    this.agentBusy.set(false);
+    this.activityLoadSeq++;
     this.activeRoomId.set(roomId);
     this.latestSnapshot.set(null);
     this.paneSnapshots.set(new Map());
@@ -223,12 +230,15 @@ export class YjsA2uiApp implements OnInit {
     if (this.agentBusy() || this.disableNetwork()) return;
     const roomId = this.activeRoomId();
     const lead = this.panePersonas()[0];
+    const controller = new AbortController();
+    this.roomMutationAbort = controller;
     this.agentBusy.set(true);
     this.statusMessage.set('Resetting room Y.Doc to template seed...');
     try {
       const resp = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/reset`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
+        signal: controller.signal,
         body: JSON.stringify({
           actorId: lead.actorId,
           actorName: lead.displayName,
@@ -236,23 +246,27 @@ export class YjsA2uiApp implements OnInit {
       });
       if (!resp.ok) {
         const message = await readErrorMessage(resp, `Failed to reset room (${resp.status})`);
-        if (roomId === this.activeRoomId()) {
+        if (!controller.signal.aborted && roomId === this.activeRoomId()) {
           this.statusMessage.set(message);
         }
         return;
       }
       const payload: {activity?: RoomActivityItem[]} = await resp.json();
-      if (roomId !== this.activeRoomId()) return;
+      if (controller.signal.aborted || roomId !== this.activeRoomId()) return;
       if (Array.isArray(payload.activity)) {
         this.activityLog.set([...payload.activity].reverse());
       }
       this.statusMessage.set('Room reset complete across all connected Yjs peers.');
     } catch {
+      if (controller.signal.aborted) return;
       if (roomId === this.activeRoomId()) {
         this.statusMessage.set('Network error resetting room');
       }
     } finally {
-      this.agentBusy.set(false);
+      if (this.roomMutationAbort === controller) {
+        this.roomMutationAbort = null;
+        this.agentBusy.set(false);
+      }
     }
   }
 
@@ -286,13 +300,15 @@ export class YjsA2uiApp implements OnInit {
 
     const actor = PERSONA_ROSTER.find(p => p.actorId === this.promptActorId()) ?? PERSONA_ROSTER[0];
     const roomId = this.activeRoomId();
-
+    const controller = new AbortController();
+    this.roomMutationAbort = controller;
     this.agentBusy.set(true);
     this.statusMessage.set('AI Co-Editor computing granular CRDT operations...');
     try {
       const resp = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/prompt`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
+        signal: controller.signal,
         body: JSON.stringify({
           actorId: actor.actorId,
           actorName: actor.displayName,
@@ -301,7 +317,7 @@ export class YjsA2uiApp implements OnInit {
       });
       if (!resp.ok) {
         const message = await readErrorMessage(resp, `Agent request failed (${resp.status})`);
-        if (roomId === this.activeRoomId()) {
+        if (!controller.signal.aborted && roomId === this.activeRoomId()) {
           this.statusMessage.set(message);
         }
         return;
@@ -311,7 +327,7 @@ export class YjsA2uiApp implements OnInit {
         source?: string;
         activity?: RoomActivityItem[];
       } = await resp.json();
-      if (roomId !== this.activeRoomId()) return;
+      if (controller.signal.aborted || roomId !== this.activeRoomId()) return;
       this.promptDraft.set('');
       const summary = typeof data.summary === 'string' ? data.summary : 'Applied updates';
       const source = typeof data.source === 'string' ? data.source : 'agent';
@@ -320,11 +336,15 @@ export class YjsA2uiApp implements OnInit {
         this.activityLog.set([...data.activity].reverse());
       }
     } catch {
+      if (controller.signal.aborted) return;
       if (roomId === this.activeRoomId()) {
         this.statusMessage.set('Network error reaching AI Co-Editor');
       }
     } finally {
-      this.agentBusy.set(false);
+      if (this.roomMutationAbort === controller) {
+        this.roomMutationAbort = null;
+        this.agentBusy.set(false);
+      }
     }
   }
 
@@ -425,6 +445,14 @@ export class YjsA2uiApp implements OnInit {
         const data: {rooms?: RoomSummary[]} = await resp.json();
         if (Array.isArray(data.rooms) && data.rooms.length > 0) {
           this.rooms.set(data.rooms);
+          if (data.rooms.every(r => r.id !== this.activeRoomId())) {
+            const stale = this.activeRoomId();
+            this.activeRoomId.set(data.rooms[0].id);
+            this.syncUrlQuery();
+            this.statusMessage.set(
+              `Room "${stale}" was not found; switched to ${data.rooms[0].title}.`,
+            );
+          }
         }
       }
       await this.loadRoomActivity(this.activeRoomId());
@@ -434,11 +462,12 @@ export class YjsA2uiApp implements OnInit {
   }
 
   private async loadRoomActivity(roomId: string): Promise<void> {
+    const seq = ++this.activityLoadSeq;
     try {
       const resp = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`);
       if (!resp.ok) return;
       const data: {activity?: RoomActivityItem[]} = await resp.json();
-      if (roomId !== this.activeRoomId()) return;
+      if (seq !== this.activityLoadSeq || roomId !== this.activeRoomId()) return;
       if (Array.isArray(data.activity)) {
         this.activityLog.set([...data.activity].reverse());
       }

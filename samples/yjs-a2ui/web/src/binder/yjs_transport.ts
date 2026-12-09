@@ -156,23 +156,27 @@ export class YjsA2uiSocket {
 
   private handleInboundFrame(frame: Uint8Array): void {
     if (frame.byteLength === 0) return;
-    const dec = decoding.createDecoder(frame);
-    const msgType = decoding.readVarUint(dec);
-    if (msgType === MESSAGE_SYNC) {
-      this.emitWire('in', 'sync', frame.byteLength);
-      const reply = encoding.createEncoder();
-      encoding.writeVarUint(reply, MESSAGE_SYNC);
-      syncProtocol.readSyncMessage(dec, reply, this.options.doc, REMOTE_YJS_ORIGIN);
-      if (encoding.length(reply) > 1) {
-        this.sendBinary(encoding.toUint8Array(reply), 'sync');
+    try {
+      const dec = decoding.createDecoder(frame);
+      const msgType = decoding.readVarUint(dec);
+      if (msgType === MESSAGE_SYNC) {
+        this.emitWire('in', 'sync', frame.byteLength);
+        const reply = encoding.createEncoder();
+        encoding.writeVarUint(reply, MESSAGE_SYNC);
+        syncProtocol.readSyncMessage(dec, reply, this.options.doc, REMOTE_YJS_ORIGIN);
+        if (encoding.length(reply) > 1) {
+          this.sendBinary(encoding.toUint8Array(reply), 'sync');
+        }
+      } else if (msgType === MESSAGE_AWARENESS) {
+        this.emitWire('in', 'awareness', frame.byteLength);
+        awarenessProtocol.applyAwarenessUpdate(
+          this.options.awareness,
+          decoding.readVarUint8Array(dec),
+          REMOTE_YJS_ORIGIN,
+        );
       }
-    } else if (msgType === MESSAGE_AWARENESS) {
-      this.emitWire('in', 'awareness', frame.byteLength);
-      awarenessProtocol.applyAwarenessUpdate(
-        this.options.awareness,
-        decoding.readVarUint8Array(dec),
-        REMOTE_YJS_ORIGIN,
-      );
+    } catch (err) {
+      console.warn('Dropping invalid Yjs frame', err);
     }
   }
 
