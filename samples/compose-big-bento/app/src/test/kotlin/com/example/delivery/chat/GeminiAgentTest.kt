@@ -171,6 +171,28 @@ class GeminiAgentTest {
             assertThat(agent.conversationId).isEqualTo("ok-interaction")
         }
 
+    /** As it does for a rate limit that comes as the HTTP status 429. */
+    @Test
+    fun streamReply_rateLimitErrorEventBeforeText_retries() = runTest {
+        val transport =
+            FakeGeminiTransport(
+                events("""{"event_type": "error", "error": {"code": 429, "message": "Wait"}}"""),
+                events(
+                    """
+                    {"event_type": "error",
+                     "error": {"status": "RESOURCE_EXHAUSTED", "message": "Wait"}}
+                    """
+                ),
+                events(textDelta("Hello")),
+            )
+        val agent = createAgent(transport)
+
+        val chunks = agent.streamReply("Hi").toList()
+
+        assertThat(chunks).containsExactly("Hello")
+        assertThat(transport.requests).hasSize(3)
+    }
+
     @Test
     fun streamReply_highDemandErrorEventAfterText_doesNotRetry() = runTest {
         val highDemandError =

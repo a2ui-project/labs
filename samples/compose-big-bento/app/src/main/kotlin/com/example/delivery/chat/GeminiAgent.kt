@@ -213,10 +213,12 @@ private class ApiError(
 private val RetryableErrorCodes =
     setOf(
         "408",
+        "429",
         "500",
         "502",
         "503",
         "504",
+        "resource_exhausted",
         "unavailable",
         "internal",
         "overloaded",
