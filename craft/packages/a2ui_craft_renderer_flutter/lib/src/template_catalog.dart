@@ -23,7 +23,8 @@ import 'package:flutter/widgets.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
 
 /// Receives an error of the template component [componentId]: an
-/// `ExpansionError`, a `FireError` or a `MissingPrimitiveWidget`.
+/// `ExpansionError`, a `FireError`, a `MissingPrimitiveWidget` or a
+/// `PrimitiveArgumentError`.
 typedef TemplateErrorCallback = void Function(String componentId, Object error);
 
 /// An A2UI v1.0 catalog [id] whose components are the components that

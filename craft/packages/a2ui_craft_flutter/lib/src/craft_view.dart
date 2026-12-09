@@ -35,6 +35,24 @@ class MissingPrimitiveWidget {
       '${node.path.join('.')})';
 }
 
+/// A problem that a primitive found in its arguments (see
+/// [PrimitiveArguments.reportError]), such as a list whose item ids repeat.
+class PrimitiveArgumentError {
+  /// Reports [message] about [node].
+  const PrimitiveArgumentError(this.node, this.message);
+
+  /// The primitive's node.
+  final WidgetNode node;
+
+  /// What is wrong, for authors.
+  final String message;
+
+  @override
+  String toString() =>
+      'PrimitiveArgumentError(${widgetNameString(node.name)} at '
+      '${node.path.isEmpty ? 'the root' : node.path.join('.')}: $message)';
+}
+
 /// Where a [CraftView] takes the media context of its runtime from.
 enum MediaSource {
   /// The space the view is given: the maximum width and height of its
@@ -68,10 +86,11 @@ enum MediaSource {
 ///
 /// Firing a handler goes to the runtime; the events it gives go to
 /// [onEvent]. Every error of an expansion, of a builder's output or of a
-/// firing (an [ExpansionError], a [FireError] or a
-/// [MissingPrimitiveWidget]) goes to [onError] after the frame that renders
+/// firing (an [ExpansionError], a [FireError], a [MissingPrimitiveWidget] or
+/// a [PrimitiveArgumentError]) goes to [onError] after the frame that renders
 /// it, unless the view is gone by then. An error found while rendering (in a
-/// builder's output, or a primitive without a widget) is reported once per
+/// builder's output, a primitive without a widget, or a problem a primitive
+/// reports with [PrimitiveArguments.reportError]) is reported once per
 /// expansion of the root, however often it is rebuilt.
 class CraftView extends StatefulWidget {
   /// Creates a view of [runtime].
@@ -349,6 +368,10 @@ class _NodeWidget extends StatelessWidget {
         render: view._render,
         fire: view._fire,
         build: view._buildOutput,
+        report: (String message) => view._reportOnce(
+          'argument ${node.path} $message',
+          PrimitiveArgumentError(node, message),
+        ),
       ),
     );
   }
