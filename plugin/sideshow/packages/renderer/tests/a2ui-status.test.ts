@@ -18,7 +18,7 @@ import {describe, it, expect, beforeEach, afterEach} from 'vitest';
 import {
   SideshowView,
   createProcessor,
-  STATUS_CATALOG_ID,
+  SIDESHOW_CATALOG_ID,
   STATUS_TONES,
   normalizeStatusTone,
   computeProgressSegments,
@@ -152,7 +152,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
             {
               id: 'static_badge',
               component: 'Badge',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               text: 'Awaiting review',
               tone: 'active',
               icon: 'check',
@@ -170,7 +170,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
             {
               id: 'row_badge',
               component: 'Badge',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               text: {'@path': 'status'},
               tone: {'@path': 'tone'},
             },
@@ -254,14 +254,14 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
             {
               id: 'tallied_bar',
               component: 'ProgressBar',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               items: {'@path': '/items'},
               label: 'Phase 2 CLs',
             },
             {
               id: 'indeterminate_bar',
               component: 'ProgressBar',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               indeterminate: true,
               summary: 'Running TAP...',
             },
@@ -344,7 +344,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
             {
               id: 'status_badge',
               component: 'Badge',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               text: {'@path': '/statusText'},
               tone: 'active',
               pulse: true,
@@ -352,7 +352,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
             {
               id: 'stack_bar',
               component: 'ProgressBar',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               items: {'@path': '/items'},
             },
           ],
@@ -415,7 +415,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
             {
               id: 'root',
               component: 'Collapsible',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               title: 'Merged PRs',
               summary: '2 merged',
               badge: 'header_badge',
@@ -425,7 +425,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
             {
               id: 'header_badge',
               component: 'Badge',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               text: '100%',
               tone: 'success',
             },
@@ -484,7 +484,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
             {
               id: 'root',
               component: 'Collapsible',
-              catalogId: STATUS_CATALOG_ID,
+              catalogId: SIDESHOW_CATALOG_ID,
               title: 'Literal Open Section',
               child: 'inner_text',
               open: true,
@@ -577,7 +577,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
               {
                 id: 'row_bar',
                 component: 'ProgressBar',
-                catalogId: STATUS_CATALOG_ID,
+                catalogId: SIDESHOW_CATALOG_ID,
                 value: 9,
                 max: 10,
                 weight: 2,
@@ -585,7 +585,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
               {
                 id: 'row_badge',
                 component: 'Badge',
-                catalogId: STATUS_CATALOG_ID,
+                catalogId: SIDESHOW_CATALOG_ID,
                 text: '9/10',
                 tone: 'success',
                 weight: 1,
@@ -593,7 +593,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
               {
                 id: 'row_collapsible',
                 component: 'Collapsible',
-                catalogId: STATUS_CATALOG_ID,
+                catalogId: SIDESHOW_CATALOG_ID,
                 title: 'Rationale',
                 child: 'rationale_text',
               },
@@ -606,14 +606,14 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
               {
                 id: 'column_bar',
                 component: 'ProgressBar',
-                catalogId: STATUS_CATALOG_ID,
+                catalogId: SIDESHOW_CATALOG_ID,
                 value: 1,
                 max: 2,
               },
               {
                 id: 'column_collapsible',
                 component: 'Collapsible',
-                catalogId: STATUS_CATALOG_ID,
+                catalogId: SIDESHOW_CATALOG_ID,
                 title: 'Details',
                 child: 'rationale_text',
               },
@@ -750,7 +750,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
               {
                 id: 'opt_badge',
                 component: 'Badge',
-                catalogId: STATUS_CATALOG_ID,
+                catalogId: SIDESHOW_CATALOG_ID,
                 text: {'@path': '/badgeText'},
               },
               {
@@ -763,7 +763,7 @@ describe('status catalog Web Components (<a2ui-badge>, <a2ui-progress-bar>, <a2u
               {
                 id: 'opt_trace',
                 component: 'Collapsible',
-                catalogId: STATUS_CATALOG_ID,
+                catalogId: SIDESHOW_CATALOG_ID,
                 title: {'@path': '/traceTitle'},
                 child: 'opt_trace_body',
               },

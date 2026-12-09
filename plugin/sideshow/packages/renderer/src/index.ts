@@ -43,6 +43,7 @@ export {
   type SurfaceChangedDetail,
   type SurfaceSubmissionChangedDetail,
   type SurfaceDismissedDetail,
+  type LayoutChangedDetail,
   type A2uiLinkClickDetail,
 } from './sideshow-view.js';
 export {openLink, type LinkRouterDeps, type LinkRouteResult} from './link-router.js';
@@ -104,6 +105,7 @@ export {
   TABLE_COLUMN_KINDS,
   normalizeTableColumns,
   normalizeTableRows,
+  filterTableRows,
   sortTableRows,
   tableSortValue,
   type TableColumn,
@@ -135,7 +137,7 @@ export {
   type ChoiceCardsResolvedProps,
 } from './a2ui-choice-cards.js';
 export {
-  STATUS_CATALOG_ID,
+  SIDESHOW_CATALOG_ID,
   DynamicStatusToneSchema,
   ProgressSegmentSchema,
   DynamicProgressSegmentListSchema,
@@ -147,21 +149,68 @@ export {
   DynamicStepperStepListSchema,
   ChoiceCardOptionSchema,
   DynamicChoiceCardListSchema,
+  DiffLineSchema,
+  DiffHunkSchema,
+  DynamicDiffHunkListSchema,
+  LogEntrySchema,
+  DynamicLogEntryListSchema,
+  TreeNodeSchema,
+  DynamicTreeNodeListSchema,
+  KeyValueItemSchema,
+  DynamicKeyValueListSchema,
   BadgeApi,
   ProgressBarApi,
   CollapsibleApi,
   TableApi,
   StepperApi,
   ChoiceCardsApi,
+  CodeDiffApi,
+  CodeBlockApi,
+  LogViewerApi,
+  TreeViewApi,
+  KeyValueListApi,
+  FilterBarApi,
   A2uiBadge,
   A2uiProgressBar,
   A2uiCollapsible,
   A2uiTable,
   A2uiStepper,
   A2uiChoiceCards,
-  statusCatalog,
-  statusSchemaCatalog,
-} from './status-catalog.js';
+  A2uiCodeDiff,
+  A2uiCodeBlock,
+  A2uiLogViewer,
+  A2uiTreeView,
+  A2uiKeyValueList,
+  A2uiFilterBar,
+  sideshowCatalog,
+  sideshowSchemaCatalog,
+} from './sideshow-catalog.js';
+export {
+  A2uiCodeDiffElement,
+  parseUnifiedDiff,
+  type DiffLine,
+  type DiffHunk,
+  type CodeDiffResolvedProps,
+} from './a2ui-code-diff.js';
+export {
+  A2uiCodeBlockElement,
+  copyTextWithFallback,
+  type CodeBlockResolvedProps,
+} from './a2ui-code-block.js';
+export {
+  A2uiLogViewerElement,
+  filterLogEntries,
+  type LogEntry,
+  type LogViewerResolvedProps,
+} from './a2ui-log-viewer.js';
+export {A2uiTreeViewElement, type TreeNode, type TreeViewResolvedProps} from './a2ui-tree-view.js';
+export {
+  A2uiKeyValueListElement,
+  clampKeyValueColumns,
+  type KeyValueItem,
+  type KeyValueListResolvedProps,
+} from './a2ui-key-value-list.js';
+export {A2uiFilterBarElement, type FilterBarResolvedProps} from './a2ui-filter-bar.js';
 export {
   type ChartVariant,
   type ChartScatterPoint,

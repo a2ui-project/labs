@@ -115,7 +115,13 @@ export function handleWsStream(
   // 2. Send the complete current set of surfaces.
   try {
     const lines = storeReader.snapshot(conversationId);
-    sendIfOpen(ws, formatWsEvent({type: 'snapshot', lines}));
+    const layout = storeReader.readLayout(conversationId);
+    sendIfOpen(
+      ws,
+      formatWsEvent(
+        layout !== undefined ? {type: 'snapshot', lines, layout} : {type: 'snapshot', lines},
+      ),
+    );
     known = knownFromLines(lines);
   } catch (err) {
     // The next tick's diff sends every surface, because `known` is still empty.

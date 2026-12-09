@@ -31,6 +31,7 @@ import {handleWsStream} from './ws-route.js';
 import {handlePreload} from './preload-route.js';
 import {handleSendMessage, ExecFileFn} from './send-message-route.js';
 import {handleSurfaceDelete} from './surfaces-route.js';
+import {handleLayoutUpdate} from './layout-route.js';
 import {currentBuildId, serveStaticFile} from './static-files.js';
 
 /** Injectable dependencies for `createSidecarServer`. */
@@ -272,6 +273,16 @@ const PROTECTED_ROUTES: ProtectedRoute[] = [
     path: '/api/surfaces/delete',
     handle: (req, res, _url, ctx) =>
       handleSurfaceDelete(req, res, {
+        dataDir: ctx.env.dataDir,
+        store: ctx.surfaceStore,
+      }),
+  },
+  // Pane surface layout persistence
+  {
+    method: 'POST',
+    path: '/api/layout',
+    handle: (req, res, _url, ctx) =>
+      handleLayoutUpdate(req, res, {
         dataDir: ctx.env.dataDir,
         store: ctx.surfaceStore,
       }),

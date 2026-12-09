@@ -15,9 +15,11 @@
  */
 
 import {injectHostTheme} from '@sideshow/theme';
+import {type PaneLayout, type PaneViewMode} from '@sideshow/protocol';
 import {
   LineApplier,
   SideshowView,
+  type LayoutChangedDetail,
   type SurfaceDismissedDetail,
   type A2uiLinkClickDetail,
   openLink,
@@ -139,6 +141,89 @@ async function deleteSurfaceOnDisk(
     console.warn(`[main] Deleting surface ${surfaceId} failed:`, err);
     return false;
   }
+}
+
+/** Single-flight coalescing reporter for persisting `PaneLayout` via `POST /api/layout`. */
+interface LayoutReporter {
+  save: (layout: PaneLayout) => void;
+  flush: () => void;
+  isDirty: () => boolean;
+}
+
+async function postLayout(
+  conversationId: string,
+  layout: PaneLayout,
+  token: string | undefined,
+  fetchImpl: typeof fetch,
+  keepalive: boolean,
+): Promise<boolean> {
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (token) headers['X-Sidecar-Token'] = token;
+    const resp = await fetchImpl('./api/layout', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({conversationId, layout}),
+      ...(keepalive ? {keepalive: true} : {}),
+    });
+    if (!resp.ok) {
+      console.warn(`[main] Saving layout failed: HTTP ${resp.status}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[main] Saving layout failed:', err);
+    return false;
+  }
+}
+
+/**
+ * Serializes `POST /api/layout` writes with true single-flight coalescing so
+ * at most one request is in flight at a time, preventing non-FIFO lock inversion.
+ */
+function createLayoutReporter(
+  conversationId: string | null,
+  token: string | undefined,
+  fetchImpl?: typeof fetch,
+): LayoutReporter {
+  let inFlight = false;
+  let dirty = false;
+  let latest: PaneLayout | undefined;
+  let pending: PaneLayout | undefined;
+
+  const drain = () => {
+    if (!conversationId || !fetchImpl || inFlight || !pending) return;
+    const next = pending;
+    pending = undefined;
+    inFlight = true;
+    void postLayout(conversationId, next, token, fetchImpl, false).then(ok => {
+      inFlight = false;
+      if (!ok) {
+        showToast('Could not save layout', true);
+      } else if (!pending) {
+        dirty = false;
+      }
+      if (pending) drain();
+    });
+  };
+
+  return {
+    save: layout => {
+      latest = layout;
+      pending = layout;
+      dirty = true;
+      drain();
+    },
+    flush: () => {
+      if (!dirty || !latest || !conversationId || !fetchImpl) return;
+      const toSend = pending ?? latest;
+      pending = undefined;
+      void postLayout(conversationId, toSend, token, fetchImpl, true);
+    },
+    isDirty: () => dirty || inFlight,
+  };
 }
 
 function closeAuxPane(): void {
@@ -437,14 +522,40 @@ function paneTemplate(conversationId: string | null): string {
           ${conversationId ? `(${conversationId})` : ''}
         </span>
       </div>
-      <div id="status-badge" style="
-        font-size: 11px;
-        padding: 2px 8px;
-        border-radius: 12px;
-        background: #f1f8ff;
-        color: #0366d6;
-      ">
-        Connecting...
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <div
+          id="view-mode-toggle"
+          role="group"
+          aria-label="Surface view mode"
+          style="
+            display: none;
+            align-items: center;
+            border: 1px solid var(--a2ui-color-border, #d0d7de);
+            border-radius: 6px;
+            overflow: hidden;
+            font-size: 11px;
+          "
+        >
+          <button
+            type="button"
+            data-view-mode="stack"
+            style="border: none; padding: 2px 8px; cursor: pointer; background: transparent; color: inherit; font-size: 11px;"
+          >Stack</button>
+          <button
+            type="button"
+            data-view-mode="tabs"
+            style="border: none; border-left: 1px solid var(--a2ui-color-border, #d0d7de); padding: 2px 8px; cursor: pointer; background: transparent; color: inherit; font-size: 11px;"
+          >Tabs</button>
+        </div>
+        <div id="status-badge" style="
+          font-size: 11px;
+          padding: 2px 8px;
+          border-radius: 12px;
+          background: #f1f8ff;
+          color: #0366d6;
+        ">
+          Connecting...
+        </div>
       </div>
     </header>
     <div id="error-banner" style="
@@ -491,34 +602,55 @@ function wireLinkClicks(paneView: SideshowView): void {
 type DeleteOnDisk = (surfaceId: string, reason: SurfaceDeleteReason) => Promise<boolean>;
 
 /**
- * Retires a surface when the user presses its ✕: hides it at once, deletes its
- * store file, and then tells the agent with a `dismiss_surface` action.
+ * Retires a surface quietly when the user presses its ✕: hides it at once and
+ * deletes its store file without sending a message to the agent.
  */
-function wireSurfaceDismissal(
-  paneView: SideshowView,
-  actionSender: ActionSender,
-  deleteOnDisk: DeleteOnDisk,
-): void {
+function wireSurfaceDismissal(paneView: SideshowView, deleteOnDisk: DeleteOnDisk): void {
   paneView.addEventListener('surface-dismissed', (evt: Event) => {
     const surfaceId = (evt as CustomEvent<SurfaceDismissedDetail>).detail?.surfaceId;
     if (!surfaceId) return;
     if (!paneView.isSurfaceDismissed(surfaceId)) {
       paneView.dismissSurface(surfaceId);
     }
-    void deleteOnDisk(surfaceId, 'dismissed')
-      .then(() =>
-        actionSender.sendAction({
-          name: 'dismiss_surface',
-          surfaceId,
-          sourceComponentId: 'surface-close-btn',
-          timestamp: new Date().toISOString(),
-          context: {label: 'Dismissed'},
-        }),
-      )
-      .catch(err => {
-        console.error('[main] dismiss sendAction failed:', err);
-      });
+    void deleteOnDisk(surfaceId, 'dismissed');
   });
+}
+
+function wireViewModeToggle(
+  toggle: HTMLElement,
+  paneView: SideshowView,
+  layoutReporter: LayoutReporter,
+): () => void {
+  const buttons = Array.from(toggle.querySelectorAll<HTMLButtonElement>('button[data-view-mode]'));
+  const sync = () => {
+    const visible = paneView.getVisibleSurfaceCount() >= 2;
+    toggle.style.display = visible ? 'inline-flex' : 'none';
+    const mode = paneView.layout.viewMode;
+    for (const btn of buttons) {
+      const active = btn.dataset.viewMode === mode;
+      btn.setAttribute('aria-pressed', String(active));
+      btn.style.background = active
+        ? 'var(--a2ui-color-secondary, rgba(175, 184, 193, 0.25))'
+        : 'transparent';
+      btn.style.fontWeight = active ? '600' : '400';
+    }
+  };
+  for (const btn of buttons) {
+    btn.addEventListener('click', () => {
+      const nextMode = btn.dataset.viewMode as PaneViewMode;
+      if (paneView.layout.viewMode === nextMode) return;
+      const nextLayout: PaneLayout = {
+        ...paneView.layout,
+        viewMode: nextMode,
+        updatedAt: new Date().toISOString(),
+      };
+      paneView.layout = nextLayout;
+      layoutReporter.save(nextLayout);
+      sync();
+    });
+  }
+  sync();
+  return sync;
 }
 
 /**
@@ -527,44 +659,58 @@ function wireSurfaceDismissal(
  * surface's store file. A failed send keeps the surface; `ActionSender` has
  * already shown the error toast.
  */
+function handleDeliveredAction(
+  paneView: SideshowView,
+  deleteOnDisk: DeleteOnDisk,
+  isOneShot: boolean,
+  surfaceId: string | undefined,
+): void {
+  if (isOneShot) {
+    if (surfaceId) {
+      paneView.dismissSurface(surfaceId);
+      void deleteOnDisk(surfaceId, 'submitted');
+    }
+    if (paneView.getVisibleSurfaceCount() === 0) {
+      closeAuxPane();
+    }
+  }
+  showToast('Submitted to agent', false);
+}
+
+function rollbackIfIdleAction(
+  paneView: SideshowView,
+  actionSender: ActionSender,
+  isOneShot: boolean,
+  surfaceId: string | undefined,
+  sourceId: string | undefined,
+): void {
+  if (!isOneShot || !surfaceId) return;
+  if (sourceId && actionSender.isPending(sourceId)) return;
+  paneView.clearSubmittedState(surfaceId);
+}
+
 function createActionHandler(
   paneView: SideshowView,
   actionSender: ActionSender,
   deleteOnDisk: DeleteOnDisk,
 ): NonNullable<InitOptions['onAction']> {
-  const onSent = (isOneShot: boolean, surfaceId: string | undefined) => {
-    if (isOneShot) {
-      if (surfaceId) {
-        paneView.dismissSurface(surfaceId);
-        void deleteOnDisk(surfaceId, 'submitted');
-      }
-      closeAuxPane();
-    }
-    showToast('Submitted to agent', false);
-  };
-
   return (action: any, dataModel?: Record<string, unknown>) => {
     const surfaceId = typeof action?.surfaceId === 'string' ? action.surfaceId : undefined;
     if (surfaceId && paneView.isSurfaceDismissed(surfaceId)) return;
     const sourceId =
       typeof action?.sourceComponentId === 'string' ? action.sourceComponentId : undefined;
     const isOneShot = action?.oneShot !== false;
-    const rollbackIfIdle = () => {
-      if (isOneShot && surfaceId && !(sourceId && actionSender.isPending(sourceId))) {
-        paneView.clearSubmittedState(surfaceId);
-      }
-    };
     actionSender
       .sendAction(action, dataModel)
       .then(sent => {
         if (sent) {
-          onSent(isOneShot, surfaceId);
+          handleDeliveredAction(paneView, deleteOnDisk, isOneShot, surfaceId);
         } else {
-          rollbackIfIdle();
+          rollbackIfIdleAction(paneView, actionSender, isOneShot, surfaceId, sourceId);
         }
       })
       .catch(err => {
-        rollbackIfIdle();
+        rollbackIfIdleAction(paneView, actionSender, isOneShot, surfaceId, sourceId);
         console.error('[main] sendAction failed:', err);
       });
   };
@@ -579,6 +725,8 @@ interface StreamWiring {
   applier: LineApplier;
   updateStatus: (status: ConnectionStatus) => void;
   updateErrors: () => void;
+  onLayout?: (layout: PaneLayout) => void;
+  onPageHide?: () => void;
 }
 
 /** Controls status badge repaints around a stream paused because the pane was hidden. */
@@ -672,9 +820,14 @@ function applyVisibilityToStream(
 }
 
 /** Closes the stream when the page is unloaded or frozen and reopens it from the back/forward cache. */
-function wirePageLifecycle(client: StreamClient, visibilityTracker: VisibilityTracker): void {
+function wirePageLifecycle(
+  client: StreamClient,
+  visibilityTracker: VisibilityTracker,
+  onPageHide?: () => void,
+): void {
   if (typeof window === 'undefined') return;
   window.addEventListener('pagehide', () => {
+    onPageHide?.();
     client.disconnect();
   });
   window.addEventListener('pageshow', (evt: PageTransitionEvent) => {
@@ -694,6 +847,8 @@ function connectStream(options: InitOptions, wiring: StreamWiring): StreamClient
     applier,
     updateStatus,
     updateErrors,
+    onLayout,
+    onPageHide,
   } = wiring;
   const badge = createResumeBadgeGate(updateStatus);
 
@@ -704,6 +859,7 @@ function connectStream(options: InitOptions, wiring: StreamWiring): StreamClient
     wsBaseUrl,
     refreshWsBaseUrl,
     applier,
+    onLayout,
     eventSourceFactory: options.eventSourceFactory,
     webSocketFactory: options.webSocketFactory,
     onStatusChange: status => {
@@ -735,7 +891,7 @@ function connectStream(options: InitOptions, wiring: StreamWiring): StreamClient
     applyVisibilityToStream(client, badge, visible),
   );
 
-  wirePageLifecycle(client, visibilityTracker);
+  wirePageLifecycle(client, visibilityTracker, onPageHide);
 
   // A pane mounted hidden holds no connection until it is first shown.
   if (visibilityTracker.isVisible()) {
@@ -768,14 +924,27 @@ export async function initPaneApp(options: InitOptions = {}): Promise<PaneAppIns
   appContainer.innerHTML = paneTemplate(conversationId);
 
   const statusBadge = appContainer.querySelector('#status-badge') as HTMLElement;
+  const viewModeToggle = appContainer.querySelector('#view-mode-toggle') as HTMLElement;
   const errorBanner = appContainer.querySelector('#error-banner') as HTMLElement;
   const errorMessage = appContainer.querySelector('#error-message') as HTMLElement;
   const dismissBtn = appContainer.querySelector('#dismiss-error') as HTMLButtonElement;
   const paneView = appContainer.querySelector('#sideshow-view') as SideshowView;
   paneView.dismissibleSurfaces = true;
+  paneView.manageableSurfaces = true;
 
   const updateStatus = (status: ConnectionStatus) => applyStatusBadge(statusBadge, status);
   const updateErrors = () => applyErrorBanner(errorBanner, errorMessage, applier.getErrors());
+  const layoutReporter = createLayoutReporter(conversationId, token, fetchImpl);
+  const syncViewModeToggle = wireViewModeToggle(viewModeToggle, paneView, layoutReporter);
+
+  paneView.addEventListener('layout-changed', (evt: Event) => {
+    const next = (evt as CustomEvent<LayoutChangedDetail>).detail?.layout;
+    if (!next) return;
+    layoutReporter.save(next);
+    syncViewModeToggle();
+  });
+  paneView.addEventListener('surface-changed', () => syncViewModeToggle());
+  paneView.addEventListener('surface-submission-changed', () => syncViewModeToggle());
 
   dismissBtn.addEventListener('click', () => {
     applier.clearErrors();
@@ -797,7 +966,7 @@ export async function initPaneApp(options: InitOptions = {}): Promise<PaneAppIns
       : Promise.resolve(false);
 
   wireLinkClicks(paneView);
-  wireSurfaceDismissal(paneView, actionSender, deleteOnDisk);
+  wireSurfaceDismissal(paneView, deleteOnDisk);
 
   const onAction = options.onAction ?? createActionHandler(paneView, actionSender, deleteOnDisk);
   const applier = new LineApplier(undefined, onAction);
@@ -811,9 +980,13 @@ export async function initPaneApp(options: InitOptions = {}): Promise<PaneAppIns
       Array.from(applier.getFailedSurfaces(), ([id, failure]) => [id, failure.error]),
     );
   };
-  applier.onApplied(() => {
+  applier.onApplied(updatedIds => {
+    for (const id of updatedIds) {
+      paneView.markSurfaceUpdated(id);
+    }
     syncFailedSurfaces();
     updateErrors();
+    syncViewModeToggle();
   });
 
   applier.onReset(newProcessor => {
@@ -821,6 +994,7 @@ export async function initPaneApp(options: InitOptions = {}): Promise<PaneAppIns
     paneView.processor = newProcessor;
     syncFailedSurfaces();
     updateErrors();
+    syncViewModeToggle();
   });
 
   if (!conversationId) {
@@ -846,6 +1020,14 @@ export async function initPaneApp(options: InitOptions = {}): Promise<PaneAppIns
     applier,
     updateStatus,
     updateErrors,
+    onLayout: layout => {
+      if (layoutReporter.isDirty()) return;
+      paneView.layout = layout;
+      syncViewModeToggle();
+    },
+    onPageHide: () => {
+      layoutReporter.flush();
+    },
   });
 
   return {applier, client, actionSender, updateStatus, updateErrors};

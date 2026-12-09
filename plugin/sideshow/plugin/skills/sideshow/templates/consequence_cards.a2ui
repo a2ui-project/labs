@@ -1,11 +1,12 @@
 // @sideshow id=consequence_cards surface=either
 // @summary Architectural fork: stacked full-width consequence cards (title, optional semantic badge, Markdown impact bullets, and tradeoff caption) above an optional blast-radius collapsible, a multi-select chip row (so options can combine freely or defer), notes, and a submit button.
-// @data /question /options[] {title,badge,tone,impact,tradeoff} /traceTitle /traceSummary /trace /choice /notes /submitLabel
+// @data /question /options[] {title,badge,tone,impact,tradeoff} /choiceOptions[] {value,label,description,badge,tone,quiet} /traceTitle /traceSummary /trace /choice /notes /submitLabel
 // @action submit_alignment
 // @customize choice_picker submit_btn
 
 $/question = "**Context**: which strategy should we use?"
 $/options = []
+$/choiceOptions = [{value: "a", label: "Option A", badge: "Recommended", tone: "success"}, {value: "b", label: "Option B"}, {value: "defer", label: "Defer", quiet: true}]
 $/traceTitle = ""
 $/traceSummary = ""
 $/trace = ""
@@ -26,7 +27,7 @@ option_impact = Text($impact)
 option_tradeoff = Text($tradeoff, "caption")
 fork_trace = Collapsible($/traceTitle, fork_trace_body, $/traceSummary)
 fork_trace_body = Text($/trace, "caption")
-choice_picker = ChoicePicker("Select one or more options (combine freely)", "multipleSelection", [{label: "(Recommended) Option A", value: "a"}, {label: "Option B", value: "b"}, {label: "Defer", value: "defer"}], $/choice, "chips")
+choice_picker = ChoiceCards($/choiceOptions, $/choice, "multipleSelection", "horizontal")
 fork_notes = TextField("Caveats, follow-up questions, or how your selected options combine", $/notes)
 fork_footer = Row([submit_btn], "end", "center")
 submit_btn = Button(Text($/submitLabel), "primary", Event("submit_alignment", {choice: $/choice, notes: $/notes}))

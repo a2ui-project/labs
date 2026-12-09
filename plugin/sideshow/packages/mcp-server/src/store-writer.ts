@@ -17,6 +17,7 @@
 import {existsSync, mkdirSync, rmSync} from 'node:fs';
 import {A2uiServerMessage, StoreLine} from '@sideshow/protocol';
 import {
+  type CommitOptions,
   conversationDir,
   conversationsDir,
   legacyFile,
@@ -69,15 +70,21 @@ export class StoreWriter {
 
   /**
    * Folds messages into the conversation's surface files under the lock and
-   * returns the written lines, one per touched surface.
+   * returns the written lines, one per touched surface (plus any tombstones
+   * emitted by `options.clearUnpinnedExcept`).
    *
    * @throws {FoldError} If a message cannot be folded (for example, an update
    *   to a surface that another writer deleted).
    * @throws {StoreLockError} If the conversation lock cannot be taken.
    * @throws {Error} For an invalid id or a reserved surface id.
    */
-  append(conversationId: string, callId: string, messages: A2uiServerMessage[]): StoreLine[] {
-    return this.store.commit(conversationId, callId, messages);
+  append(
+    conversationId: string,
+    callId: string,
+    messages: A2uiServerMessage[],
+    options?: CommitOptions,
+  ): StoreLine[] {
+    return this.store.commit(conversationId, callId, messages, options);
   }
 
   /** Removes a conversation's surface directory and its legacy and migrated flat files. */

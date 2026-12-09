@@ -143,4 +143,31 @@ describe('WebSocket framing and event parsing', () => {
     expect(() => parseWsEvent(JSON.stringify({type: STREAM_EVENT_LINE, line: {seq: 0}}))).toThrow();
     expect(() => parseWsEvent(JSON.stringify({type: 'ping'}))).toThrow(/Unknown WebSocket event/);
   });
+
+  it('frames and parses optional layout on snapshot events and isolates malformed layouts', () => {
+    const layout = {
+      version: 1 as const,
+      viewMode: 'tabs' as const,
+      activeSurfaceId: 'a',
+      order: ['a'],
+      pinned: ['a'],
+      collapsed: [],
+      updatedAt: '2026-12-08T00:00:00.000Z',
+    };
+    const sse = formatSseEvent({type: STREAM_EVENT_SNAPSHOT, lines: [], layout});
+    expect(sse).toContain('"layout"');
+
+    const wsRaw = formatWsEvent({type: STREAM_EVENT_SNAPSHOT, lines: [], layout});
+    expect(parseWsEvent(wsRaw)).toEqual({type: STREAM_EVENT_SNAPSHOT, lines: [], layout});
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const badLayoutWs = JSON.stringify({
+      type: STREAM_EVENT_SNAPSHOT,
+      lines: [],
+      layout: {version: 2, viewMode: 'grid'},
+    });
+    expect(parseWsEvent(badLayoutWs)).toEqual({type: STREAM_EVENT_SNAPSHOT, lines: []});
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });

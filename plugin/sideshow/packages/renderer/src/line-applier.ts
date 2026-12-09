@@ -33,8 +33,13 @@ export interface LineApplyError {
 /** Callback invoked when the processor is reset with a fresh instance. */
 export type ResetListener = (newProcessor: MessageProcessor<any>) => void;
 
-/** Callback invoked after a batch of lines was applied, reconciled, or the applier was reset. */
-export type AppliedListener = () => void;
+/**
+ * Callback invoked after a batch of lines was applied, reconciled, or the applier was reset.
+ * Receives the set of surface IDs touched by non-stale applied lines (empty on reset).
+ */
+export type AppliedListener = (updatedSurfaceIds: ReadonlySet<string>) => void;
+
+const EMPTY_SURFACE_IDS: ReadonlySet<string> = new Set();
 
 const MAX_ERRORS = 50;
 
@@ -71,7 +76,10 @@ function normalizeMessage(message: unknown): A2uiServerMessage {
   const cs = isRecord(message.createSurface) ? message.createSurface : undefined;
   const inferred = cs && Array.isArray(cs.components) && !cs.catalogId ? '1.0' : 'v0.9';
   const raw = message.version || inferred;
-  return {...message, version: raw === 'v1.0' ? '1.0' : raw} as A2uiServerMessage;
+  return {
+    ...message,
+    version: raw === 'v1.0' ? '1.0' : raw,
+  } as A2uiServerMessage;
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
@@ -207,10 +215,10 @@ export class LineApplier {
     };
   }
 
-  private notifyApplied(): void {
+  private notifyApplied(updatedSurfaceIds: ReadonlySet<string> = EMPTY_SURFACE_IDS): void {
     for (const listener of this.appliedListeners) {
       try {
-        listener();
+        listener(updatedSurfaceIds);
       } catch (err) {
         console.error('[LineApplier] Error in applied listener:', err);
       }
@@ -220,10 +228,11 @@ export class LineApplier {
   /** Applies lines in seq order, skipping lines at or below their surface's recorded seq. */
   apply(lines: StoreLine[]): void {
     if (!Array.isArray(lines) || lines.length === 0) return;
+    const updatedSurfaceIds = new Set<string>();
     for (const line of sortedLines(lines)) {
-      this.applyLine(line);
+      this.applyLine(line, updatedSurfaceIds);
     }
-    this.notifyApplied();
+    this.notifyApplied(updatedSurfaceIds);
   }
 
   /**
@@ -237,11 +246,26 @@ export class LineApplier {
    */
   reconcile(lines: StoreLine[]): void {
     const valid = Array.isArray(lines) ? sortedLines(lines) : [];
-    const live = new Set<string>();
+    const live = this.collectLiveSurfaceIds(valid);
+    this.pruneMissingSurfaces(live);
+    this.forgetSeqsAbove(valid);
+    const updatedSurfaceIds = new Set<string>();
     for (const line of valid) {
+      this.applyLine(line, updatedSurfaceIds);
+    }
+    this.notifyApplied(updatedSurfaceIds);
+  }
+
+  private collectLiveSurfaceIds(lines: readonly StoreLine[]): Set<string> {
+    const live = new Set<string>();
+    for (const line of lines) {
       const sid = isRecord(line.message) ? messageSurfaceId(line.message) : undefined;
       if (sid !== undefined) live.add(sid);
     }
+    return live;
+  }
+
+  private pruneMissingSurfaces(live: ReadonlySet<string>): void {
     for (const sid of Array.from(this.processor.getSurfaces().keys()) as string[]) {
       if (!live.has(sid)) this.removeSurface(sid);
     }
@@ -251,11 +275,6 @@ export class LineApplier {
     for (const sid of Array.from(this.failedSurfaces.keys())) {
       if (!live.has(sid)) this.failedSurfaces.delete(sid);
     }
-    this.forgetSeqsAbove(valid);
-    for (const line of valid) {
-      this.applyLine(line);
-    }
-    this.notifyApplied();
   }
 
   /**
@@ -295,7 +314,7 @@ export class LineApplier {
     this.notifyApplied();
   }
 
-  private applyLine(line: StoreLine): void {
+  private applyLine(line: StoreLine, updatedSurfaceIds?: Set<string>): void {
     let sid = NO_SURFACE_KEY;
     let isCreate = false;
     try {
@@ -307,14 +326,11 @@ export class LineApplier {
         // Tombstone for a surface that never mounted: nothing to delete in the processor.
         this.failedSurfaces.delete(sid);
         this.surfaceSeq.delete(sid);
+        updatedSurfaceIds?.delete(sid);
         return;
       }
       this.dispatch(msg, sid);
-      if (msg.deleteSurface) {
-        this.surfaceSeq.delete(sid);
-      } else {
-        this.surfaceSeq.set(sid, line.seq);
-      }
+      this.recordAppliedLine(sid, line.seq, Boolean(msg.deleteSurface), updatedSurfaceIds);
       this.failedSurfaces.delete(sid);
     } catch (err: any) {
       const error = err?.message || String(err);
@@ -325,6 +341,23 @@ export class LineApplier {
           this.failedSurfaces.set(sid, {seq: line.seq, error});
         }
       }
+    }
+  }
+
+  private recordAppliedLine(
+    sid: string,
+    seq: number,
+    isDelete: boolean,
+    updatedSurfaceIds?: Set<string>,
+  ): void {
+    if (isDelete) {
+      this.surfaceSeq.delete(sid);
+      updatedSurfaceIds?.delete(sid);
+      return;
+    }
+    this.surfaceSeq.set(sid, seq);
+    if (sid !== NO_SURFACE_KEY) {
+      updatedSurfaceIds?.add(sid);
     }
   }
 
@@ -404,7 +437,10 @@ export class LineApplier {
     const version = snapshot.version;
     const messages: unknown[] = [];
     if (Array.isArray(cs.components) && cs.components.length > 0) {
-      messages.push({version, updateComponents: {surfaceId: sid, components: cs.components}});
+      messages.push({
+        version,
+        updateComponents: {surfaceId: sid, components: cs.components},
+      });
     }
     messages.push({
       version,

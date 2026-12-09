@@ -53,7 +53,7 @@
         {
           "id": "overview_status",
           "component": "Badge",
-          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/status/catalog.json",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
           "text": {
             "@path": "/status"
           },

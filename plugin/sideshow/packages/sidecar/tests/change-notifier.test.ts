@@ -75,7 +75,10 @@ describe('ChangeNotifier', () => {
   it('notifies through a SurfaceStore commit', async () => {
     const changed = notifier.waitForChange('conv_commit', 2000);
     new SurfaceStore(tmpDir).commit('conv_commit', 'c1', [
-      {version: '1.0', createSurface: {surfaceId: 'main', catalogId: 'basic'}},
+      {
+        version: '1.0',
+        createSurface: {surfaceId: 'main', catalogId: 'basic'},
+      },
     ]);
     expect(await changed).toBe(true);
   });
@@ -90,6 +93,8 @@ describe('ChangeNotifier', () => {
     expect(conversationIdForPath('conv-1/.lock')).toBeUndefined();
     expect(conversationIdForPath('conv-1/.lock.steal')).toBeUndefined();
     expect(conversationIdForPath('conv-1/.main.tmp-123')).toBeUndefined();
+    expect(conversationIdForPath('conv-1/_layout.json')).toBeUndefined();
+    expect(conversationIdForPath('conv-1/._layout.json.tmp-123')).toBeUndefined();
     expect(conversationIdForPath('not-jsonl.txt')).toBeUndefined();
     expect(conversationIdForPath('../escape')).toBeUndefined();
   });
@@ -100,7 +105,10 @@ describe('ChangeNotifier', () => {
     (polling as any).dirWatcher = null;
     const store = new SurfaceStore(tmpDir);
     store.commit('conv_poll', 'c1', [
-      {version: '1.0', createSurface: {surfaceId: 'main', catalogId: 'basic'}},
+      {
+        version: '1.0',
+        createSurface: {surfaceId: 'main', catalogId: 'basic'},
+      },
     ]);
 
     const cb = vi.fn();
@@ -110,7 +118,9 @@ describe('ChangeNotifier', () => {
     expect(cb).not.toHaveBeenCalled();
 
     store.deleteSurface('conv_poll', 'main', 'call_pane_dismissed_1');
-    await vi.waitFor(() => expect(cb).toHaveBeenCalledTimes(1), {timeout: 1000});
+    await vi.waitFor(() => expect(cb).toHaveBeenCalledTimes(1), {
+      timeout: 1000,
+    });
 
     unsubscribe();
     polling.close();
