@@ -33,7 +33,7 @@ The sample is for demonstration only, and is not meant for production use. It ca
 1. The Gemini API, with your API key: the agent is a Gemini model. Use of the Gemini API is subject to the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms).
 2. The Wikipedia API: the agent refers to a Wikipedia article instead of an image URL, and the app looks up and loads the lead photo of that article. Use of Wikipedia is subject to the Wikimedia Foundation [Terms of Use](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use).
 
-The app also loads images, video and audio from other URLs, if the agent's reply has them.
+The app also loads images, video and audio from other HTTPS URLs, if the agent's reply has them.
 
 ## Prerequisites
 

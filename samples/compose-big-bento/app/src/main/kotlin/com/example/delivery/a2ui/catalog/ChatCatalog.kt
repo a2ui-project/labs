@@ -93,7 +93,7 @@ fun createCatalog(context: Context): A2uiCatalog {
 
 /**
  * Loads images with Coil, the image loading library that the app already uses. For the URL of a
- * Wikipedia article, it loads the article's lead photo.
+ * Wikipedia article, it loads the article's lead photo. It only loads HTTPS URLs.
  */
 internal object CoilA2uiImageRenderer : A2uiImageRenderer {
     @Composable
@@ -108,12 +108,13 @@ internal object CoilA2uiImageRenderer : A2uiImageRenderer {
             produceState<String?>(initialValue = null, url) {
                     value =
                         try {
-                            WikipediaPhotos.find(url)
+                            WikipediaPhotos.find(url).also { require(isHttpsUrl(it)) { NotHttps } }
                         } catch (e: IOException) {
                             onError(e)
                             null
                         } catch (e: IllegalArgumentException) {
-                            // The agent's link has a stray percent sign, or the answer isn't JSON.
+                            // The agent's link has a stray percent sign or isn't an HTTPS URL, or
+                            // the answer isn't JSON.
                             onError(e)
                             null
                         }
@@ -237,6 +238,8 @@ private object Media3A2uiAudioPlayerRenderer : A2uiAudioPlayerRenderer {
  * Remembers a Media3 ExoPlayer that's ready to play [url], and passes its playback errors to
  * [onError]. As Media3 recommends, the player only exists while the app is started, so that it
  * doesn't hold on to the decoders in the background, and playback resumes where it left off.
+ *
+ * There's no player for a [url] that isn't an HTTPS URL: [onError] gets an error instead.
  */
 @Composable
 private fun rememberMediaPlayer(url: String, onError: (throwable: Throwable?) -> Unit): Player? {
@@ -244,6 +247,10 @@ private fun rememberMediaPlayer(url: String, onError: (throwable: Throwable?) ->
     val currentOnError by rememberUpdatedState(onError)
     var player by remember { mutableStateOf<Player?>(null) }
     var position by rememberSaveable(url) { mutableLongStateOf(0L) }
+    if (!isHttpsUrl(url)) {
+        LaunchedEffect(url) { currentOnError(IllegalArgumentException(NotHttps)) }
+        return null
+    }
     LifecycleStartEffect(url) {
         val exoPlayer =
             ExoPlayer.Builder(context)
@@ -267,3 +274,11 @@ private fun rememberMediaPlayer(url: String, onError: (throwable: Throwable?) ->
     }
     return player
 }
+
+/**
+ * Whether the app loads media from [url]: only from an HTTPS URL. Coil and Media3 also load
+ * `file://` and `content://` URLs, with which a reply of the agent could read what's on the device.
+ */
+private fun isHttpsUrl(url: String): Boolean = url.startsWith("https://", ignoreCase = true)
+
+private const val NotHttps = "Only HTTPS URLs are loaded"

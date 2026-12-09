@@ -56,7 +56,8 @@ class DeliveryApplicationTest {
     /** The article may have another photo by now, so the next run looks it up again. */
     @Test
     fun photoThatFailsToLoad_isForgotten_alsoInTheFile() = runComposeUiTest {
-        val missingPhoto = "file://" + File(application.cacheDir, "no-such-photo.jpg").absolutePath
+        // Fails to load without a network: nothing answers on this port of the test's machine.
+        val missingPhoto = "https://127.0.0.1:1/no-such-photo.jpg"
         lookupsFile.writeText("""{"$Article":"$missingPhoto"}""")
         application.onCreate()
         val errors = mutableListOf<Throwable?>()
