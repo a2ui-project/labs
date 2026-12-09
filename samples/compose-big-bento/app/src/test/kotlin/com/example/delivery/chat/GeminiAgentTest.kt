@@ -187,6 +187,28 @@ class GeminiAgentTest {
     }
 
     @Test
+    fun streamReply_afterAReplyThatFailedMidway_continuesFromTheLastCompleteReply() = runTest {
+        val error = """{"event_type": "error", "error": {"message": "Internal error"}}"""
+        val transport =
+            FakeGeminiTransport(
+                events(interactionCreated("interaction-1"), textDelta("Hello")),
+                events(interactionCreated("failed-interaction"), textDelta("Your order"), error),
+                events(interactionCreated("interaction-3"), textDelta("Your order is due")),
+            )
+        val agent = createAgent(transport)
+
+        agent.streamReply("Hi").collect()
+        assertFailsWith<GeminiApiException> { agent.streamReply("Where's my order?").collect() }
+        agent.streamReply("Where's my order?").collect()
+
+        val previousInteractionIds =
+            transport.requests.map { it.body["previous_interaction_id"]?.jsonPrimitive?.content }
+        assertThat(previousInteractionIds)
+            .containsExactly(null, "interaction-1", "interaction-1")
+            .inOrder()
+    }
+
+    @Test
     fun streamReply_badRequest_failsWithoutRetrying() = runTest {
         val transport = FakeGeminiTransport(httpError(400))
         val agent = createAgent(transport)

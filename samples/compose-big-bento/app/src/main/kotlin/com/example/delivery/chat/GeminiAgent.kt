@@ -56,8 +56,8 @@ class GeminiAgent(
 ) {
 
     /**
-     * The ID of the conversation with the agent: the ID of the last interaction, which the next
-     * message continues. It's null before the first message.
+     * The ID of the conversation with the agent: the ID of the last interaction that completed,
+     * which the next message continues. It's null before the first reply.
      */
     var conversationId: String? = null
 
@@ -93,10 +93,7 @@ class GeminiAgent(
                         )
                         .mapNotNull(::parseEvent)
                         .collect { event ->
-                            event.interaction?.id?.let { id ->
-                                newConversationId = id
-                                if (hasEmittedText) conversationId = id
-                            }
+                            event.interaction?.id?.let { newConversationId = it }
                             event.error?.let { error ->
                                 throw GeminiApiException(
                                     message = error.message ?: "Gemini request failed",
@@ -105,14 +102,12 @@ class GeminiAgent(
                             }
                             if (event.delta?.type == "text") {
                                 event.delta.text?.let { text ->
-                                    if (!hasEmittedText) {
-                                        hasEmittedText = true
-                                        newConversationId?.let { conversationId = it }
-                                    }
+                                    hasEmittedText = true
                                     emit(text)
                                 }
                             }
                         }
+                    // Only now: a reply that failed midway isn't one to continue from.
                     newConversationId?.let { conversationId = it }
                 } catch (e: GeminiApiException) {
                     // Once text has reached the caller, retrying would repeat the start of the reply.
