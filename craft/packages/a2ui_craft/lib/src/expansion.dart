@@ -165,6 +165,18 @@ sealed class HandlerValue {
   const HandlerValue();
 }
 
+/// A handler's payload that reads `event.<parts>`: it is evaluated when the
+/// handler fires, with the event's arguments (see the `craft_runtime`
+/// blueprint, requirement 14).
+final class FireTimeValue {
+  /// Creates a payload; [closure] is opaque to everything but the runtime
+  /// that created it.
+  const FireTimeValue(this.closure);
+
+  /// The payload and the scope it was written in.
+  final Object closure;
+}
+
 /// `event N {...}`: emits the event [name] to the host.
 final class EventValue extends HandlerValue {
   /// Creates an event handler.
@@ -173,8 +185,9 @@ final class EventValue extends HandlerValue {
   /// The event's name.
   final String name;
 
-  /// The event's own arguments.
-  final Map<String, Object> arguments;
+  /// The event's own arguments: a map of values, or a [FireTimeValue] that
+  /// gives one.
+  final Object arguments;
 }
 
 /// `set state.p = v`: sets the state of [owner] at [parts] to [value].
@@ -188,7 +201,8 @@ final class SetStateValue extends HandlerValue {
   /// The path into the state.
   final List<Object> parts;
 
-  /// The value, computed when the handler was expanded.
+  /// The value, computed when the handler was expanded, or a
+  /// [FireTimeValue].
   final Object value;
 }
 
@@ -200,8 +214,9 @@ final class HandlerCallValue extends HandlerValue {
   /// The handler applied.
   final Object handler;
 
-  /// The arguments, which win over the event's.
-  final Map<String, Object> arguments;
+  /// The arguments, which win over the event's: a map of values, or a
+  /// [FireTimeValue] that gives one.
+  final Object arguments;
 }
 
 /// A handler that the host passes in a template's arguments, identified by
@@ -347,7 +362,7 @@ Object? canonicalExpansionValue(Object value) => switch (value) {
   EventValue() => <String, Object?>{
     r'$': 'event',
     'name': value.name,
-    'args': canonicalValue(value.arguments),
+    'args': _canonicalPayload(value.arguments),
   },
   SetStateValue() => <String, Object?>{
     r'$': 'setState',
@@ -356,12 +371,12 @@ Object? canonicalExpansionValue(Object value) => switch (value) {
       'widget': widgetNameString(value.owner.widget),
     },
     'parts': value.parts,
-    'value': canonicalValue(value.value),
+    'value': _canonicalPayload(value.value),
   },
   HandlerCallValue() => <String, Object?>{
     r'$': 'call',
     'handler': canonicalExpansionValue(value.handler),
-    'args': canonicalValue(value.arguments),
+    'args': _canonicalPayload(value.arguments),
   },
   HostHandler() => <String, Object?>{r'$': 'hostHandler', 'id': value.id},
   List<Object>() => <Object?>[
@@ -373,3 +388,7 @@ Object? canonicalExpansionValue(Object value) => switch (value) {
   },
   _ => canonicalValue(value),
 };
+
+Object? _canonicalPayload(Object payload) => payload is FireTimeValue
+    ? const <String, Object?>{r'$': 'fireTime'}
+    : canonicalValue(payload);

@@ -2285,7 +2285,7 @@
 - name: first_future_core_tag_is_rejected
   action: decode_library
   features: [F-CRAFT-BIN-07]
-  description: "17, the first future core tag."
+  description: "18, the first future core tag."
   hex: |
     fe 43 52 46                          # 0: library signature
     01 00                                # 4: version 1
@@ -2301,12 +2301,12 @@
     04 00 00 00 00 00 00 00 54 65 78 74  # 73:     name "Text"
     01 00 00 00 00 00 00 00              # 85:     1 argument
     04 00 00 00 00 00 00 00 74 65 78 74  # 93:       key "text"
-    17                                   # 105:       tag 17
+    18                                   # 105:       tag 18
   expect:
     error:
       kind: unknownTag
       offset: 105
-      tag: 0x17
+      tag: 0x18
       version: 1
 - name: last_future_core_tag_is_rejected
   action: decode_library
@@ -3230,3 +3230,125 @@
               $: call
               name: A
               args: {}
+
+# event argument references: core tag 17
+
+- name: event_reference_encodes
+  action: encode_library
+  features: [F-CRAFT-BIN-05, F-CRAFT-BIN-09]
+  description: "An event argument reference is written with tag 17 and its part list."
+  source: |
+    widget W { q: "" } = F(on: set state.q = event.value);
+  expect:
+    hex: |
+      fe 43 52 46                    # 0: library signature
+      01 00                          # 4: version 1
+      01 00                          # 6: minimum reader version 1
+      00 00 00 00 00 00 00 00        # 8: 0 imports
+      01 00 00 00 00 00 00 00        # 16: 1 declaration
+      01 00 00 00 00 00 00 00 57     # 24:   name "W"
+      00 00 00 00 00 00 00 00        # 33:   flags 0x0
+      01 00 00 00 00 00 00 00        # 41:   initial state: 1 entry
+      01 00 00 00 00 00 00 00 71     # 49:     key "q"
+      04                             # 58:     string
+      00 00 00 00 00 00 00 00        # 59:     ""
+      09                             # 67:   root: widget call
+      01 00 00 00 00 00 00 00 46     # 68:     name "F"
+      01 00 00 00 00 00 00 00        # 77:     1 argument
+      02 00 00 00 00 00 00 00 6f 6e  # 85:       key "on"
+      11                             # 95:       state setter
+      01 00 00 00 00 00 00 00        # 96:         target: 1 part
+      04                             # 104:          string part
+      01 00 00 00 00 00 00 00 71     # 105:          "q"
+      17                             # 114:        value: event argument reference
+      01 00 00 00 00 00 00 00        # 115:          1 part
+      04                             # 123:          string part
+      05 00 00 00 00 00 00 00        # 124:          "value"
+      76 61 6c 75 65                 # 132
+- name: event_reference_decodes
+  action: decode_library
+  features: [F-CRAFT-BIN-05]
+  description: "Tag 17 with a string and an integer part decodes to an event argument reference."
+  hex: |
+    fe 43 52 46                          # 0: library signature
+    01 00                                # 4: version 1
+    01 00                                # 6: minimum reader version 1
+    00 00 00 00 00 00 00 00              # 8: 0 imports
+    01 00 00 00 00 00 00 00              # 16: 1 declaration
+    01 00 00 00 00 00 00 00 57           # 24:   name "W"
+    00 00 00 00 00 00 00 00              # 33:   flags 0x0
+    00 00 00 00 00 00 00 00              # 41:   no initial state
+    09                                   # 49:   root: widget call
+    01 00 00 00 00 00 00 00 46           # 50:     name "F"
+    01 00 00 00 00 00 00 00              # 59:     1 argument
+    02 00 00 00 00 00 00 00 6f 6e        # 67:       key "on"
+    0e                                   # 77:       event handler
+    01 00 00 00 00 00 00 00 65           # 78:         name "e"
+    01 00 00 00 00 00 00 00              # 87:         1 argument
+    01 00 00 00 00 00 00 00 76           # 95:           key "v"
+    17                                   # 104:          event argument reference
+    02 00 00 00 00 00 00 00              # 105:            2 parts
+    04                                   # 113:            string part
+    05 00 00 00 00 00 00 00              # 114:            "items"
+    69 74 65 6d 73                       # 122
+    02                                   # 127:            integer part
+    01 00 00 00 00 00 00 00              # 128:            1
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: W
+          root:
+            $: call
+            name: F
+            args:
+              "on":
+                $: event
+                name: e
+                args:
+                  v: {$: eventRef, parts: [items, 1]}
+- name: event_reference_decodes_in_an_rfw_blob
+  action: decode_library
+  features: [F-CRAFT-BIN-08]
+  description: "A version 0 blob may use tag 17, like the other Craft core tags."
+  hex: |
+    fe 52 46 57                          # 0: RFW library signature
+    00 00 00 00 00 00 00 00              # 4: 0 imports
+    01 00 00 00 00 00 00 00              # 12: 1 declaration
+    04 00 00 00 00 00 00 00 72 6f 6f 74  # 20:   name "root"
+    00 00 00 00 00 00 00 00              # 32:   no initial state
+    09                                   # 40:   root: widget call
+    04 00 00 00 00 00 00 00 54 65 78 74  # 41:     name "Text"
+    01 00 00 00 00 00 00 00              # 53:     1 argument
+    04 00 00 00 00 00 00 00 74 65 78 74  # 61:       key "text"
+    17                                   # 73:       event argument reference
+    01 00 00 00 00 00 00 00              # 74:         1 part
+    04                                   # 82:         string part
+    05 00 00 00 00 00 00 00              # 83:         "value"
+    76 61 6c 75 65                       # 91
+  expect:
+    library:
+      imports: []
+      widgets:
+        - name: root
+          root:
+            $: call
+            name: Text
+            args:
+              text: {$: eventRef, parts: [value]}
+- name: event_reference_in_a_data_blob_is_rejected
+  action: decode_data
+  features: [F-CRAFT-BIN-06]
+  description: "Tag 17 is a core tag that is no data value."
+  hex: |
+    fe 43 52 44              # 0: data signature
+    01 00                    # 4: version 1
+    01 00                    # 6: minimum reader version 1
+    17                       # 8: event argument reference
+    00 00 00 00 00 00 00 00  # 9: 0 parts
+  expect:
+    error:
+      kind: unexpectedTag
+      offset: 8
+      tag: 0x17
+      version: 1

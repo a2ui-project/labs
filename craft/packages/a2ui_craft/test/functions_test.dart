@@ -242,6 +242,19 @@ void main() {
       });
     }
 
+    test('an event reference is notEvaluated by this evaluator', () {
+      expect(
+        () => _evaluate(const EventArgReference(<Object>['value'])),
+        throwsA(
+          isA<EvaluationException>().having(
+            (EvaluationException e) => e.kind,
+            'kind',
+            EvaluationErrorKind.notEvaluated,
+          ),
+        ),
+      );
+    });
+
     test('a root call() is notEvaluated', () {
       expect(
         () => _evaluate(

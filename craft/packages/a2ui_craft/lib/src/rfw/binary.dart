@@ -240,10 +240,11 @@ const int _msWidgetBuilderArgReference = 0x13;
 const int _msThemeReference = 0x14;
 const int _msMediaReference = 0x15;
 const int _msSymbolReference = 0x16;
+const int _msEventArgReference = 0x17;
 
 const int _flagExported = 1 << 0;
 
-const int _lastCoreTag = _msSymbolReference;
+const int _lastCoreTag = _msEventArgReference;
 const int _firstExtensionTag = 0x80;
 const int _lastExtensionTag = 0xEF;
 
@@ -657,6 +658,8 @@ class _BlobDecoder {
         return WidgetBuilderArgReference(_readString(), _readPartList());
       case _msSymbolReference:
         return SymbolReference(_readString(), _readPartList());
+      case _msEventArgReference:
+        return EventArgReference(_readPartList());
       default:
         return _parseValue(type, offset, _readArgument, false);
     }
@@ -972,6 +975,10 @@ class _BlobEncoder {
     } else if (value is SymbolReference) {
       bytes.addByte(_msSymbolReference);
       _writeString(value.symbol);
+      _writeInt64(value.parts.length);
+      value.parts.forEach(_writePart);
+    } else if (value is EventArgReference) {
+      bytes.addByte(_msEventArgReference);
       _writeInt64(value.parts.length);
       value.parts.forEach(_writePart);
     } else if (value is LoopReference) {

@@ -56,7 +56,9 @@ final class HostHandlerEvent extends HostEvent {
   String toString() => 'HostHandlerEvent(${handler.id}, $arguments)';
 }
 
-/// Why a `set state`, or a whole firing, did nothing.
+/// Why a handler, or a whole firing, did nothing: a `set state`, a handler
+/// whose payload is evaluated when it fires (see the `craft_runtime`
+/// blueprint, requirement 14), or a firing that ran out of steps.
 enum FireErrorKind {
   /// The instance is no longer in the expansion, or the parts do not name
   /// existing state.
@@ -65,21 +67,42 @@ enum FireErrorKind {
   /// The value to set is absent.
   absentValue,
 
-  /// The event arguments, or the state that a setter would give, are nested
-  /// deeper than `maxDepth` (see the `craft_limits` blueprint).
+  /// A payload calls something that is neither a widget nor a function.
+  unknownFunction,
+
+  /// A payload passes a function an argument it does not have.
+  invalidArgument,
+
+  /// A host function failed in a payload.
+  functionFailed,
+
+  /// A payload holds a node that this engine does not evaluate.
+  notEvaluated,
+
+  /// A payload gives, or passes a function, something that is not a value.
+  invalidValue,
+
+  /// A payload holds a setter with no stateful template around it.
+  noState,
+
+  /// The firing, payloads included, took more than `maxSteps` steps, so it
+  /// fired nothing.
+  stepsExceeded,
+
+  /// The event arguments, the state that a setter would give, or the
+  /// evaluation of a payload are nested deeper than `maxDepth` (see the
+  /// `craft_limits` blueprint).
   depthExceeded,
 
-  /// The event arguments hold a string longer than `maxStringBytes`.
+  /// The event arguments, or a value computed by a payload, hold a string
+  /// longer than `maxStringBytes`.
   stringTooLong,
 
   /// The state that a setter would give has more than `maxNodes` nodes.
   nodesExceeded,
-
-  /// The firing took more than `maxSteps` steps, so it fired nothing.
-  stepsExceeded,
 }
 
-/// A `set state`, or a whole firing, that did nothing.
+/// A handler, or a whole firing, that did nothing.
 final class FireError {
   /// Creates a firing error of [kind].
   const FireError(this.kind, this.message);
@@ -102,7 +125,7 @@ final class FireResult {
   /// The events for the host, in order.
   final List<HostEvent> events;
 
-  /// The setters that did nothing, in order, or the one error of a firing
+  /// The handlers that did nothing, in order, or the one error of a firing
   /// that did nothing.
   final List<FireError> errors;
 
@@ -479,8 +502,9 @@ class _OutOfSteps implements Exception {
 }
 
 /// One firing: the events and errors it gives, the state its setters give,
-/// set only when it completes, and its steps (see the `craft_limits`
-/// blueprint, requirement 9).
+/// set only when it completes, and its steps, which include those of the
+/// payloads it evaluates (see the `craft_runtime` blueprint, requirement 14,
+/// and `craft_limits`, requirement 9).
 class _Firing {
   _Firing(this.runtime);
 
@@ -490,6 +514,7 @@ class _Firing {
   final Map<StateInstance, Map<String, Object>> states =
       Map<StateInstance, Map<String, Object>>.identity();
   int _steps = 0;
+  _Pass? _pass;
 
   CraftLimits get limits => runtime.limits;
 
@@ -503,21 +528,23 @@ class _Firing {
     _step();
     switch (handler) {
       case EventValue():
-        _step(handler.arguments.length + arguments.length);
-        events.add(
-          TemplateEvent(handler.name, <String, Object>{
-            ...handler.arguments,
-            ...arguments,
-          }),
-        );
+        if (payload(handler.arguments, arguments, errors)
+            case final Map<String, Object> own) {
+          _step(own.length + arguments.length);
+          events.add(
+            TemplateEvent(handler.name, <String, Object>{...own, ...arguments}),
+          );
+        }
       case SetStateValue():
-        if (_set(handler) case final FireError error) errors.add(error);
+        if (_set(handler, arguments) case final FireError error) {
+          errors.add(error);
+        }
       case HandlerCallValue():
-        _step(arguments.length + handler.arguments.length);
-        run(handler.handler, <String, Object>{
-          ...arguments,
-          ...handler.arguments,
-        });
+        if (payload(handler.arguments, arguments, errors)
+            case final Map<String, Object> own) {
+          _step(arguments.length + own.length);
+          run(handler.handler, <String, Object>{...arguments, ...own});
+        }
       case HostHandler():
         _step(arguments.length);
         events.add(HostHandlerEvent(handler, arguments));
@@ -529,12 +556,41 @@ class _Firing {
     }
   }
 
-  /// Sets the state of [setter] in [states], or gives why it did not. Its
+  /// [payload] when it was computed at expansion; otherwise its evaluation
+  /// with [eventArguments], whose steps are the firing's, or null after
+  /// adding why it failed to [errors].
+  Object? payload(
+    Object payload,
+    Map<String, Object> eventArguments,
+    List<FireError> errors,
+  ) {
+    if (payload is! FireTimeValue) return payload;
+    final _Deferred deferred = payload.closure as _Deferred;
+    final _Pass pass = (_pass ??= _Pass(runtime)..firing = this)
+      ..event = eventArguments
+      ..data = deferred.data
+      ..media = deferred.media
+      ..depth = deferred.depth;
+    try {
+      return deferred.evaluate(pass);
+    } on _Failure catch (failure) {
+      errors.add(_error(failure.kind, failure.message));
+    } on _Stop catch (stop) {
+      errors.add(_error(stop.kind, stop.message));
+    }
+    return null;
+  }
+
+  static FireError _error(ExpansionErrorKind kind, String message) =>
+      FireError(FireErrorKind.values.byName(kind.name), message);
+
+  /// Sets the state of [setter] in [states], evaluating its value first when
+  /// it is a [FireTimeValue], or gives why it did not. Its
   /// steps are its copies and the nodes of the values it replaces and sets
   /// (see the `craft_limits` blueprint, requirement 9), so it does not count
   /// the rest of the state: the old state's nodes are known, and the old
   /// state is within `maxDepth`.
-  FireError? _set(SetStateValue setter) {
+  FireError? _set(SetStateValue setter, Map<String, Object> eventArguments) {
     final StateInstance owner = setter.owner;
     final List<Object> parts = setter.parts;
     if (!runtime._isExpanded(owner)) {
@@ -543,7 +599,9 @@ class _Firing {
         'The template instance is no longer expanded.',
       );
     }
-    final Object value = setter.value;
+    final List<FireError> failures = <FireError>[];
+    final Object? value = payload(setter.value, eventArguments, failures);
+    if (value == null) return failures.single;
     if (value is Missing) {
       return FireError(
         FireErrorKind.absentValue,
@@ -628,6 +686,18 @@ class _Firing {
   }
 }
 
+/// A payload left for firing, with what its evaluation reads as it was at
+/// expansion: the depth it would have been evaluated at, the data and the
+/// media context. Its scope's arguments are read at expansion too.
+class _Deferred {
+  _Deferred(this.evaluate, this.depth, this.data, this.media);
+
+  final Object Function(_Pass pass) evaluate;
+  final int depth;
+  final Object data;
+  final MediaContext? media;
+}
+
 /// An expansion stopped as a whole by a limit.
 class _Stop implements Exception {
   _Stop(this.kind, this.message);
@@ -704,6 +774,10 @@ class _Argument {
       return _value = pass.eval(_node, _env!);
     } on _Stop {
       rethrow;
+    } on _OutOfSteps {
+      // Backstop: payloads read their arguments at expansion (craft_runtime,
+      // requirement 14), so a firing never evaluates one; never cache this.
+      rethrow;
     } on Object catch (failure) {
       _failure = failure;
       rethrow;
@@ -727,7 +801,8 @@ class _Env {
   final String? declaration;
   final Map<String, _Argument> arguments;
 
-  /// The nearest stateful instance, which `state` references read.
+  /// The instance of the template whose body is being evaluated, which
+  /// `state` references read; null for a template without initial state.
   final StateInstance? instance;
 
   /// The declarations whose bodies are being expanded, outermost first.
@@ -787,11 +862,24 @@ class _Builder {
   final _Env env;
 }
 
-/// One expansion of a root or a builder's output.
+/// One expansion of a root or a builder's output, or the evaluation of the
+/// payloads of one firing.
 class _Pass {
-  _Pass(this.runtime);
+  _Pass(this.runtime) : data = runtime._data, media = runtime._media;
 
   final CraftRuntime runtime;
+
+  /// What `data.` and `media.` references read.
+  Object data;
+  MediaContext? media;
+
+  /// The firing whose payloads this pass evaluates, or null for an
+  /// expansion.
+  _Firing? firing;
+
+  /// The event arguments that `event.` references read: those of the
+  /// handler whose payload is being evaluated in a firing, otherwise null.
+  Map<String, Object>? event;
   final List<ExpansionError> errors = <ExpansionError>[];
   final List<ExpandedState> states = <ExpandedState>[];
   final Set<String> seen = <String>{};
@@ -817,6 +905,7 @@ class _Pass {
   }
 
   void _step() {
+    if (firing case final _Firing firing) return firing._step();
     _steps += 1;
     if (_steps > limits.maxSteps) {
       throw _Stop(
@@ -970,7 +1059,7 @@ class _Pass {
           library: thunk.resolved.library,
           declaration: declaration.name,
           arguments: thunk.arguments,
-          instance: own ?? thunk.site.instance,
+          instance: own,
           chain: <WidgetDeclaration>[...thunk.site.chain, declaration],
         );
         final Object root = eval(declaration.root, scope);
@@ -1033,14 +1122,23 @@ class _Pass {
   void _countHandler(Object handler) {
     switch (handler) {
       case EventValue():
-        handler.arguments.values.forEach(_countValue);
+        _countPayload(handler.arguments);
+      case SetStateValue(value: FireTimeValue()):
+        _node();
       case SetStateValue():
         _countValue(handler.value);
       case HandlerCallValue():
-        handler.arguments.values.forEach(_countValue);
+        _countPayload(handler.arguments);
         _countFired(handler.handler);
     }
   }
+
+  /// Counts the arguments of an event or a handler application by their
+  /// values, or, when they are left for firing, as one node.
+  void _countPayload(Object arguments) => switch (arguments) {
+    Map<String, Object>() => arguments.values.forEach(_countValue),
+    _ => _node(),
+  };
 
   void _countFired(Object handler) {
     _node();
@@ -1085,8 +1183,16 @@ class _Pass {
         e.key: eval(e.value, env),
     },
     ArgsReference() => _readArgs(node.parts, env),
-    DataReference() => _read(runtime._data, node.parts),
-    StateReference() => _read(env.instance?.value ?? missing, node.parts),
+    DataReference() => _read(data, node.parts),
+    StateReference() => _read(_state(env.instance), node.parts),
+    EventArgReference() => _read(
+      event ??
+          (throw _Failure(
+            ExpansionErrorKind.invalidValue,
+            '$node is read outside the payload of a handler.',
+          )),
+      node.parts,
+    ),
     LoopReference() =>
       node.loop >= 0 && node.loop < env.loops.length
           ? _read(env.loops[env.loops.length - 1 - node.loop], node.parts)
@@ -1108,23 +1214,33 @@ class _Pass {
     WidgetBuilderDeclaration() => _Builder(node, env),
     EventHandler() => EventValue(
       node.eventName,
-      _values(<String, Object>{
-            for (final MapEntry<String, Object?> e
-                in node.eventArguments.entries)
-              e.key: eval(e.value, env),
-          }, 'An argument of event "${node.eventName}"')
-          as Map<String, Object>,
+      _payload(
+        node.eventArguments,
+        env,
+        (_Pass pass) => pass._values(<String, Object>{
+          for (final MapEntry<String, Object?> e in node.eventArguments.entries)
+            e.key: pass.eval(e.value, env),
+        }, 'An argument of event "${node.eventName}"'),
+      ),
     ),
     SetStateHandler() => SetStateValue(
       env.instance ??
           (throw _Failure(
             ExpansionErrorKind.noState,
-            'set ${node.stateReference} has no stateful template around it.',
+            'set ${node.stateReference} is not in a template with initial '
+            'state; state is only that of the template whose body reads it.',
           )),
       List<Object>.unmodifiable(node.stateReference.parts),
-      _values(eval(node.value, env), 'The value of set ${node.stateReference}'),
+      _payload(
+        node.value,
+        env,
+        (_Pass pass) => pass._values(
+          pass.eval(node.value, env),
+          'The value of set ${node.stateReference}',
+        ),
+      ),
     ),
-    MediaReference() => readMedia(runtime._media, node.parts),
+    MediaReference() => readMedia(media, node.parts),
     ThemeReference() => throw _Failure(
       ExpansionErrorKind.notEvaluated,
       '$node is not evaluated by this engine.',
@@ -1134,6 +1250,48 @@ class _Pass {
       'A ${node.runtimeType} cannot be evaluated here.',
     ),
   };
+
+  /// The state that a `state` reference in a body of [instance] reads: in a
+  /// firing, the state when the firing began, since a firing sets state only
+  /// when it completes.
+  Object _state(StateInstance? instance) => instance?.value ?? missing;
+
+  /// A handler's [payload] (written in [env]) computed with [evaluate], or,
+  /// when it reads `event.`, a [FireTimeValue] that a firing computes with
+  /// [evaluate]. The arguments it reads are read now, so that they are those
+  /// of this expansion; a failure to read one fails the firing that reads it.
+  Object _payload(
+    Object? payload,
+    _Env env,
+    Object Function(_Pass pass) evaluate,
+  ) {
+    final List<Reference> references = _references(payload).toList();
+    if (!references.any((Reference r) => r is EventArgReference)) {
+      return evaluate(this);
+    }
+    for (final Reference r in references) {
+      if (r is! ArgsReference) continue;
+      for (final _Argument argument
+          in r.parts.isEmpty
+              ? env.arguments.values
+              : <_Argument>[?env.arguments[r.parts.first]]) {
+        try {
+          argument.read(this);
+        } on _Failure {
+          // Kept by the argument, and thrown again when a firing reads it.
+        }
+      }
+    }
+    return FireTimeValue(_Deferred(evaluate, depth, data, media));
+  }
+
+  /// The references in [node] and in its children, at any depth.
+  static Iterable<Reference> _references(Object? node) sync* {
+    if (node is Reference) yield node;
+    for (final Object? child in libraryNodeChildren(node)) {
+      yield* _references(child);
+    }
+  }
 
   List<Object> _list(List<Object?> list, _Env env) {
     final List<Object> result = <Object>[];
@@ -1240,17 +1398,23 @@ class _Pass {
           'The handler of call',
           handlers: true,
         );
-        final Object arguments = _values(switch (call.arguments['arguments']) {
-          final Object node => eval(node, env),
-          null => const <String, Object>{},
-        }, 'An argument of call');
-        if (arguments is! Map<String, Object>) {
-          throw _Failure(
-            ExpansionErrorKind.invalidValue,
-            'The arguments of call are not a map.',
-          );
-        }
-        return HandlerCallValue(handler, arguments);
+        final Object? node = call.arguments['arguments'];
+        return HandlerCallValue(
+          handler,
+          _payload(node, env, (_Pass pass) {
+            final Object arguments = pass._values(switch (node) {
+              final Object node => pass.eval(node, env),
+              null => const <String, Object>{},
+            }, 'An argument of call');
+            if (arguments is! Map<String, Object>) {
+              throw _Failure(
+                ExpansionErrorKind.invalidValue,
+                'The arguments of call are not a map.',
+              );
+            }
+            return arguments;
+          }),
+        );
       case WidgetCall(widget: final ResolvedName resolved):
         return resolved.isPrimitive
             ? _PrimitiveThunk(resolved.fullName, call.arguments, env, call)
