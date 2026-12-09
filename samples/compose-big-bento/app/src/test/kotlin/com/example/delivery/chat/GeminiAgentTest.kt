@@ -17,14 +17,22 @@
 package com.example.delivery.chat
 
 import com.google.common.truth.Truth.assertThat
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import kotlin.test.assertFailsWith
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -269,6 +277,67 @@ class HttpUrlConnectionTransportTest {
 
         assertThat(error).hasMessageThat().doesNotContain("AIza")
         assertThat(error.isRetryable).isFalse()
+    }
+
+    @Test
+    fun streamEvents_emitsTheLinesOfTheResponse() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            server.soTimeout = TimeoutMillis
+            val answering = launch(Dispatchers.IO) {
+                server.accept().use { client ->
+                    readRequest(client)
+                    val response = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: 1\n\ndata: 2"
+                    client.getOutputStream().write(response.toByteArray())
+                }
+            }
+
+            val lines = HttpUrlConnectionTransport.streamEvents(server.url, "key", "{}").toList()
+
+            assertThat(lines).containsExactly("data: 1", "", "data: 2").inOrder()
+            answering.join()
+        }
+    }
+
+    /** The server never answers, so the transport is waiting for it when the reply is cancelled. */
+    @Test
+    fun streamEvents_cancelledWhileItWaitsForTheServer_closesTheConnection() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            server.soTimeout = TimeoutMillis
+            val reply =
+                launch(Dispatchers.Default) {
+                    HttpUrlConnectionTransport.streamEvents(server.url, "key", "{}").collect()
+                }
+            server.accept().use { client ->
+                readRequest(client)
+
+                reply.cancel()
+
+                // The end of the stream: the transport has closed the connection. If it stays
+                // open, this read fails when it times out.
+                assertThat(client.getInputStream().read()).isEqualTo(-1)
+                withTimeout(TimeoutMillis.milliseconds) { reply.join() }
+            }
+        }
+    }
+
+    private val ServerSocket.url: String
+        get() = "http://127.0.0.1:$localPort/"
+
+    /** Reads the transport's request from [client], up to the end of its body, which is `{}`. */
+    private fun readRequest(client: Socket) {
+        client.soTimeout = TimeoutMillis
+        val input = client.getInputStream()
+        val request = StringBuilder()
+        while (!request.endsWith("\r\n\r\n{}")) {
+            val byte = input.read()
+            check(byte >= 0) { "The request ended early: $request" }
+            request.append(byte.toChar())
+        }
+    }
+
+    private companion object {
+        /** How long a test waits for the other side of the connection, in milliseconds. */
+        const val TimeoutMillis = 10_000
     }
 }
 

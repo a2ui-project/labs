@@ -23,12 +23,16 @@ import kotlin.math.pow
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -246,34 +250,55 @@ private fun parseEvent(line: String): InteractionEvent? {
     }
 }
 
-/** A [GeminiTransport] that uses [HttpURLConnection]. */
+/**
+ * A [GeminiTransport] that uses [HttpURLConnection]. When the collector of a response is cancelled,
+ * it closes the connection, also while it waits for the server.
+ */
 internal object HttpUrlConnectionTransport : GeminiTransport {
     override fun streamEvents(url: String, apiKey: String, body: String): Flow<String> = flow {
         val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = "POST"
-            connection.connectTimeout = 30_000 // milliseconds
-            connection.readTimeout = 60_000
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
+        coroutineScope {
+            // A read that waits for the server doesn't notice a cancellation. This coroutine does,
+            // on another thread, and closing the connection ends the read.
+            val closer = launch {
+                try {
+                    awaitCancellation()
+                } finally {
+                    connection.disconnect()
+                }
+            }
             try {
-                connection.setRequestProperty("x-goog-api-key", apiKey)
-            } catch (e: IllegalArgumentException) {
-                // Without the message of the exception, which has the key.
-                throw GeminiApiException(InvalidApiKeyMessage)
-            }
-            connection.outputStream.use { it.write(body.toByteArray()) }
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 30_000 // milliseconds
+                connection.readTimeout = 60_000
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                try {
+                    connection.setRequestProperty("x-goog-api-key", apiKey)
+                } catch (e: IllegalArgumentException) {
+                    // Without the message of the exception, which has the key.
+                    throw GeminiApiException(InvalidApiKeyMessage)
+                }
+                connection.outputStream.use { it.write(body.toByteArray()) }
+                // Until here, there was no connection for the closer to close.
+                ensureActive()
 
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                val error = connection.errorStream?.bufferedReader()?.use { it.readText() }
-                throw GeminiApiException(errorMessage(error) ?: "HTTP error $status", status)
+                val status = connection.responseCode
+                if (status !in 200..299) {
+                    val error = connection.errorStream?.bufferedReader()?.use { it.readText() }
+                    throw GeminiApiException(errorMessage(error) ?: "HTTP error $status", status)
+                }
+                connection.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { emit(it) }
+                }
+            } catch (e: IOException) {
+                // A read that the closer ended was cancelled: it didn't fail.
+                ensureActive()
+                throw e
+            } finally {
+                closer.cancel()
+                connection.disconnect()
             }
-            connection.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { emit(it) }
-            }
-        } finally {
-            connection.disconnect()
         }
     }
         .flowOn(Dispatchers.IO)
