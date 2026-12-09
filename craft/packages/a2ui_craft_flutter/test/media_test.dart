@@ -58,7 +58,13 @@ class _Harness {
         },
       )
       ..setTemplateLibrary(_main, parseLibraryFile(source));
-    runtime = CraftRuntime(registry, library: _main, widget: 'root');
+    // t::count() counts expansions only if nothing is reused.
+    runtime = CraftRuntime(
+      registry,
+      library: _main,
+      widget: 'root',
+      incremental: false,
+    );
   }
 
   final TemplateRegistry registry = TemplateRegistry();

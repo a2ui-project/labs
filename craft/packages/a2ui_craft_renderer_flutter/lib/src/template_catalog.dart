@@ -229,11 +229,14 @@ class _TemplateComponentState extends State<_TemplateComponent> {
       ),
       null => null,
     },
-    hostWidgetBuilder: (BuildContext context, HostWidgetNode node) =>
-        switch (_args.widgets[node.id]) {
-          final ComponentNode<ComponentImplementation> child =>
-            widget.buildChild(child),
-          _ => const SizedBox.shrink(),
-        },
+    hostWidgetBuilder: _buildHostWidget,
   );
+
+  Widget _buildHostWidget(BuildContext context, HostWidgetNode node) =>
+      switch (_args.widgets[node.id]) {
+        final ComponentNode<ComponentImplementation> child => widget.buildChild(
+          child,
+        ),
+        _ => const SizedBox.shrink(),
+      };
 }

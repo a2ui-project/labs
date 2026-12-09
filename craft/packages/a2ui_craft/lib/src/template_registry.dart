@@ -203,7 +203,14 @@ class TemplateRegistry {
     _invalidate();
   }
 
+  int _revision = 0;
+
+  /// How many times the registrations changed (see [addListener]): a runtime
+  /// compares it to tell whether what it derived from them may have changed.
+  int get revision => _revision;
+
   void _invalidate() {
+    _revision += 1;
     resolver.invalidate();
     _functionTables.clear();
     _availability = null;
