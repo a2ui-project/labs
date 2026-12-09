@@ -117,6 +117,88 @@ class ChatSessionTest {
     }
 
     @Test
+    fun clear_duringASlowReplay_stopsIt_andLeavesALaterReplayAlone() = runTest {
+        val transport = FakeGeminiTransport()
+        val chat = createChatSession(transport)
+        chat.sendPrompt("Where's my order?")
+        advanceUntilIdle()
+        chat.clear()
+        chat.replayLastReply()
+        advanceTimeBy(4_000)
+        runCurrent()
+
+        // A new chat and a second replay, while the first one still has a chunk to come.
+        chat.clear()
+        chat.replayLastReply()
+        advanceTimeBy(5_000)
+        runCurrent()
+        // The first replay would be over by now. The second one still runs, without the agent.
+        chat.sendClientMessage(error("VALIDATION_FAILED", "/components/timer"))
+        advanceUntilIdle()
+
+        assertThat(transport.requests).hasSize(1)
+        assertThat(chat.uiState.value.messages).hasSize(2)
+        assertThat((chat.uiState.value.messages.first() as UserPrompt).text)
+            .isEqualTo("Where's my order?")
+        assertThat(chat.lastReply().text).isEqualTo("Hello, Ada")
+        assertThat(chat.lastReply().isStreaming).isFalse()
+    }
+
+    @Test
+    fun clear_dropsThePromptThatTheAgentHasNotGotYet() = runTest {
+        val transport = FakeGeminiTransport()
+        val chat = createChatSession(transport)
+        runCurrent()
+
+        chat.sendPrompt("Where's my order?")
+        chat.clear()
+        advanceUntilIdle()
+
+        assertThat(transport.requests).isEmpty()
+        assertThat(chat.uiState.value.messages).isEmpty()
+    }
+
+    @Test
+    fun clear_whileTheAgentReplies_stopsTheReply() = runTest {
+        val transport = FakeGeminiTransport()
+        val chat = createChatSession(transport)
+        chat.sendPrompt("Where's my order?")
+        runCurrent()
+        assertThat(chat.lastReply().text).isEqualTo("Hello")
+
+        chat.clear()
+        advanceUntilIdle()
+
+        // The rest of the reply doesn't arrive: not in the new chat, and not as a reply to replay.
+        assertThat(chat.uiState.value.messages).isEmpty()
+        assertThat(chat.uiState.value.canReplay).isFalse()
+        // The next prompt starts a conversation of its own.
+        chat.sendPrompt("Add a tip")
+        advanceUntilIdle()
+        val request = Json.parseToJsonElement(transport.requests.last()).jsonObject
+        assertThat(request).doesNotContainKey("previous_interaction_id")
+        assertThat(chat.lastReply().text).isEqualTo("Hello, Ada")
+    }
+
+    @Test
+    fun sendPrompt_whileAReplayStarts_isIgnored() = runTest {
+        val transport = FakeGeminiTransport()
+        val chat = createChatSession(transport)
+        chat.sendPrompt("Where's my order?")
+        advanceUntilIdle()
+        chat.clear()
+
+        chat.replayLastReply()
+        // The replay hasn't shown its reply yet.
+        chat.sendPrompt("Add a tip")
+        advanceUntilIdle()
+
+        assertThat(transport.requests).hasSize(1)
+        assertThat(chat.uiState.value.messages.filterIsInstance<UserPrompt>().map { it.text })
+            .containsExactly("Where's my order?")
+    }
+
+    @Test
     fun everyTurn_startsWithTheAppContext_whichTheChatNeverShows() = runTest {
         val transport = FakeGeminiTransport()
         val chat = createChatSession(transport)

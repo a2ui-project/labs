@@ -39,8 +39,12 @@ import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -103,8 +107,8 @@ class ChatSession(
                 (message as? AgentReply)?.surfaceModels.orEmpty().map { it.id }
             }
 
-    /** Messages for the agent, which replies to them one batch at a time. */
-    private val agentInputs = Channel<AgentInput>(Channel.UNLIMITED)
+    /** Messages for the agent, which replies to them one batch at a time. Each chat has its own. */
+    private var agentInputs = Channel<AgentInput>(Channel.UNLIMITED)
 
     /**
      * The errors that were reported since the agent's current reply started. The renderer can
@@ -122,9 +126,19 @@ class ChatSession(
     private var lastReply: ReplyRecording? = null
     private var stepReplay: StepReplayRun? = null
     private var nextMessageId = 0L
-    private var isReplaying = false
 
-    init {
+    /** The slow replay of [lastReply] that is running, if any. */
+    private var slowReplay: Job? = null
+
+    /** Whether a reply is being replayed, slowly or step by step. */
+    private val isReplaying: Boolean
+        get() = slowReplay?.isActive == true || stepReplay != null
+
+    /** The agent's turns in this chat. [clear] stops them, and starts them anew. */
+    private var agentTurns: Job = replyToAgentInputs()
+
+    /** Sends the messages in [agentInputs] to the agent, and streams in its reply to each turn. */
+    private fun replyToAgentInputs(): Job =
         scope.launch {
             while (true) {
                 val inputs = receiveAgentInputs()
@@ -147,12 +161,11 @@ class ChatSession(
                 )
             }
         }
-    }
 
     /** Sends a prompt that the user typed or tapped to the agent. */
     fun sendPrompt(prompt: String) {
         val text = AppContext.strip(prompt).trim()
-        if (text.isEmpty() || state.value.isAgentReplying) return
+        if (text.isEmpty() || isReplaying || state.value.isAgentReplying) return
         state.update { it.copy(stepReplay = null) }
         addMessage(UserPrompt(nextMessageId++, text))
         // A new turn gives the agent new chances to fix its UI.
@@ -286,14 +299,13 @@ class ChatSession(
         if (isReplaying || state.value.isAgentReplying) return
         addMessage(UserPrompt(nextMessageId++, recording.prompt))
         agent.conversationId = recording.conversationId
-        isReplaying = true
-        scope.launch {
-            try {
+        val replay =
+            scope.launch(start = CoroutineStart.LAZY) {
                 streamAgentReply(recording.replay(ReplaySlowdown))
-            } finally {
-                isReplaying = false
             }
-        }
+        // Kept before it starts: in a scope that resumes at once, the replay begins right here.
+        slowReplay = replay
+        replay.start()
     }
 
     /**
@@ -309,7 +321,6 @@ class ChatSession(
         val replyId = nextMessageId++
         addMessage(AgentReply(replyId, text = recording.text, isStreaming = false))
         if (recording.messages.isEmpty()) return
-        isReplaying = true
         stepReplay = StepReplayRun(replyId, recording.messages)
         state.update { it.copy(stepReplay = StepReplay(applied = 0, recording.messages.size)) }
     }
@@ -333,21 +344,24 @@ class ChatSession(
                     StepReplay(run.applied, run.messages.size, describeA2uiMessage(message))
             )
         }
-        if (run.applied == run.messages.size) {
-            stepReplay = null
-            isReplaying = false
-        }
+        if (run.applied == run.messages.size) stepReplay = null
     }
 
-    /** Starts a new conversation with the agent. Call it only while the agent isn't replying. */
+    /**
+     * Starts a new conversation with the agent. It stops what is left of the previous one: a reply
+     * that is streaming in or being replayed, and the messages that the agent hasn't got yet.
+     */
     fun clear() {
+        agentTurns.cancel()
+        slowReplay?.cancel()
+        agentInputs = Channel(Channel.UNLIMITED)
+        agentTurns = replyToAgentInputs()
         agent.resetConversation()
         backend.startNewChat()
         recentErrors.clear()
         repairAttempts.clear()
         heldErrors.clear()
         stepReplay = null
-        isReplaying = false
         state.update {
             it.copy(
                 messages = emptyList(),
@@ -480,6 +494,9 @@ class ChatSession(
                 state.update { it.copy(canReplay = true) }
             }
         } catch (e: IOException) {
+            // A reply that [clear] stopped can still fail, when its connection closes: that
+            // isn't an error of the new chat.
+            currentCoroutineContext().ensureActive()
             Log.w(LogTag, "The agent couldn't reply", e)
             state.update { it.copy(errorMessage = e.message ?: e.toString()) }
         } finally {
