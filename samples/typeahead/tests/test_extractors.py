@@ -499,7 +499,8 @@ async def test_flash_lite_timeout_invalid_json_and_keyless_errors(
     assert timeout_exc.value.code == "EXTRACTOR_TIMEOUT"
     assert timeout_exc.value.status_code == 502
 
-    # Extra unknown field must fail strict Pydantic validation.
+    # Extra unknown field must still fail strict payload validation, while the
+    # response_schema itself omits `additionalProperties` for Gemini API compat.
     bad_client, _, _, _ = _make_fake_genai_client(
         response=SimpleNamespace(parsed=None, text='{"people": ["joe"], "extra": 1}')
     )
@@ -508,6 +509,10 @@ async def test_flash_lite_timeout_invalid_json_and_keyless_errors(
         await bad_extractor.extract("Meet joe")
     assert invalid_exc.value.code == "EXTRACTOR_FAILED"
     assert invalid_exc.value.status_code == 502
+    schema = bad_client.aio.models.generate_content.await_args.kwargs[
+        "config"
+    ].response_schema.model_json_schema()
+    assert "additionalProperties" not in schema
 
 
 async def test_flash_lite_owned_client_aclose_closes_async_and_sync_clients() -> None:

@@ -309,7 +309,7 @@ def test_normalize_extracted_candidates_handles_all_groups_and_limits() -> None:
         "day": ["next wednesday", "saturday", "today", "Wed", "tomorrow"],
         "time": ["2pm", "noon", "midnight", "14:30", "2:00 pm"],
         "length": ["half an hour", "an hour", "45 mins", "30 minutes"],
-        "topic": [f"  {long_topic}!!! ", "x", "Q4 roadmap."],
+        "topic": [f"  {long_topic}!!! ", "meeting", "call", "x", "Q4 roadmap."],
     })
     assert payload["person_0"] == "Joe"
     assert payload["person_1"] == "Priya Patel"

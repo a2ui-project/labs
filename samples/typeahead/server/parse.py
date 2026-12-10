@@ -296,9 +296,26 @@ def _normalize_length(raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS)
     return formatted or cleaned
 
 
+_GENERIC_TOPIC_WORDS: frozenset[str] = frozenset({
+    "appointment",
+    "call",
+    "chat",
+    "event",
+    "invite",
+    "meet",
+    "meeting",
+    "meetings",
+    "sync",
+    "video",
+    "zoom",
+})
+
+
 def _normalize_topic(raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS) -> str:
     cleaned = _truncate_span(raw.strip(" ,;:-.!?\"'"), max_span_chars)
-    return cleaned if len(cleaned) >= 2 else ""
+    if len(cleaned) < 2 or cleaned.lower() in _GENERIC_TOPIC_WORDS:
+        return ""
+    return cleaned
 
 
 _GROUP_NORMALIZERS: dict[str, Callable[..., str]] = {

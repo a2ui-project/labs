@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import json
 import logging
 import os
 import threading
@@ -31,7 +32,7 @@ from typing import Any, Protocol
 from a2ui.experimental.decision.rpc import SessionRateLimiter
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .contracts import ExtractorErrorCode, ExtractorMeta
 from .parse import normalize_extracted_candidates, parse_utterance
@@ -105,15 +106,21 @@ class CandidateExtractor(Protocol):
 
 
 class _FlashExtractionPayload(BaseModel):
-    """Strict JSON schema for Flash-Lite structured candidate extraction."""
+    """JSON schema for Flash-Lite structured candidate extraction.
 
-    model_config = ConfigDict(extra="forbid")
+    Deliberately omits `extra="forbid"` so Pydantic's JSON schema does not emit
+    `additionalProperties: false`, which Gemini `response_schema` rejects with
+    HTTP 400. Unexpected keys are still rejected in `_parse_flash_payload`.
+    """
 
     people: list[str] = Field(default_factory=list)
     days: list[str] = Field(default_factory=list)
     times: list[str] = Field(default_factory=list)
     lengths: list[str] = Field(default_factory=list)
     topics: list[str] = Field(default_factory=list)
+
+
+_FLASH_ALLOWED_KEYS: frozenset[str] = frozenset(_FlashExtractionPayload.model_fields)
 
 
 def _resolve_api_key(api_key: str | None) -> str | None:
@@ -151,15 +158,25 @@ def _unwrap_gliner_entities(raw: Any) -> dict[str, list[str]]:
     return groups
 
 
+def _validate_flash_mapping(data: Mapping[str, Any]) -> _FlashExtractionPayload:
+    unknown = set(data.keys()) - _FLASH_ALLOWED_KEYS
+    if unknown:
+        raise ValueError(f"Unexpected extraction keys: {sorted(unknown)}")
+    return _FlashExtractionPayload.model_validate(data)
+
+
 def _parse_flash_payload(response: Any) -> _FlashExtractionPayload:
     parsed = getattr(response, "parsed", None)
     if isinstance(parsed, _FlashExtractionPayload):
         return parsed
     if isinstance(parsed, Mapping):
-        return _FlashExtractionPayload.model_validate(parsed)
+        return _validate_flash_mapping(parsed)
     raw_text = getattr(response, "text", None)
     if isinstance(raw_text, str) and raw_text.strip():
-        return _FlashExtractionPayload.model_validate_json(raw_text)
+        decoded = json.loads(raw_text)
+        if not isinstance(decoded, Mapping):
+            raise ValueError("Flash-Lite extraction JSON must be an object.")
+        return _validate_flash_mapping(decoded)
     raise ExtractorError(
         "EXTRACTOR_FAILED",
         "Flash-Lite returned an empty extraction payload.",
