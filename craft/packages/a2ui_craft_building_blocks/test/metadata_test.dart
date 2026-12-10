@@ -47,6 +47,23 @@ Map<String, Map<String, String>> _table() {
   };
 }
 
+/// The text arguments of each block that has them, from requirement 1.
+Map<String, List<String>> _textArguments() {
+  final String bullet = _requirement(
+    1,
+  ).split('**text arguments**')[1].split('\n')[0];
+  final String list = bullet.split(': ').skip(1).join(': ').split('. ')[0];
+  return <String, List<String>>{
+    for (final String entry in list.split('; '))
+      entry.split(':')[0].replaceAll('`', ''): <String>[
+        for (final RegExpMatch m in RegExp(
+          r'`(\w+)`',
+        ).allMatches(entry.split(':')[1]))
+          m[1]!,
+      ],
+  };
+}
+
 Map<String, Object?> _ref(String type) => <String, Object?>{
   r'$ref': 'common_types.json#/\$defs/$type',
 };
@@ -61,12 +78,26 @@ void main() {
     }
   }, testOn: 'vm');
 
-  test('the library has every block with the metadata {args: kinds}', () {
+  test('the text arguments are those of the blueprint', () {
+    final Map<String, List<String>> text = _textArguments();
+    expect(text, hasLength(11));
+    expect(buildingBlockTextArguments, text);
+    for (final MapEntry<String, List<String>> block in text.entries) {
+      for (final String arg in block.value) {
+        expect(buildingBlocks[block.key]!.args, contains(arg));
+      }
+    }
+  }, testOn: 'vm');
+
+  test('the library has every block with the metadata {args: kinds} and '
+      'its text arguments', () {
     final PrimitiveWidgetLibrary library = craftBuildingBlocks();
     expect(library.widgetNames, buildingBlocks.keys);
     for (final String name in buildingBlocks.keys) {
       expect(library.widgetMeta[name], <String, Object?>{
         'args': buildingBlocks[name]!.args,
+        if (buildingBlockTextArguments[name] case final List<String> text)
+          'text': text,
       });
     }
     const Set<String> kinds = <String>{

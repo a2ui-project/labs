@@ -81,6 +81,7 @@ class Frame {
     this._errorsAt,
     this._stepsAt,
     this._nodesAt,
+    this._textAt,
   );
 
   Thunk thunk;
@@ -98,23 +99,25 @@ class Frame {
   /// When it started (see [CraftRuntime._clock]).
   final int start;
 
-  /// The errors, steps and nodes of the pass when it started.
+  /// The errors, steps, nodes and text of the pass when it started.
   final int _errorsAt;
   final int _stepsAt;
   final int _nodesAt;
+  final int _textAt;
 
   /// The steps of arguments created before [start] that it evaluated.
   int _externalSteps = 0;
 
   bool tainted = false;
 
-  /// What it expanded to, its errors, and its steps and nodes without the
-  /// steps of arguments that it read from outside, which reusing it
-  /// evaluates again when it read them first.
+  /// What it expanded to, its errors, its text, and its steps and nodes
+  /// without the steps of arguments that it read from outside, which
+  /// reusing it evaluates again when it read them first.
   Object node = missing;
   List<ExpansionError> errors = const <ExpansionError>[];
   int steps = 0;
   int nodes = 0;
+  int text = 0;
 
   List<ArgumentRead> reads = const <ArgumentRead>[];
   List<(Object, StateInstance)> instances = const <(Object, StateInstance)>[];
@@ -409,6 +412,7 @@ final class _CallObservation extends Observation {
     this.declaration,
     this.kind,
     this.function,
+    this.textArguments,
     this._revision,
   );
 
@@ -423,6 +427,11 @@ final class _CallObservation extends Observation {
 
   /// The function that a function call calls.
   final LocalFunction? function;
+
+  /// The text arguments of the primitive that a widget call calls, which
+  /// its expansion counts (see the `craft_limits` blueprint, requirement
+  /// 11).
+  final List<String> textArguments;
   int _revision;
 
   /// Whether it answers the classification of a call named [name] in
@@ -447,7 +456,12 @@ final class _CallObservation extends Observation {
     );
     final bool same = switch ((kind, now)) {
       (WidgetCall(widget: final ResolvedName a), WidgetCall(widget: final b)) =>
-        a.fullName == b.fullName && identical(a.declaration, b.declaration),
+        a.fullName == b.fullName &&
+            identical(a.declaration, b.declaration) &&
+            identical(
+              registry.primitiveTextArguments(b.fullName),
+              textArguments,
+            ),
       (FunctionCall(key: final String a), FunctionCall(key: final String b)) =>
         a == b && identical(registry.functionsFor(library)[b], function),
       _ => kind.runtimeType == now.runtimeType,
@@ -484,6 +498,7 @@ extension Reusing on Pass {
       errors.length,
       stepCount,
       nodeCount,
+      textCount,
     );
     frames.add(frame);
     try {
@@ -495,6 +510,7 @@ extension Reusing on Pass {
       ..previous = null
       ..steps = stepCount - frame._stepsAt - frame._externalSteps
       ..nodes = nodeCount - frame._nodesAt
+      ..text = textCount - frame._textAt
       ..heldIn(this);
     if (errors.length > frame._errorsAt) {
       frame.errors = errors.sublist(frame._errorsAt);
@@ -554,6 +570,10 @@ extension Reusing on Pass {
     nodeCount += frame.nodes;
     if (nodeCount > limits.maxNodes) {
       throw Stop(ExpansionErrorKind.nodesExceeded, 'Too many nodes.');
+    }
+    textCount += frame.text;
+    if (textCount > limits.maxTextUnits) {
+      throw Stop(ExpansionErrorKind.textExceeded, 'Too much text.');
     }
     errors.addAll(frame.errors);
     for (final (Object key, StateInstance instance) in frame.instances) {
@@ -675,6 +695,11 @@ extension Reusing on Pass {
           )[key],
           _ => null,
         },
+        switch (kind) {
+          WidgetCall(:final ResolvedName widget) =>
+            registry.primitiveTextArguments(widget.fullName),
+          _ => const <String>[],
+        },
         registry.revision,
       );
     }
@@ -702,6 +727,7 @@ bool _sameThunk(Meter m, Thunk a, Thunk b) {
           _sameKeys(m, a.arguments, b.arguments),
     (final PrimitiveThunk a, final PrimitiveThunk b) =>
       a.name == b.name &&
+          identical(a.textArguments, b.textArguments) &&
           (a.call != null || _same(m, a.arguments, b.arguments)) &&
           _sameScope(m, x, y),
     _ => false,

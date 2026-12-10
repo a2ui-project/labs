@@ -214,8 +214,27 @@ const Map<String, String> _toggleArgs = <String, String>{
   'label': 'string',
 };
 
+/// The text arguments of the blocks that have them, which their metadata
+/// lists under `text` (see the `craft_building_blocks` blueprint,
+/// requirement 1, and the `craft_limits` blueprint, requirement 11).
+const Map<String, List<String>> buildingBlockTextArguments =
+    <String, List<String>>{
+      'Text': <String>['text'],
+      'Image': <String>['label'],
+      'Icon': <String>['label'],
+      'Button': <String>['label'],
+      'TextInput': <String>['value', 'label', 'placeholder'],
+      'Checkbox': <String>['label'],
+      'Switch': <String>['label'],
+      'Radio': <String>['label'],
+      'Slider': <String>['label'],
+      'Select': <String>['label', 'options', 'placeholder'],
+      'DatePicker': <String>['label'],
+    };
+
 /// The building blocks as a library of Craft primitives, each with the
-/// metadata `{args: {name: kind}}`. Register it under `core`, in the
+/// metadata `{args: {name: kind}}`, and `text: [name]` when it has text
+/// arguments ([buildingBlockTextArguments]). Register it under `core`, in the
 /// `TemplateRegistry` and in the libraries of `CraftView` or
 /// `templateCatalog`.
 PrimitiveWidgetLibrary craftBuildingBlocks() => PrimitiveWidgetLibrary(
@@ -224,7 +243,12 @@ PrimitiveWidgetLibrary craftBuildingBlocks() => PrimitiveWidgetLibrary(
       block.key: PrimitiveWidget(
         (BuildContext context, PrimitiveArguments arguments) =>
             block.value.build(context, CraftBlockArgs(arguments)),
-        meta: <String, Object?>{'args': block.value.args},
+        meta: <String, Object?>{
+          'args': block.value.args,
+          if (buildingBlockTextArguments[block.key]
+              case final List<String> text)
+            'text': text,
+        },
       ),
   },
 );
