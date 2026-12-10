@@ -26,6 +26,7 @@ import {repeat} from 'lit/directives/repeat.js';
 import {ApiError, fetchConfig, postChat, postProse} from './api.js';
 import {adoptThemeSheet} from './card-theme.js';
 import './decision-trace-panel.js';
+import './markdown-text.js';
 import {SurfaceManager} from './surface-manager.js';
 import './system-prompt-drawer.js';
 import type {
@@ -249,6 +250,10 @@ export class CardDealerShell extends SignalWatcher(LitElement) {
       padding: 10px 14px;
       font-size: 15px;
       white-space: pre-wrap;
+    }
+
+    .bubble.markdown-bubble {
+      white-space: normal;
     }
 
     .bubble.user {
@@ -485,7 +490,9 @@ export class CardDealerShell extends SignalWatcher(LitElement) {
               `
             : nothing}
           ${this._proseText
-            ? html`<div class="bubble" data-testid="prose-bubble">${this._proseText}</div>`
+            ? html`<div class="bubble markdown-bubble" data-testid="prose-bubble">
+                <markdown-text .content=${this._proseText}></markdown-text>
+              </div>`
             : nothing}
           <div aria-live="polite" data-testid="prose-output">
             ${this._proseError
@@ -606,7 +613,9 @@ export class CardDealerShell extends SignalWatcher(LitElement) {
     const surface = item.surfaceId ? this._surfaceManager.getSurface(item.surfaceId) : undefined;
     return html`
       <div class="turn-block" data-testid="chat-model-turn">
-        <div class="bubble" data-testid="chat-model-msg">${item.text}</div>
+        <div class="bubble markdown-bubble" data-testid="chat-model-msg">
+          <markdown-text .content=${item.text}></markdown-text>
+        </div>
         ${surface
           ? html`<a2ui-surface .surface=${surface}></a2ui-surface>`
           : item.abstained

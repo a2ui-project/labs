@@ -603,4 +603,71 @@ describe('CardDealerShell', () => {
     expect(root.querySelector('[data-testid="prose-error"]')?.textContent).toContain('HTTP 502');
     expect(tracePanel.shadowRoot!.querySelectorAll('.dq').length).toBe(0);
   });
+
+  it('renders abstained text replies as sanitized Markdown in Live Chat and Direct Prose', async () => {
+    const markdownReply =
+      '### Debugging CPU\n\n- Run **`top`** first\n- Check [docs](https://a2ui.org) or [bad](javascript:alert(1))\n\n<script>window.__xss = true</script><img src=x onerror="window.__xss=true">';
+    const config = makeConfig({
+      has_llm_key: true,
+      samples: [
+        {
+          id: 'advice',
+          label: 'Advice',
+          category: 'unstructured',
+          prompt: 'How do I debug high CPU?',
+          prose: markdownReply,
+        },
+      ],
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/config') {
+          return jsonResponse(config);
+        }
+        return jsonResponse(makeUpgradeResponse(markdownReply, null));
+      }),
+    );
+
+    const shell = await mountShell();
+    const root = shell.shadowRoot!;
+
+    const input = root.querySelector<HTMLInputElement>('[data-testid="chat-input"]')!;
+    input.value = 'How do I debug high CPU?';
+    input.dispatchEvent(new Event('input'));
+    await shell.updateComplete;
+    root.querySelector<HTMLFormElement>('form.composer')!.dispatchEvent(new Event('submit'));
+    await flushMicrotasks();
+    await shell.updateComplete;
+
+    const chatMd = root.querySelector('[data-testid="chat-model-msg"] markdown-text')!;
+    await (chatMd as unknown as {updateComplete: Promise<boolean>}).updateComplete;
+    await flushMicrotasks();
+    await (chatMd as unknown as {updateComplete: Promise<boolean>}).updateComplete;
+
+    const chatMdRoot = chatMd.shadowRoot!;
+    expect(chatMdRoot.querySelector('h3')?.textContent).toBe('Debugging CPU');
+    expect(chatMdRoot.querySelectorAll('ul li').length).toBe(2);
+    expect(chatMdRoot.querySelector('strong code')?.textContent).toBe('top');
+    expect(chatMdRoot.querySelector('script')).toBeNull();
+    expect(chatMdRoot.querySelector('img')).toBeNull();
+    const safeLink = chatMdRoot.querySelector('a[href="https://a2ui.org"]');
+    expect(safeLink?.getAttribute('target')).toBe('_blank');
+    expect(safeLink?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(chatMdRoot.querySelector('a[href^="javascript:"]')).toBeNull();
+
+    root.querySelector<HTMLButtonElement>('[data-testid="mode-prose-btn"]')!.click();
+    await flushMicrotasks();
+    await shell.updateComplete;
+
+    const proseMd = root.querySelector('[data-testid="prose-bubble"] markdown-text')!;
+    await (proseMd as unknown as {updateComplete: Promise<boolean>}).updateComplete;
+    await flushMicrotasks();
+    await (proseMd as unknown as {updateComplete: Promise<boolean>}).updateComplete;
+
+    expect(proseMd.shadowRoot!.querySelector('h3')?.textContent).toBe('Debugging CPU');
+    expect(proseMd.shadowRoot!.querySelector('script')).toBeNull();
+  });
 });
