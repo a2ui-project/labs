@@ -31,6 +31,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .backend import describe_model, load_decision_model, load_threshold
 from .contracts import (
+    ExtractorErrorCode,
     FallbackRequest,
     FallbackResponse,
     HealthResponse,
@@ -38,6 +39,11 @@ from .contracts import (
     TypeaheadPipeline,
     TypeaheadRequest,
     TypeaheadResponse,
+)
+from .extractors import (
+    CandidateExtractor,
+    ExtractorError,
+    resolve_and_warmup_extractor,
 )
 from .fallback import (
     ExpressFallbackGenerator,
@@ -70,6 +76,14 @@ CONTENT_SECURITY_POLICY = (
     "object-src 'none'; "
     "frame-ancestors 'none'"
 )
+
+
+_EXTRACTOR_ERROR_MESSAGES: dict[ExtractorErrorCode, str] = {
+    "EXTRACTOR_RATE_LIMITED": "Extractor rate limit exceeded. Try again shortly.",
+    "EXTRACTOR_TIMEOUT": "Candidate extractor timed out.",
+    "EXTRACTOR_UNAVAILABLE": "Candidate extractor is unavailable.",
+    "EXTRACTOR_FAILED": "Candidate extraction failed.",
+}
 
 
 def _resolve_gemini_api_key() -> str | None:
@@ -171,6 +185,7 @@ def _register_routes(
             threshold=state.threshold,
             gemini_live_available=bool(state.gemini_api_key),
             fallback_available=state.fallback_generator.is_available,
+            extractor=state.extractor.meta,
         )
 
     @app.post(
@@ -187,6 +202,17 @@ def _register_routes(
             return await pipeline.run_turn(
                 body,
                 session_id=str(request.state.session_id),
+            )
+        except ExtractorError as exc:
+            logger.warning("Candidate extractor failed: %s", exc.code)
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={
+                    "error": _EXTRACTOR_ERROR_MESSAGES.get(
+                        exc.code, "Candidate extraction failed."
+                    ),
+                    "code": exc.code,
+                },
             )
         except DecisionModelError as exc:
             error_code = str(getattr(exc.code, "value", exc.code))
@@ -284,18 +310,19 @@ def _register_routes(
             )
 
 
-async def _close_if_owned(model: DecisionModel, owns_model: bool) -> None:
-    if not owns_model:
+async def _close_if_owned(resource: Any, owns_resource: bool) -> None:
+    if not owns_resource:
         return
-    close_fn = getattr(model, "aclose", None)
+    close_fn = getattr(resource, "aclose", None)
     if callable(close_fn):
         await close_fn()
 
 
-def _init_app_state(
+async def _init_app_state(
     application: FastAPI,
     *,
     model: DecisionModel | None,
+    extractor: CandidateExtractor | None,
     pipeline: TypeaheadPipeline | None,
     validation_service: ValidationService | None,
     fallback_generator: ExpressFallbackGenerator | None,
@@ -303,7 +330,7 @@ def _init_app_state(
     threshold: float | None,
     gemini_api_key: str | None,
     voice_model: str | None,
-) -> tuple[DecisionModel, bool]:
+) -> tuple[DecisionModel, bool, CandidateExtractor, bool]:
     active_threshold = threshold if threshold is not None else load_threshold()
     active_logger = batch_logger if batch_logger is not None else BatchLogger()
     active_model = model if model is not None else load_decision_model()
@@ -311,7 +338,19 @@ def _init_app_state(
     active_api_key = (
         gemini_api_key if gemini_api_key is not None else _resolve_gemini_api_key()
     )
+    owns_extractor = extractor is None
+    try:
+        active_extractor = (
+            extractor
+            if extractor is not None
+            else await resolve_and_warmup_extractor(api_key=active_api_key or "")
+        )
+    except Exception:
+        await _close_if_owned(active_model, owns_model)
+        raise
+
     application.state.model = active_model
+    application.state.extractor = active_extractor
     application.state.threshold = active_threshold
     application.state.logger = active_logger
     application.state.gemini_api_key = active_api_key
@@ -320,6 +359,7 @@ def _init_app_state(
         active_model,
         active_logger,
         threshold=active_threshold,
+        extractor=active_extractor,
     )
     application.state.validation_service = validation_service or ValidationService(
         active_model,
@@ -328,12 +368,13 @@ def _init_app_state(
     application.state.fallback_generator = (
         fallback_generator or ExpressFallbackGenerator(api_key=active_api_key or "")
     )
-    return active_model, owns_model
+    return active_model, owns_model, active_extractor, owns_extractor
 
 
 def create_app(
     *,
     model: DecisionModel | None = None,
+    extractor: CandidateExtractor | None = None,
     pipeline: TypeaheadPipeline | None = None,
     validation_service: ValidationService | None = None,
     fallback_generator: ExpressFallbackGenerator | None = None,
@@ -351,9 +392,15 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        active_model, owns_model = _init_app_state(
+        (
+            active_model,
+            owns_model,
+            active_extractor,
+            owns_extractor,
+        ) = await _init_app_state(
             application,
             model=model,
+            extractor=extractor,
             pipeline=pipeline,
             validation_service=validation_service,
             fallback_generator=fallback_generator,
@@ -365,7 +412,10 @@ def create_app(
         try:
             yield
         finally:
-            await _close_if_owned(active_model, owns_model)
+            try:
+                await _close_if_owned(active_extractor, owns_extractor)
+            finally:
+                await _close_if_owned(active_model, owns_model)
 
     application = FastAPI(
         title="A2UI Typeahead Decision-Model Demo",

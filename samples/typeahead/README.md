@@ -43,9 +43,17 @@ From `samples/typeahead/`, run the launcher script:
 ./run.sh
 ```
 
-The script syncs Python dependencies, installs client packages if needed, and builds the Vite bundle into `client/dist/`. It then serves both the API and static UI at `http://127.0.0.1:8010`. By default it runs on `RuleStandIn` with no API keys required.
+The script syncs Python dependencies (including the optional `extract` extra for local GLiNER2), installs client packages if needed, and builds the Vite bundle into `client/dist/`. On Linux, `uv` pulls CPU-only PyTorch wheels from the `pytorch-cpu` index to avoid multi-gigabyte CUDA wheels. First startup downloads the `fastino/gliner2-base-v1` checkpoint from Hugging Face Hub and serves both the API and static UI at `http://127.0.0.1:8010`. By default it runs on `RuleStandIn` with no API keys required.
 
-To develop the frontend with hot reload against a local backend, start the two processes in separate terminals:
+To run without installing or loading GLiNER2 (restoring deterministic regex extraction immediately, even when `GEMINI_API_KEY` is exported):
+
+```bash
+./run.sh --no-extract
+```
+
+`--no-extract` runs `uv sync --inexact` so it does not uninstall an existing local PyTorch installation. When developing the frontend with hot reload (`./run.sh --dev`), Uvicorn's `--reload` reloads the GLiNER2 model whenever Python files change; pass `./run.sh --no-extract --dev` if you want instant server reloads without GLiNER2.
+
+To develop the frontend with hot reload against a local backend in separate terminals:
 
 ```bash
 # Terminal 1: FastAPI backend on 127.0.0.1:8010
@@ -85,8 +93,11 @@ Optional tuning environment variables:
 
 1. `DECISION_THRESHOLD`: minimum calibrated probability required to accept a template lock, slot binding, or gated component (default `0.70`, range `0.0` to `1.0`).
 2. `A2UI_DECISION_MODEL`: overrides the default model name for the active backend.
-3. `FALLBACK_MODEL_NAME`: Gemini model used by `POST /api/fallback` when `GEMINI_API_KEY` is set (default `gemini-4-hydrogen`).
-4. `VOICE_MODEL`: Gemini Live model used by `/ws/voice` when `GEMINI_API_KEY` is set (default `gemini-3.8-live`).
+3. `EXTRACTOR_BACKEND`: selects candidate extraction (`auto` default resolves `gliner2 -> flash-lite -> regex` at startup; explicit `gliner2`, `flash-lite`, or `regex` fail loudly if dependencies or keys are missing).
+4. `GLINER_MODEL`: overrides the local GLiNER2 span checkpoint (default `fastino/gliner2-base-v1`; must be a span checkpoint supported by `GLiNER2`).
+5. `EXTRACTOR_FLASH_MODEL`: overrides the Gemini model used when Flash-Lite candidate extraction is active (default `gemini-3.5-flash-lite`). When Flash-Lite runs, the header pill turns amber, header and footer copy disclose LLM extraction, and uncached turns increment the `LLM calls` counter.
+6. `FALLBACK_MODEL_NAME`: Gemini model used by `POST /api/fallback` when `GEMINI_API_KEY` is set (default `gemini-4-hydrogen`).
+7. `VOICE_MODEL`: Gemini Live model used by `/ws/voice` when `GEMINI_API_KEY` is set (default `gemini-3.8-live`).
 
 ## Voice input modes
 
@@ -100,8 +111,9 @@ The composer bar supports three voice input modes:
 
 This sample runs locally with no external API calls under the default `standin` backend. Optional backends and features call external APIs when you configure their credentials:
 
-1. Setting `GEMINI_API_KEY` enables optional calls to the Gemini API (for `DECISION_BACKEND=gemini`, Express fallback generation via `POST /api/fallback`, and Gemini Live voice transcription via `/ws/voice`). Any optional use of the Gemini API is subject to the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms).
+1. Setting `GEMINI_API_KEY` enables optional calls to the Gemini API (for `DECISION_BACKEND=gemini`, Flash-Lite candidate extraction when GLiNER2 is unavailable or `EXTRACTOR_BACKEND=flash-lite`, Express fallback generation via `POST /api/fallback`, and Gemini Live voice transcription via `/ws/voice`). Any optional use of the Gemini API is subject to the [Gemini API Additional Terms of Service](https://ai.google.dev/gemini-api/terms).
 2. Setting `JEV_API_KEY` or `A2UI_DECISION_URL` sends request text to the corresponding third-party or self-hosted endpoint under that provider's terms.
+3. Running with the `extract` extra downloads the Apache-2.0 `fastino/gliner2-base-v1` checkpoint from Hugging Face Hub on first startup and runs inference locally on CPU with no per-turn network calls.
 
 ## Measured latency
 
@@ -137,5 +149,6 @@ Reproduce the live latency benchmark and Markdown summary table from `samples/ty
 ```bash
 DECISION_BACKEND=gemini uv run python scripts/benchmark.py --repeats 3
 DECISION_BACKEND=jev uv run python scripts/benchmark.py --repeats 3
+DECISION_BACKEND=jev EXTRACTOR_BACKEND=gliner2 uv run python scripts/benchmark.py --repeats 2
 uv run python scripts/report_latency.py
 ```

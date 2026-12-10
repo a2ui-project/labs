@@ -42,9 +42,11 @@ from server.contracts import (
     DEFAULT_THRESHOLD,
     RPC_CATALOG_ID,
     SURFACE_ID,
+    ExtractorMeta,
     FallbackRequest,
     TypeaheadRequest,
 )
+from server.extractors import ExtractionResult, ExtractorError
 from server.fallback import (
     ExpressFallbackGenerator,
     FallbackGenerationError,
@@ -853,3 +855,110 @@ async def test_pipeline_binds_lowercase_person_and_about_topic_into_agenda(
     assert updates["/time"] == "2:00 PM"
     assert updates["/agenda"] == "buying a house"
     assert res.lock.video_visible is True
+
+
+async def test_pipeline_threads_session_id_skips_empty_bind_and_logs_extractor(
+    tmp_path: Path,
+) -> None:
+    seen_sessions: list[str] = []
+
+    class RecordingExtractor:
+        meta = ExtractorMeta(
+            backend="gliner2",
+            model_id="fastino/gliner2-base-v1",
+            uses_llm=False,
+        )
+
+        def __init__(self, candidates: dict[str, str]) -> None:
+            self._candidates = candidates
+
+        async def extract(
+            self,
+            text: str,
+            *,
+            session_id: str = "default",
+            max_per_group: int = 4,
+        ) -> ExtractionResult:
+            del text, max_per_group
+            seen_sessions.append(session_id)
+            return ExtractionResult(
+                candidates=dict(self._candidates),
+                meta=self.meta,
+                latency_ms=42.25,
+                cached=False,
+            )
+
+        async def warmup(self) -> None:
+            return None
+
+        async def aclose(self) -> None:
+            return None
+
+    log_path = tmp_path / "extractor_batches.jsonl"
+    pipeline = LockThenParallelPipeline(
+        RuleStandIn(),
+        BatchLogger(log_path),
+        extractor=RecordingExtractor({}),
+    )
+    res = await pipeline.run_turn(
+        TypeaheadRequest(
+            text="Schedule a meeting",
+            locked_template="meeting",
+            locked_prefix="Schedule a meeting",
+            surface_mounted=True,
+        ),
+        session_id="sess-xyz-123",
+    )
+    assert seen_sessions == ["sess-xyz-123"]
+    assert all(row.technique != "Binding" for row in res.trace.rows)
+    assert res.trace.extractor is not None
+    assert res.trace.extractor.backend == "gliner2"
+    assert res.trace.extractor_ms == 42.25
+
+    rows = load_jsonl_rows(log_path)
+    assert len(rows) == 1
+    assert rows[0]["extractor_backend"] == "gliner2"
+    assert rows[0]["extractor_ms"] == 42.25
+
+
+async def test_pipeline_logs_error_row_when_extractor_raises(tmp_path: Path) -> None:
+    class ExplodingExtractor:
+        meta = ExtractorMeta(
+            backend="flash-lite",
+            model_id="gemini-3.5-flash-lite",
+            uses_llm=True,
+        )
+
+        async def extract(
+            self,
+            text: str,
+            *,
+            session_id: str = "default",
+            max_per_group: int = 4,
+        ) -> ExtractionResult:
+            del text, session_id, max_per_group
+            raise ExtractorError("EXTRACTOR_TIMEOUT", "timed out")
+
+        async def warmup(self) -> None:
+            return None
+
+        async def aclose(self) -> None:
+            return None
+
+    log_path = tmp_path / "extractor_error.jsonl"
+    pipeline = LockThenParallelPipeline(
+        RuleStandIn(),
+        BatchLogger(log_path),
+        extractor=ExplodingExtractor(),
+    )
+    with pytest.raises(ExtractorError) as exc_info:
+        await pipeline.run_turn(
+            TypeaheadRequest(text="Schedule a meeting with Joe"),
+            session_id="sess-err",
+        )
+    assert exc_info.value.code == "EXTRACTOR_TIMEOUT"
+    rows = load_jsonl_rows(log_path)
+    assert len(rows) == 1
+    assert rows[0]["outcome"] == "error"
+    assert rows[0]["extractor_backend"] == "flash-lite"
+    assert "gate:needs_ui" in rows[0]["question_ids"]

@@ -39,6 +39,7 @@ from server.contracts import (  # noqa: E402
     LockState,
     TypeaheadRequest,
 )
+from server.extractors import resolve_and_warmup_extractor  # noqa: E402
 from server.metrics import (  # noqa: E402
     DEFAULT_LOG_PATH,
     BatchLogger,
@@ -150,6 +151,7 @@ async def _run_iteration(
 async def run_benchmark(
     *,
     backend: str | None,
+    extractor_backend: str | None,
     log_path: Path,
     repeats: int,
     include_standin: bool,
@@ -163,17 +165,29 @@ async def run_benchmark(
             " --include-standin.",
             file=sys.stderr,
         )
+        close_fn = getattr(model, "aclose", None)
+        if callable(close_fn):
+            await close_fn()
         return 2
 
-    batch_logger = BatchLogger(log_path)
-    threshold = load_threshold()
-    pipeline = LockThenParallelPipeline(model, batch_logger, threshold=threshold)
-    validation = ValidationService(model, batch_logger)
-
-    print(
-        f"Benchmarking backend={meta.backend} model={meta.model_id} (repeats={repeats})"
-    )
+    extractor = None
     try:
+        extractor = await resolve_and_warmup_extractor(extractor_backend)
+        batch_logger = BatchLogger(log_path)
+        threshold = load_threshold()
+        pipeline = LockThenParallelPipeline(
+            model,
+            batch_logger,
+            threshold=threshold,
+            extractor=extractor,
+        )
+        validation = ValidationService(model, batch_logger)
+
+        print(
+            f"Benchmarking backend={meta.backend} model={meta.model_id}"
+            f" extractor={extractor.meta.backend} ({extractor.meta.model_id})"
+            f" (repeats={repeats})"
+        )
         for run_idx in range(repeats):
             print(f"\n--- Run {run_idx + 1}/{repeats} ---")
             await _run_iteration(
@@ -182,6 +196,8 @@ async def run_benchmark(
                 session_id=f"bench-{meta.backend}-{run_idx}",
             )
     finally:
+        if extractor is not None:
+            await extractor.aclose()
         close_fn = getattr(model, "aclose", None)
         if callable(close_fn):
             await close_fn()
@@ -203,6 +219,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--backend",
         default=None,
         help="Override DECISION_BACKEND (e.g. gemini, jev).",
+    )
+    parser.add_argument(
+        "--extractor",
+        default=None,
+        help="Override EXTRACTOR_BACKEND (e.g. gliner2, flash-lite, regex).",
     )
     parser.add_argument(
         "--log",
@@ -229,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     return asyncio.run(
         run_benchmark(
             backend=args.backend,
+            extractor_backend=args.extractor,
             log_path=args.log,
             repeats=max(1, args.repeats),
             include_standin=args.include_standin,

@@ -297,22 +297,20 @@ async def test_metrics_logger_and_latency_report_exclude_standin_by_default(
 
 def test_normalize_extracted_candidates_handles_all_groups_and_limits() -> None:
     long_topic = "buying a house " * 15
-    payload = normalize_extracted_candidates(
-        {
-            "person": [
-                "joe",
-                "priya patel",
-                "McDonald",
-                "JOE",
-                "alex",
-                "maya",
-            ],
-            "day": ["next wednesday", "saturday", "today", "Wed", "tomorrow"],
-            "time": ["2pm", "noon", "midnight", "14:30", "2:00 pm"],
-            "length": ["half an hour", "an hour", "45 mins", "30 minutes"],
-            "topic": [f"  {long_topic}!!! ", "x", "Q4 roadmap."],
-        }
-    )
+    payload = normalize_extracted_candidates({
+        "person": [
+            "joe",
+            "priya patel",
+            "McDonald",
+            "JOE",
+            "alex",
+            "maya",
+        ],
+        "day": ["next wednesday", "saturday", "today", "Wed", "tomorrow"],
+        "time": ["2pm", "noon", "midnight", "14:30", "2:00 pm"],
+        "length": ["half an hour", "an hour", "45 mins", "30 minutes"],
+        "topic": [f"  {long_topic}!!! ", "x", "Q4 roadmap."],
+    })
     assert payload["person_0"] == "Joe"
     assert payload["person_1"] == "Priya Patel"
     assert payload["person_2"] == "McDonald"
@@ -443,3 +441,7 @@ async def test_compute_latency_summary_separates_extractors_and_keeps_legacy_row
     assert summary["jev (jev-1.14.0) [gliner2]"]["extractor_p50_ms"] == 65.0
     assert summary["jev (jev-1.14.0) [gliner2]"]["extractor_p95_ms"] == 83.0
     assert summary["jev (jev-1.14.0) [flash-lite]"]["extractor_p50_ms"] == 210.0
+
+    table = format_markdown_table(summary)
+    assert "Extractor p50/p95 (ms)" in table
+    assert "65.0/83.0" in table

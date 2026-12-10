@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 from a2ui.experimental.decision import (
     DecisionBatch,
@@ -27,7 +28,13 @@ from a2ui.experimental.decision.rpc import SessionRateLimiter
 from fastapi.testclient import TestClient
 
 from server.app import CONTENT_SECURITY_POLICY, SESSION_COOKIE_NAME, create_app
-from server.contracts import RPC_CATALOG_ID, SURFACE_ID
+from server.contracts import RPC_CATALOG_ID, SURFACE_ID, ExtractorMeta
+from server.extractors import (
+    CandidateExtractor,
+    ExtractionResult,
+    ExtractorError,
+    RegexExtractor,
+)
 from server.metrics import BatchLogger
 from server.rpc_validation import ValidationService
 from server.standin import RuleStandIn
@@ -55,11 +62,13 @@ def _build_client(
     tmp_path: Path,
     *,
     model: Any = None,
+    extractor: CandidateExtractor | None = None,
     gemini_api_key: str = "",
     validation_service: ValidationService | None = None,
 ) -> TestClient:
     app = create_app(
         model=model if model is not None else RuleStandIn(),
+        extractor=extractor if extractor is not None else RegexExtractor(),
         batch_logger=BatchLogger(tmp_path / "batches.jsonl"),
         gemini_api_key=gemini_api_key,
         validation_service=validation_service,
@@ -79,6 +88,11 @@ def test_health_and_security_headers(tmp_path: Path) -> None:
     assert body["threshold"] == 0.7
     assert body["geminiLiveAvailable"] is False
     assert body["fallbackAvailable"] is False
+    assert body["extractor"] == {
+        "backend": "regex",
+        "modelId": "regex-rules",
+        "usesLlm": False,
+    }
 
     assert resp.headers["x-content-type-options"] == "nosniff"
     assert resp.headers["x-frame-options"] == "DENY"
@@ -235,3 +249,151 @@ def test_disallowed_origin_rejected_with_403(tmp_path: Path) -> None:
         )
     assert resp.status_code == 403
     assert resp.json()["code"] == "FORBIDDEN_ORIGIN"
+
+
+def test_typeahead_trace_exposes_extractor_metadata_and_timing(tmp_path: Path) -> None:
+    class StubGlinerExtractor:
+        meta = ExtractorMeta(
+            backend="gliner2",
+            model_id="fastino/gliner2-base-v1",
+            uses_llm=False,
+        )
+
+        async def extract(
+            self,
+            text: str,
+            *,
+            session_id: str = "default",
+            max_per_group: int = 4,
+        ) -> ExtractionResult:
+            del text, session_id, max_per_group
+            return ExtractionResult(
+                candidates={"person_0": "Joe", "topic_0": "buying a house"},
+                meta=self.meta,
+                latency_ms=37.4,
+                cached=True,
+            )
+
+        async def warmup(self) -> None:
+            return None
+
+        async def aclose(self) -> None:
+            return None
+
+    with _build_client(tmp_path, extractor=StubGlinerExtractor()) as client:
+        health = client.get("/api/health").json()
+        assert health["extractor"] == {
+            "backend": "gliner2",
+            "modelId": "fastino/gliner2-base-v1",
+            "usesLlm": False,
+        }
+        res = client.post(
+            "/api/typeahead",
+            json={
+                "text": "Schedule a meeting with joe about buying a house",
+                "lockedTemplate": "meeting",
+                "lockedPrefix": "Schedule a meeting",
+                "surfaceMounted": True,
+            },
+        )
+    assert res.status_code == 200
+    trace = res.json()["trace"]
+    assert trace["extractor"] == health["extractor"]
+    assert trace["extractorMs"] == 37.4
+    assert trace["extractorCached"] is True
+
+
+def test_extractor_errors_map_to_fixed_messages_and_status_codes(
+    tmp_path: Path,
+) -> None:
+    class FailingExtractor:
+        meta = ExtractorMeta(
+            backend="flash-lite",
+            model_id="gemini-3.5-flash-lite",
+            uses_llm=True,
+        )
+
+        def __init__(self, exc: ExtractorError) -> None:
+            self._exc = exc
+
+        async def extract(
+            self,
+            text: str,
+            *,
+            session_id: str = "default",
+            max_per_group: int = 4,
+        ) -> ExtractionResult:
+            del text, session_id, max_per_group
+            raise self._exc
+
+        async def warmup(self) -> None:
+            return None
+
+        async def aclose(self) -> None:
+            return None
+
+    secret = "internal-secret-stacktrace-detail"
+    cases = [
+        (ExtractorError("EXTRACTOR_RATE_LIMITED", secret), 429),
+        (ExtractorError("EXTRACTOR_TIMEOUT", secret), 502),
+    ]
+    for exc, expected_status in cases:
+        with _build_client(tmp_path, extractor=FailingExtractor(exc)) as client:
+            resp = client.post(
+                "/api/typeahead",
+                json={
+                    "text": "Schedule a meeting with Joe",
+                    "lockedTemplate": "meeting",
+                    "lockedPrefix": "Schedule a meeting",
+                    "surfaceMounted": True,
+                },
+            )
+        assert resp.status_code == expected_status
+        body = resp.json()
+        assert body["code"] == exc.code
+        assert secret not in body["error"]
+
+
+def test_lifespan_closes_owned_extractor_on_shutdown(tmp_path: Path) -> None:
+    closed = False
+
+    class OwnedExtractor:
+        meta = ExtractorMeta(
+            backend="regex",
+            model_id="owned-stub",
+            uses_llm=False,
+        )
+
+        async def extract(
+            self,
+            text: str,
+            *,
+            session_id: str = "default",
+            max_per_group: int = 4,
+        ) -> ExtractionResult:
+            del text, session_id, max_per_group
+            return ExtractionResult(candidates={}, meta=self.meta, latency_ms=0.0)
+
+        async def warmup(self) -> None:
+            return None
+
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed = True
+
+    owned = OwnedExtractor()
+    with patch(
+        "server.app.resolve_and_warmup_extractor",
+        new=AsyncMock(return_value=owned),
+    ):
+        app = create_app(
+            model=RuleStandIn(),
+            batch_logger=BatchLogger(tmp_path / "batches.jsonl"),
+            gemini_api_key="",
+            dist_dir=tmp_path / "nonexistent_dist",
+        )
+        with TestClient(app) as client:
+            assert (
+                client.get("/api/health").json()["extractor"]["modelId"] == "owned-stub"
+            )
+    assert closed is True

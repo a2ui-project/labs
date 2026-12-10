@@ -281,9 +281,7 @@ def _format_duration(count: int, unit: str) -> str:
     return f"{count} {base}{suffix}"
 
 
-def _normalize_length(
-    raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS
-) -> str:
+def _normalize_length(raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS) -> str:
     cleaned = _truncate_span(raw.strip(" ,;:.!?\"'()[]"), max_span_chars)
     if not cleaned:
         return ""

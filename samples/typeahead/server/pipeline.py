@@ -55,8 +55,13 @@ from .contracts import (
     TypeaheadRequest,
     TypeaheadResponse,
 )
+from .extractors import (
+    CandidateExtractor,
+    ExtractionResult,
+    ExtractorError,
+    RegexExtractor,
+)
 from .metrics import BatchLogger
-from .parse import parse_utterance
 from .recording import (
     RecordedBatchCall,
     RecordingDecisionBackend,
@@ -520,11 +525,15 @@ class LockThenParallelPipeline:
         *,
         threshold: float = DEFAULT_THRESHOLD,
         batch_formatter: CascadeBatchFormatter | None = None,
+        extractor: CandidateExtractor | None = None,
     ) -> None:
         self._model = model
         self._logger = logger
         self._threshold = threshold
         self._batch_formatter = batch_formatter or typeahead_cascade_batch_formatter
+        self._extractor: CandidateExtractor = (
+            extractor if extractor is not None else RegexExtractor()
+        )
         self._basic_catalog = get_basic_v1_catalog()
         self._rpc_schema_catalog = build_rpc_schema_catalog()
         self._meeting_template = build_meeting_card_template(threshold=threshold)
@@ -540,7 +549,6 @@ class LockThenParallelPipeline:
         session_id: str,
     ) -> TypeaheadResponse:
         """Executes one typeahead turn and returns A2UI messages plus batch trace."""
-        del session_id
         text = req.text.strip()
         model_meta = describe_model(self._model)
         if not text:
@@ -562,6 +570,7 @@ class LockThenParallelPipeline:
         return await self._run_parallel_phase(
             req=req,
             text=text,
+            session_id=session_id,
             model_meta=model_meta,
             is_locked=is_locked,
             locked_prefix=locked_prefix,
@@ -709,31 +718,36 @@ class LockThenParallelPipeline:
         *,
         req: TypeaheadRequest,
         text: str,
+        session_id: str,
         model_meta: ModelMeta,
         is_locked: bool,
         locked_prefix: str,
         router_calls: Sequence[RecordedBatchCall],
         router_rows: Sequence[DecisionRow],
     ) -> TypeaheadResponse:
-        payload = parse_utterance(text)
         rec_binder = RecordingDecisionBackend(self._model)
         rec_gated = RecordingDecisionBackend(self._model)
         stage = "locked_parallel" if is_locked else "router_and_parallel"
+        extraction: ExtractionResult | None = None
 
         try:
+            extraction = await self._extractor.extract(text, session_id=session_id)
+            payload = extraction.candidates
             gated_result = await self._execute_parallel_branches(
                 text=text,
                 payload=payload,
                 rec_binder=rec_binder,
                 rec_gated=rec_gated,
             )
-        except DecisionModelError:
+        except (DecisionModelError, ExtractorError):
             await self._log_error(
                 model_meta=model_meta,
                 stage=stage,
                 text_len=len(text),
                 calls=[*router_calls, *rec_binder.calls, *rec_gated.calls],
                 router_skipped=is_locked,
+                extractor_backend=self._extractor.meta.backend,
+                extractor_ms=extraction.latency_ms if extraction is not None else 0.0,
             )
             raise
 
@@ -764,6 +778,8 @@ class LockThenParallelPipeline:
             latency_ms=total_ms,
             router_skipped=is_locked,
             outcome="applied",
+            extractor_backend=extraction.meta.backend,
+            extractor_ms=extraction.latency_ms,
         )
         return TypeaheadResponse(
             messages=projection.messages,
@@ -773,6 +789,9 @@ class LockThenParallelPipeline:
                 latency_ms=round(total_ms, 2),
                 router_skipped=is_locked,
                 threshold=self._threshold,
+                extractor=extraction.meta,
+                extractor_ms=round(extraction.latency_ms, 2),
+                extractor_cached=extraction.cached,
             ),
             lock=LockState(
                 locked_template="meeting",
@@ -836,6 +855,8 @@ class LockThenParallelPipeline:
         latency_ms: float,
         router_skipped: bool,
         outcome: BatchOutcome,
+        extractor_backend: str = "",
+        extractor_ms: float = 0.0,
     ) -> None:
         below_count = sum(1 for row in rows if not row.confident)
         entry = self._logger.make_entry(
@@ -849,6 +870,8 @@ class LockThenParallelPipeline:
             router_skipped=router_skipped,
             outcome=outcome,
             below_threshold_count=below_count,
+            extractor_backend=extractor_backend,
+            extractor_ms=extractor_ms,
         )
         await self._logger.append(entry)
 
@@ -860,6 +883,8 @@ class LockThenParallelPipeline:
         text_len: int,
         calls: Sequence[RecordedBatchCall],
         router_skipped: bool,
+        extractor_backend: str = "",
+        extractor_ms: float = 0.0,
     ) -> None:
         questions, _, total_ms = flatten_recorded_calls(calls)
         entry = self._logger.make_entry(
@@ -872,5 +897,7 @@ class LockThenParallelPipeline:
             latency_ms=total_ms,
             router_skipped=router_skipped,
             outcome="error",
+            extractor_backend=extractor_backend,
+            extractor_ms=extractor_ms,
         )
         await self._logger.append(entry)

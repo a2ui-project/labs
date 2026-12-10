@@ -92,6 +92,7 @@ async def test_gliner2_warmup_timeout_is_separate_from_inference_timeout(
     load_calls: list[str] = []
 
     class _FakeModel:
+
         def extract_entities(
             self,
             text: str,
@@ -186,6 +187,7 @@ async def test_gliner2_extract_unwraps_entities_and_direct_dicts() -> None:
     ]
 
     class _FakeModel:
+
         def extract_entities(
             self,
             text: str,
@@ -246,6 +248,7 @@ async def test_gliner2_timeout_busy_slot_fail_fast_and_recovery() -> None:
     call_count = 0
 
     class _BlockingModel:
+
         def extract_entities(
             self,
             text: str,
@@ -308,6 +311,7 @@ async def test_gliner2_aclose_is_non_blocking_while_worker_is_blocked() -> None:
     release = threading.Event()
 
     class _StuckModel:
+
         def extract_entities(
             self,
             text: str,
@@ -344,6 +348,7 @@ async def test_gliner2_aclose_is_non_blocking_while_worker_is_blocked() -> None:
 
 async def test_gliner2_runtime_exception_maps_to_extractor_failed() -> None:
     class _BrokenModel:
+
         def extract_entities(
             self,
             text: str,
@@ -532,6 +537,7 @@ async def test_cached_extractor_hit_eviction_and_no_error_caching() -> None:
     meta = ExtractorMeta(backend="gliner2", model_id="fake-gliner", uses_llm=False)
 
     class _StubExtractor:
+
         def __init__(self) -> None:
             self.warmed = False
             self.closed = False

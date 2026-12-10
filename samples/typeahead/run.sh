@@ -16,8 +16,10 @@
 # One-command launcher for the Typeahead decision-model demo.
 #
 # Usage:
-#   ./run.sh          # Builds client if needed and serves on http://127.0.0.1:8010
-#   ./run.sh --dev    # Runs FastAPI (127.0.0.1:8010) + Vite HMR (127.0.0.1:5173)
+#   ./run.sh                    # Installs GLiNER2 extra, builds client if needed, serves on http://127.0.0.1:8010
+#   ./run.sh --dev              # Runs FastAPI (127.0.0.1:8010) + Vite HMR (127.0.0.1:5173)
+#   ./run.sh --no-extract       # Skips GLiNER2 extra and defaults EXTRACTOR_BACKEND=regex
+#   ./run.sh --no-extract --dev # Dev HMR mode without reloading GLiNER2 on server edits
 #
 # Defaults to DECISION_BACKEND=standin so no API keys are required.
 # Switch backends with:
@@ -30,10 +32,37 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${PORT:-8010}"
 export DECISION_BACKEND="${DECISION_BACKEND:-standin}"
 
-cd "$SCRIPT_DIR"
-uv sync
+DEV_MODE=false
+NO_EXTRACT=false
+for arg in "$@"; do
+  case "$arg" in
+    --dev)
+      DEV_MODE=true
+      ;;
+    --no-extract)
+      NO_EXTRACT=true
+      ;;
+    -h|--help)
+      echo "Usage: ./run.sh [--dev] [--no-extract]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $arg (supported: --dev, --no-extract)" >&2
+      exit 2
+      ;;
+  esac
+done
 
-if [[ "${1:-}" == "--dev" ]]; then
+cd "$SCRIPT_DIR"
+if [[ "$NO_EXTRACT" == true ]]; then
+  export EXTRACTOR_BACKEND="${EXTRACTOR_BACKEND:-regex}"
+  uv sync --inexact
+else
+  export EXTRACTOR_BACKEND="${EXTRACTOR_BACKEND:-auto}"
+  uv sync --extra extract
+fi
+
+if [[ "$DEV_MODE" == true ]]; then
   (
     cd "$SCRIPT_DIR/client"
     if [[ ! -d node_modules ]]; then
@@ -43,7 +72,7 @@ if [[ "${1:-}" == "--dev" ]]; then
   ) &
   VITE_PID=$!
   trap 'kill "$VITE_PID" 2>/dev/null || true' EXIT
-  echo "Starting FastAPI on http://127.0.0.1:${PORT} (Vite dev on http://127.0.0.1:5173) [backend=${DECISION_BACKEND}]"
+  echo "Starting FastAPI on http://127.0.0.1:${PORT} (Vite dev on http://127.0.0.1:5173) [backend=${DECISION_BACKEND} extractor=${EXTRACTOR_BACKEND}]"
   exec uv run uvicorn server.app:app --reload --host 127.0.0.1 --port "$PORT"
 fi
 
@@ -58,5 +87,5 @@ if [[ ! -f "$SCRIPT_DIR/client/dist/index.html" ]]; then
   )
 fi
 
-echo "Serving Typeahead demo at http://127.0.0.1:${PORT} [backend=${DECISION_BACKEND}]"
+echo "Serving Typeahead demo at http://127.0.0.1:${PORT} [backend=${DECISION_BACKEND} extractor=${EXTRACTOR_BACKEND}]"
 exec uv run uvicorn server.app:app --host 127.0.0.1 --port "$PORT"

@@ -40,12 +40,20 @@ def format_markdown_table(summary: dict[str, dict[str, object]]) -> str:
             "No matching batches found (pass --include-standin to include stand-in"
             " rows)."
         )
+    has_extractor = any(
+        float(stats.get("extractor_p50_ms", 0.0)) > 0.0
+        or float(stats.get("extractor_p95_ms", 0.0)) > 0.0
+        for stats in summary.values()
+    )
+    ext_header = " Extractor p50/p95 (ms) |" if has_extractor else ""
+    ext_align = " ---: |" if has_extractor else ""
     lines = [
         (
-            "| Backend | Batches | p50 (ms) | p95 (ms) | Median Qs | Below Threshold |"
-            " Fallback | Router Skips (Saved Qs) |"
+            "| Backend | Batches | p50 (ms) | p95 (ms) |"
+            f"{ext_header}"
+            " Median Qs | Below Threshold | Fallback | Router Skips (Saved Qs) |"
         ),
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
+        f"| :--- | ---: | ---: | ---: |{ext_align} ---: | ---: | ---: | :--- |",
     ]
     for backend, stats in summary.items():
         below_pct = f"{float(stats['below_threshold_share']) * 100:.1f}%"
@@ -53,9 +61,15 @@ def format_markdown_table(summary: dict[str, dict[str, object]]) -> str:
         skip_str = (
             f"{stats['router_skip_count']} (-{stats['router_skip_saved_questions']} Qs)"
         )
+        ext_cell = (
+            f" {stats.get('extractor_p50_ms', 0.0)}/{stats.get('extractor_p95_ms', 0.0)} |"
+            if has_extractor
+            else ""
+        )
         lines.append(
             f"| {backend} | {stats['batches']} | {stats['p50_ms']} | {stats['p95_ms']}"
-            f" | {stats['median_questions']} | {below_pct} | {fb_pct} | {skip_str} |"
+            f" |{ext_cell} {stats['median_questions']} | {below_pct} | {fb_pct}"
+            f" | {skip_str} |"
         )
     return "\n".join(lines)
 
