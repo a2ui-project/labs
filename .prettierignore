@@ -34,3 +34,8 @@ samples/travel-a2ui/skills/express-modular/
 
 # Compiled A2UI template golden fixtures checked byte-for-byte by templates.test.ts.
 plugin/sideshow/packages/mcp-server/tests/fixtures/templates/*.golden.json
+
+# Sent to the model as they are by samples/compose-big-bento: two prompt files
+# and the A2UI v0.9 message schemas. Reformatting them would change the model's
+# input.
+samples/compose-big-bento/app/src/main/res/raw/

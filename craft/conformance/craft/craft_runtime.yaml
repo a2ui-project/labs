@@ -1541,26 +1541,153 @@
         states:
           - {at: [children, 0], widget: "main::Counter", value: {"n": {$: int, value: 0}}}
           - {at: [children, 1], widget: "main::Counter", value: {"n": {$: int, value: 1}}}
-- name: a_stateless_template_uses_the_nearest_stateful_one
+- name: state_is_only_that_of_the_declaring_template
   action: expand_template
   features: [F-CRAFT-RT-10]
-  description: "State references in a template without initial state read and set the state of the nearest stateful template it is expanded in; with none, they read absent."
+  description: "State references in a template without initial state read absent, and its setters fail with noState, even when it is expanded inside a stateful template: state is only ever that of the template whose body reads it."
   libraries:
     main: |
       import core;
-      widget OpenButton = Button(onPressed: set state.open = true, open: state.open);
-      widget Panel { open: false } = Column(children: [OpenButton(), Text(text: state.open)]);
-      widget root = Row(children: [Panel(), OpenLabel()]);
       widget OpenLabel = Text(text: state.open);
+      widget OpenButton = Button(onPressed: set state.open = true);
+      widget Panel { open: false } = Column(children: [OpenLabel(), OpenButton(), Text(text: state.open)]);
+      widget root = Panel();
   expect:
     tree:
       {
         $: widget,
-        name: "core::Row",
+        name: "core::Column",
         args:
           {
             children:
               [
+                {$: widget, name: "core::Text", args: {text: {$: missing}}},
+                {$: error, kind: noState},
+                {$: widget, name: "core::Text", args: {text: false}},
+              ],
+          },
+      }
+    states: [{at: [], widget: "main::Panel", value: {open: false}}]
+    errors: [{at: [children, 1], kind: noState, template: "main::OpenButton", line: 3}]
+- name: state_reaches_a_stateless_template_through_its_arguments
+  action: expand_template
+  features: [F-CRAFT-RT-10]
+  description: "Control: a stateful template passes its state and a setter of it to a stateless one as arguments, which are evaluated in the caller's scope; the setter sets the caller's state."
+  libraries:
+    main: |
+      import core;
+      widget OpenButton = Button(onPressed: args.onOpen, open: args.open);
+      widget Panel { open: false } = Column(children: [OpenButton(onOpen: set state.open = true, open: state.open)]);
+      widget root = Panel();
+  expect:
+    tree:
+      {
+        $: widget,
+        name: "core::Column",
+        args:
+          {
+            children:
+              [
+                {
+                  $: widget,
+                  name: "core::Button",
+                  args:
+                    {
+                      onPressed:
+                        {
+                          $: setState,
+                          state: {at: [], widget: "main::Panel"},
+                          parts: [open],
+                          value: true,
+                        },
+                      open: false,
+                    },
+                },
+              ],
+          },
+      }
+    states: [{at: [], widget: "main::Panel", value: {open: false}}]
+  steps:
+    - fire: [children, 0, onPressed]
+      expect:
+        tree:
+          {
+            $: widget,
+            name: "core::Column",
+            args:
+              {
+                children:
+                  [
+                    {
+                      $: widget,
+                      name: "core::Button",
+                      args:
+                        {
+                          onPressed:
+                            {
+                              $: setState,
+                              state: {at: [], widget: "main::Panel"},
+                              parts: [open],
+                              value: true,
+                            },
+                          open: true,
+                        },
+                    },
+                  ],
+              },
+          }
+        states: [{at: [], widget: "main::Panel", value: {open: true}}]
+- name: a_stateful_wrapper_does_not_change_whose_state_is_set
+  action: expand_template
+  features: [F-CRAFT-RT-10]
+  description: "A stateless list that sets its caller's state through a setter passed down as an argument sets it whether the wrapper between them is stateless or has state of its own."
+  libraries:
+    main: |
+      import core;
+      widget FeedList = Column(children: [Button(onPressed: args.onOpen)]);
+      widget HomeTab = Column(children: [FeedList(onOpen: args.onOpen)]);
+      widget HomeTabV2 { collapsed: false } = Column(children: [FeedList(onOpen: args.onOpen)]);
+      widget root { detail: "" } = Column(children: [
+        Text(text: state.detail),
+        HomeTab(onOpen: set state.detail = "home"),
+        HomeTabV2(onOpen: set state.detail = "v2"),
+      ]);
+  expect:
+    states:
+      - {at: [], widget: "main::root", value: {detail: ""}}
+      - {at: [children, 2], widget: "main::HomeTabV2", value: {collapsed: false}}
+  steps:
+    - fire: [children, 2, children, 0, children, 0, onPressed]
+      expect:
+        states:
+          - {at: [], widget: "main::root", value: {detail: v2}}
+          - {at: [children, 2], widget: "main::HomeTabV2", value: {collapsed: false}}
+    - fire: [children, 1, children, 0, children, 0, onPressed]
+      expect:
+        states:
+          - {at: [], widget: "main::root", value: {detail: home}}
+          - {at: [children, 2], widget: "main::HomeTabV2", value: {collapsed: false}}
+- name: a_stateless_template_cannot_set_its_callers_state
+  action: expand_template
+  features: [F-CRAFT-RT-10]
+  description: "A setter written in a stateless template fails with noState at expansion, whether the wrapper around it is stateless or stateful, instead of silently setting the nearest stateful template's state."
+  libraries:
+    main: |
+      import core;
+      widget FeedList = Column(children: [Button(onPressed: set state.detail = "p1")]);
+      widget HomeTab = Column(children: [FeedList()]);
+      widget HomeTabV2 { collapsed: false } = Column(children: [FeedList()]);
+      widget root { detail: "" } = Column(children: [Text(text: state.detail), HomeTab(), HomeTabV2()]);
+  expect:
+    tree:
+      {
+        $: widget,
+        name: "core::Column",
+        args:
+          {
+            children:
+              [
+                {$: widget, name: "core::Text", args: {text: ""}},
                 {
                   $: widget,
                   name: "core::Column",
@@ -1570,32 +1697,46 @@
                         [
                           {
                             $: widget,
-                            name: "core::Button",
-                            args:
-                              {
-                                onPressed:
-                                  {
-                                    $: setState,
-                                    state: {at: [children, 0], widget: "main::Panel"},
-                                    parts: [open],
-                                    value: true,
-                                  },
-                                open: false,
-                              },
+                            name: "core::Column",
+                            args: {children: [{$: error, kind: noState}]},
                           },
-                          {$: widget, name: "core::Text", args: {text: false}},
                         ],
                     },
                 },
-                {$: widget, name: "core::Text", args: {text: {$: missing}}},
+                {
+                  $: widget,
+                  name: "core::Column",
+                  args:
+                    {
+                      children:
+                        [
+                          {
+                            $: widget,
+                            name: "core::Column",
+                            args: {children: [{$: error, kind: noState}]},
+                          },
+                        ],
+                    },
+                },
               ],
           },
       }
-    states: [{at: [children, 0], widget: "main::Panel", value: {open: false}}]
-  steps:
-    - fire: [children, 0, children, 0, onPressed]
-      expect:
-        states: [{at: [children, 0], widget: "main::Panel", value: {open: true}}]
+    states:
+      - {at: [], widget: "main::root", value: {detail: ""}}
+      - {at: [children, 2], widget: "main::HomeTabV2", value: {collapsed: false}}
+    errors:
+      - {
+          at: [children, 1, children, 0, children, 0],
+          kind: noState,
+          template: "main::FeedList",
+          line: 2,
+        }
+      - {
+          at: [children, 2, children, 0, children, 0],
+          kind: noState,
+          template: "main::FeedList",
+          line: 2,
+        }
 - name: templates_at_the_same_position_have_separate_state
   action: expand_template
   features: [F-CRAFT-RT-10]
@@ -2411,3 +2552,1152 @@
     tree: {$: widget, name: "core::Column", args: {children: [{$: error, kind: depthExceeded}]}}
     errors:
       - {at: [children, 0], kind: depthExceeded, template: "main::root", line: 3}
+
+# event arguments
+
+- name: a_text_field_sets_local_state_from_the_event
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: 'A setter whose value reads event is left for firing: its node''s value is {$: fireTime}, it is runnable, and firing it with {value: "abc"} stores the typed text in local state.'
+  libraries:
+    main: |
+      import core;
+      widget root { q: "" } = Column(children: [Text(text: state.q), Box(onChanged: set state.q = event.value)]);
+  expect:
+    tree:
+      {
+        $: widget,
+        name: "core::Column",
+        args:
+          {
+            children:
+              [
+                {$: widget, name: "core::Text", args: {text: ""}},
+                {
+                  $: widget,
+                  name: "core::Box",
+                  args:
+                    {
+                      onChanged:
+                        {
+                          $: setState,
+                          state: {at: [], widget: "main::root"},
+                          parts: [q],
+                          value: {$: fireTime},
+                        },
+                    },
+                },
+              ],
+          },
+      }
+    states: [{at: [], widget: "main::root", value: {q: ""}}]
+  steps:
+    - runnable: [children, 1, onChanged]
+      expect: {runnable: true}
+    - fire: [children, 1, onChanged]
+      event_args: '{ value: "abc" }'
+      expect:
+        tree:
+          {
+            $: widget,
+            name: "core::Column",
+            args:
+              {
+                children:
+                  [
+                    {$: widget, name: "core::Text", args: {text: abc}},
+                    {
+                      $: widget,
+                      name: "core::Box",
+                      args:
+                        {
+                          onChanged:
+                            {
+                              $: setState,
+                              state: {at: [], widget: "main::root"},
+                              parts: [q],
+                              value: {$: fireTime},
+                            },
+                        },
+                    },
+                  ],
+              },
+          }
+        states: [{at: [], widget: "main::root", value: {q: abc}}]
+- name: firings_before_the_next_expansion_read_the_state_when_fired
+  action: expand_template
+  features: [F-CRAFT-RT-14, F-CRAFT-RT-09]
+  description: "A setter left for firing reads state when it fires, so firing a handler of an earlier expansion again (taps before the next frame) adds up; a setter computed at expansion (control) sets the value computed then, so firing it again sets the same value."
+  libraries:
+    main: |
+      import core;
+      widget root { n: 0, m: 0 } = Column(children: [
+        Button(onPressed: set state.n = add(a: state.n, b: event.step)),
+        Button(onPressed: set state.m = add(a: state.m, b: 1)),
+      ]);
+  expect:
+    states:
+      [{at: [], widget: "main::root", value: {"n": {$: int, value: 0}, m: {$: int, value: 0}}}]
+  steps:
+    - fire: [children, 0, onPressed]
+      event_args: "{ step: 1 }"
+      expect:
+        states:
+          [{at: [], widget: "main::root", value: {"n": {$: int, value: 1}, m: {$: int, value: 0}}}]
+    - fire: [children, 0, onPressed]
+      in: previous
+      event_args: "{ step: 1 }"
+      expect:
+        states:
+          [{at: [], widget: "main::root", value: {"n": {$: int, value: 2}, m: {$: int, value: 0}}}]
+    - fire: [children, 0, onPressed]
+      in: previous
+      event_args: "{ step: 1 }"
+      expect:
+        states:
+          [{at: [], widget: "main::root", value: {"n": {$: int, value: 3}, m: {$: int, value: 0}}}]
+    - fire: [children, 1, onPressed]
+      expect:
+        states:
+          [{at: [], widget: "main::root", value: {"n": {$: int, value: 3}, m: {$: int, value: 1}}}]
+    - fire: [children, 1, onPressed]
+      in: previous
+      expect:
+        states:
+          [{at: [], widget: "main::root", value: {"n": {$: int, value: 3}, m: {$: int, value: 1}}}]
+- name: setters_fired_together_read_the_state_as_the_firing_began
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "Two setters left for firing in one list both read the state as it was when the firing began, so the second does not see the first's change."
+  libraries:
+    main: |
+      import core;
+      widget root { n: 0 } = Button(onPressed: [
+        set state.n = add(a: state.n, b: event.step),
+        set state.n = add(a: state.n, b: event.step),
+      ]);
+  expect:
+    states: [{at: [], widget: "main::root", value: {"n": {$: int, value: 0}}}]
+  steps:
+    - fire: [onPressed]
+      event_args: "{ step: 5 }"
+      expect:
+        states: [{at: [], widget: "main::root", value: {"n": {$: int, value: 5}}}]
+- name: call_and_event_arguments_read_the_event
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "The arguments of call and of an event handler that read event are left for firing; their merges keep the rules of requirement 9 (call's arguments win over the event's, the event's win over an event handler's)."
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [
+        Box(onChanged: call args.onValue { value: multiply(a: event.value, b: 2), label: args.label }),
+        Box(onChanged: event "changed" { text: event.value, id: args.id }),
+      ]);
+  args: '{ label: "L", id: 7 }'
+  host_handlers: {onValue: setValue}
+  expect:
+    tree:
+      {
+        $: widget,
+        name: "core::Column",
+        args:
+          {
+            children:
+              [
+                {
+                  $: widget,
+                  name: "core::Box",
+                  args:
+                    {
+                      onChanged:
+                        {$: call, handler: {$: hostHandler, id: setValue}, args: {$: fireTime}},
+                    },
+                },
+                {
+                  $: widget,
+                  name: "core::Box",
+                  args: {onChanged: {$: event, name: changed, args: {$: fireTime}}},
+                },
+              ],
+          },
+      }
+  steps:
+    - fire: [children, 0, onChanged]
+      event_args: "{ value: 5, extra: 1 }"
+      expect:
+        events:
+          [
+            {
+              hostHandler: setValue,
+              args: {value: {$: int, value: 10}, extra: {$: int, value: 1}, label: L},
+            },
+          ]
+    - fire: [children, 1, onChanged]
+      event_args: '{ value: "x" }'
+      expect:
+        events: [{event: changed, args: {text: x, id: {$: int, value: 7}, value: x}}]
+- name: a_setter_applied_through_call_reads_the_applied_arguments
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "A setter passed to a template that applies it with call reads, as event, the arguments it is fired with: the event's merged with the call's."
+  libraries:
+    main: |
+      import core;
+      widget Toggle = Button(onPressed: call args.onToggle { value: true });
+      widget root { on: false } = Column(children: [Text(text: state.on), Toggle(onToggle: set state.on = event.value)]);
+  expect:
+    tree:
+      {
+        $: widget,
+        name: "core::Column",
+        args:
+          {
+            children:
+              [
+                {$: widget, name: "core::Text", args: {text: false}},
+                {
+                  $: widget,
+                  name: "core::Button",
+                  args:
+                    {
+                      onPressed:
+                        {
+                          $: call,
+                          handler:
+                            {
+                              $: setState,
+                              state: {at: [], widget: "main::root"},
+                              parts: ["on"],
+                              value: {$: fireTime},
+                            },
+                          args: {value: true},
+                        },
+                    },
+                },
+              ],
+          },
+      }
+    states: [{at: [], widget: "main::root", value: {"on": false}}]
+  steps:
+    - fire: [children, 1, onPressed]
+      expect:
+        states: [{at: [], widget: "main::root", value: {"on": true}}]
+- name: a_payload_reads_the_arguments_and_data_of_its_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "A payload left for firing reads arguments and data as they were at the expansion that gave the handler, and state and event when it fires: a handler of the expansion before a data update still uses the old data."
+  libraries:
+    main: |
+      import core;
+      widget Field { q: "" } = Column(children: [
+        Text(text: state.q),
+        Box(onChanged: set state.q = concat(a: args.prefix, b: concat(a: data.sep, b: event.value))),
+      ]);
+      widget root = Field(prefix: data.prefix);
+  data: '{ prefix: "a", sep: "-" }'
+  expect:
+    states: [{at: [], widget: "main::Field", value: {q: ""}}]
+  steps:
+    - data: '{ prefix: "b", sep: "+" }'
+      expect:
+        states: [{at: [], widget: "main::Field", value: {q: ""}}]
+    - fire: [children, 1, onChanged]
+      in: previous
+      event_args: '{ value: "x" }'
+      expect:
+        states: [{at: [], widget: "main::Field", value: {q: a-x}}]
+    - fire: [children, 1, onChanged]
+      event_args: '{ value: "y" }'
+      expect:
+        states: [{at: [], widget: "main::Field", value: {q: b+y}}]
+- name: a_payload_reads_its_template_arguments_at_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "The template arguments that a payload left for firing references are read at expansion, even when nothing else reads them: after the caller's state changes and before the next expansion, the payload still sees the argument's value at expansion (v = 0, so q = 1, not 6)."
+  libraries:
+    main: |
+      import core;
+      widget Card { q: 0 } = Button(onTap: set state.q = add(a: args.v, b: event.x));
+      widget root { n: 0 } = Box(c: Card(v: state.n), inc: set state.n = 5);
+  expect:
+    tree:
+      {
+        $: widget,
+        name: "core::Box",
+        args:
+          {
+            c:
+              {
+                $: widget,
+                name: "core::Button",
+                args:
+                  {
+                    onTap:
+                      {
+                        $: setState,
+                        state: {at: [c], widget: "main::Card"},
+                        parts: [q],
+                        value: {$: fireTime},
+                      },
+                  },
+              },
+            inc:
+              {
+                $: setState,
+                state: {at: [], widget: "main::root"},
+                parts: [n],
+                value: {$: int, value: 5},
+              },
+          },
+      }
+    states:
+      - {at: [], widget: "main::root", value: {"n": {$: int, value: 0}}}
+      - {at: [c], widget: "main::Card", value: {q: {$: int, value: 0}}}
+  steps:
+    - fire: [inc]
+      expect:
+        states:
+          - {at: [], widget: "main::root", value: {"n": {$: int, value: 5}}}
+          - {at: [c], widget: "main::Card", value: {q: {$: int, value: 0}}}
+    - fire: [c, onTap]
+      in: previous
+      event_args: "{ x: 1 }"
+      expect:
+        states:
+          - {at: [], widget: "main::root", value: {"n": {$: int, value: 5}}}
+          - {at: [c], widget: "main::Card", value: {q: {$: int, value: 1}}}
+- name: an_argument_that_fails_fails_only_the_firings_that_read_it
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "The arguments a payload reads are evaluated at expansion; one that fails gives no error node there, and fails (with its kind) only a firing whose payload reads it."
+  libraries:
+    main: |
+      import core;
+      import fmt;
+      widget Field { v: "" } = Box(onChanged: set state.v = switch event.ok { true: event.value, default: args.bad });
+      widget root = Field(bad: fmt::fail());
+  expect:
+    tree:
+      {
+        $: widget,
+        name: "core::Box",
+        args:
+          {
+            onChanged:
+              {
+                $: setState,
+                state: {at: [], widget: "main::Field"},
+                parts: [v],
+                value: {$: fireTime},
+              },
+          },
+      }
+    states: [{at: [], widget: "main::Field", value: {v: ""}}]
+  steps:
+    - fire: [onChanged]
+      event_args: '{ ok: true, value: "x" }'
+      expect:
+        states: [{at: [], widget: "main::Field", value: {v: x}}]
+    - fire: [onChanged]
+      event_args: "{ ok: false }"
+      expect:
+        fire_errors: [functionFailed]
+        states: [{at: [], widget: "main::Field", value: {v: x}}]
+- name: a_setter_whose_payload_fails_when_fired_changes_nothing
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "A setter value that fails when fired gives a firing error of the kind an expansion would report (functionFailed, invalidValue for a widget, unknownFunction), or absentValue when it is absent; the state is unchanged and the rest of the firing goes on."
+  libraries:
+    main: |
+      import core;
+      import fmt;
+      widget root { v: 0 } = Button(onPressed: [
+        set state.v = switch event.mode { "fail": fmt::fail(), "widget": Text(), "unknown": nope(), default: event.v },
+        event "after" { mode: event.mode },
+      ]);
+  expect:
+    states: [{at: [], widget: "main::root", value: {v: {$: int, value: 0}}}]
+  steps:
+    - fire: [onPressed]
+      event_args: '{ mode: "fail" }'
+      expect:
+        events: [{event: after, args: {mode: fail}}]
+        fire_errors: [functionFailed]
+        states: [{at: [], widget: "main::root", value: {v: {$: int, value: 0}}}]
+    - fire: [onPressed]
+      event_args: '{ mode: "widget" }'
+      expect:
+        events: [{event: after, args: {mode: widget}}]
+        fire_errors: [invalidValue]
+        states: [{at: [], widget: "main::root", value: {v: {$: int, value: 0}}}]
+    - fire: [onPressed]
+      event_args: '{ mode: "unknown" }'
+      expect:
+        events: [{event: after, args: {mode: unknown}}]
+        fire_errors: [unknownFunction]
+        states: [{at: [], widget: "main::root", value: {v: {$: int, value: 0}}}]
+    - fire: [onPressed]
+      event_args: '{ mode: "set" }'
+      expect:
+        events: [{event: after, args: {mode: set}}]
+        fire_errors: [absentValue]
+        states: [{at: [], widget: "main::root", value: {v: {$: int, value: 0}}}]
+    - fire: [onPressed]
+      event_args: '{ mode: "set", v: 3 }'
+      expect:
+        events: [{event: after, args: {mode: set, v: {$: int, value: 3}}}]
+        states: [{at: [], widget: "main::root", value: {v: {$: int, value: 3}}}]
+- name: a_call_or_event_whose_payload_fails_fires_nothing
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "When the arguments of call or of an event handler fail when fired, the call fires nothing and the event is not emitted; each gives a firing error and the rest of the firing goes on."
+  libraries:
+    main: |
+      import core;
+      import fmt;
+      widget root = Button(onPressed: [
+        call args.h { v: switch event.go { true: fmt::fail(), default: 1 } },
+        event "e" { v: switch event.go { true: fmt::fail(), default: 2 } },
+        args.h,
+      ]);
+  host_handlers: {h: host}
+  expect:
+    tree:
+      {
+        $: widget,
+        name: "core::Button",
+        args:
+          {
+            onPressed:
+              [
+                {$: call, handler: {$: hostHandler, id: host}, args: {$: fireTime}},
+                {$: event, name: e, args: {$: fireTime}},
+                {$: hostHandler, id: host},
+              ],
+          },
+      }
+  steps:
+    - fire: [onPressed]
+      event_args: "{ go: true }"
+      expect:
+        events: [{hostHandler: host, args: {go: true}}]
+        fire_errors: [functionFailed, functionFailed]
+    - fire: [onPressed]
+      event_args: "{ go: false }"
+      expect:
+        events:
+          - {hostHandler: host, args: {go: false, v: {$: int, value: 1}}}
+          - {event: e, args: {v: {$: int, value: 2}, go: false}}
+          - {hostHandler: host, args: {go: false}}
+- name: a_setter_of_a_dropped_instance_fails_before_its_payload_is_evaluated
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "A setter left for firing whose instance is no longer kept fails with unknownState without evaluating its value, which would fail."
+  libraries:
+    main: |
+      import core;
+      import fmt;
+      widget Counter { n: 0 } = Button(onPressed: set state.n = switch event.go { true: fmt::fail(), default: 1 });
+      widget root = Column(children: [...if data.show: Counter()]);
+  data: "{ show: true }"
+  expect:
+    states: [{at: [children, 0], widget: "main::Counter", value: {"n": {$: int, value: 0}}}]
+  steps:
+    - data: "{ show: false }"
+      expect:
+        tree: {$: widget, name: "core::Column", args: {children: []}}
+    - fire: [children, 0, onPressed]
+      in: previous
+      event_args: "{ go: true }"
+      expect:
+        fire_errors: [unknownState]
+        tree: {$: widget, name: "core::Column", args: {children: []}}
+- name: reuse_after_a_data_update_gives_the_full_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-15]
+  description: "After a data update, rows whose item did not change and the row that did are as a full expansion gives them."
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [Text(text: data.title), ...for m in data.rows: Row(item: m, prefix: args.prefix)]);
+      widget Row = Text(text: concat(a: args.prefix, b: args.item.label));
+  args: '{ prefix: "> " }'
+  data: '{ title: "Inbox", rows: [{ label: "a" }, { label: "b" }, { label: "c" }] }'
+  expect:
+    {
+      "tree":
+        {
+          "$": "widget",
+          "name": "core::Column",
+          "args":
+            {
+              "children":
+                [
+                  {"$": "widget", "name": "core::Text", "args": {"text": "Inbox"}},
+                  {"$": "widget", "name": "core::Text", "args": {"text": "> a"}},
+                  {"$": "widget", "name": "core::Text", "args": {"text": "> b"}},
+                  {"$": "widget", "name": "core::Text", "args": {"text": "> c"}},
+                ],
+            },
+        },
+    }
+  steps:
+    - data: '{ title: "Inbox", rows: [{ label: "a" }, { label: "x" }, { label: "c" }] }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": "Inbox"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "> a"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "> x"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "> c"}},
+                    ],
+                },
+            },
+        }
+    - data: '{ title: "Inbox", rows: [{ label: "x" }, { label: "c" }] }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": "Inbox"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "> x"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "> c"}},
+                    ],
+                },
+            },
+        }
+- name: reuse_after_a_firing_gives_the_full_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-15]
+  description: "After a firing sets state, the field typed into and the others are as a full expansion gives them."
+  libraries:
+    main: |
+      import core;
+      widget root { a: "", b: "" } = Column(children: [
+        Field(value: state.a, onChanged: set state.a = event.value),
+        Field(value: state.b, onChanged: set state.b = event.value),
+      ]);
+      widget Field = Column(children: [Text(text: args.value), Button(onPressed: args.onChanged), ...if equals(a: args.value, b: ""): Text(text: "Required")]);
+  expect:
+    {
+      "tree":
+        {
+          "$": "widget",
+          "name": "core::Column",
+          "args":
+            {
+              "children":
+                [
+                  {
+                    "$": "widget",
+                    "name": "core::Column",
+                    "args":
+                      {
+                        "children":
+                          [
+                            {"$": "widget", "name": "core::Text", "args": {"text": ""}},
+                            {
+                              "$": "widget",
+                              "name": "core::Button",
+                              "args":
+                                {
+                                  "onPressed":
+                                    {
+                                      "$": "setState",
+                                      "state": {"at": [], "widget": "main::root"},
+                                      "parts": ["a"],
+                                      "value": {"$": "fireTime"},
+                                    },
+                                },
+                            },
+                            {"$": "widget", "name": "core::Text", "args": {"text": "Required"}},
+                          ],
+                      },
+                  },
+                  {
+                    "$": "widget",
+                    "name": "core::Column",
+                    "args":
+                      {
+                        "children":
+                          [
+                            {"$": "widget", "name": "core::Text", "args": {"text": ""}},
+                            {
+                              "$": "widget",
+                              "name": "core::Button",
+                              "args":
+                                {
+                                  "onPressed":
+                                    {
+                                      "$": "setState",
+                                      "state": {"at": [], "widget": "main::root"},
+                                      "parts": ["b"],
+                                      "value": {"$": "fireTime"},
+                                    },
+                                },
+                            },
+                            {"$": "widget", "name": "core::Text", "args": {"text": "Required"}},
+                          ],
+                      },
+                  },
+                ],
+            },
+        },
+      "states": [{"at": [], "widget": "main::root", "value": {"a": "", "b": ""}}],
+    }
+  steps:
+    - fire: ["children", 1, "children", 1, "onPressed"]
+      event_args: '{ value: "typed" }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {
+                        "$": "widget",
+                        "name": "core::Column",
+                        "args":
+                          {
+                            "children":
+                              [
+                                {"$": "widget", "name": "core::Text", "args": {"text": ""}},
+                                {
+                                  "$": "widget",
+                                  "name": "core::Button",
+                                  "args":
+                                    {
+                                      "onPressed":
+                                        {
+                                          "$": "setState",
+                                          "state": {"at": [], "widget": "main::root"},
+                                          "parts": ["a"],
+                                          "value": {"$": "fireTime"},
+                                        },
+                                    },
+                                },
+                                {"$": "widget", "name": "core::Text", "args": {"text": "Required"}},
+                              ],
+                          },
+                      },
+                      {
+                        "$": "widget",
+                        "name": "core::Column",
+                        "args":
+                          {
+                            "children":
+                              [
+                                {"$": "widget", "name": "core::Text", "args": {"text": "typed"}},
+                                {
+                                  "$": "widget",
+                                  "name": "core::Button",
+                                  "args":
+                                    {
+                                      "onPressed":
+                                        {
+                                          "$": "setState",
+                                          "state": {"at": [], "widget": "main::root"},
+                                          "parts": ["b"],
+                                          "value": {"$": "fireTime"},
+                                        },
+                                    },
+                                },
+                              ],
+                          },
+                      },
+                    ],
+                },
+            },
+          "states": [{"at": [], "widget": "main::root", "value": {"a": "", "b": "typed"}}],
+        }
+    - fire: ["children", 1, "children", 1, "onPressed"]
+      event_args: '{ value: "" }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {
+                        "$": "widget",
+                        "name": "core::Column",
+                        "args":
+                          {
+                            "children":
+                              [
+                                {"$": "widget", "name": "core::Text", "args": {"text": ""}},
+                                {
+                                  "$": "widget",
+                                  "name": "core::Button",
+                                  "args":
+                                    {
+                                      "onPressed":
+                                        {
+                                          "$": "setState",
+                                          "state": {"at": [], "widget": "main::root"},
+                                          "parts": ["a"],
+                                          "value": {"$": "fireTime"},
+                                        },
+                                    },
+                                },
+                                {"$": "widget", "name": "core::Text", "args": {"text": "Required"}},
+                              ],
+                          },
+                      },
+                      {
+                        "$": "widget",
+                        "name": "core::Column",
+                        "args":
+                          {
+                            "children":
+                              [
+                                {"$": "widget", "name": "core::Text", "args": {"text": ""}},
+                                {
+                                  "$": "widget",
+                                  "name": "core::Button",
+                                  "args":
+                                    {
+                                      "onPressed":
+                                        {
+                                          "$": "setState",
+                                          "state": {"at": [], "widget": "main::root"},
+                                          "parts": ["b"],
+                                          "value": {"$": "fireTime"},
+                                        },
+                                    },
+                                },
+                                {"$": "widget", "name": "core::Text", "args": {"text": "Required"}},
+                              ],
+                          },
+                      },
+                    ],
+                },
+            },
+          "states": [{"at": [], "widget": "main::root", "value": {"a": "", "b": ""}}],
+        }
+- name: reuse_after_an_argument_update_gives_the_full_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-15]
+  description: "After the root's arguments change, templates that read the changed one and those that do not are as a full expansion gives them."
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [Title(text: args.title), Body(text: args.body), Footer()]);
+      widget Title = Text(text: args.text);
+      widget Body = Text(text: args.text);
+      widget Footer = Text(text: "footer");
+  args: '{ title: "a", body: "b" }'
+  expect:
+    {
+      "tree":
+        {
+          "$": "widget",
+          "name": "core::Column",
+          "args":
+            {
+              "children":
+                [
+                  {"$": "widget", "name": "core::Text", "args": {"text": "a"}},
+                  {"$": "widget", "name": "core::Text", "args": {"text": "b"}},
+                  {"$": "widget", "name": "core::Text", "args": {"text": "footer"}},
+                ],
+            },
+        },
+    }
+  steps:
+    - args: '{ title: "A", body: "b" }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": "A"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "b"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "footer"}},
+                    ],
+                },
+            },
+        }
+    - args: '{ body: "b" }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": {"$": "missing"}}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "b"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "footer"}},
+                    ],
+                },
+            },
+        }
+- name: reuse_after_a_media_change_gives_the_full_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-15]
+  description: "After the media context changes, a template that reads it and one that does not are as a full expansion gives them."
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [Wide(), Plain()]);
+      widget Wide = Text(text: switch media.width { "compact": "phone", default: "tablet" });
+      widget Plain = Text(text: "plain");
+  size: {"width": 300, "height": 600}
+  expect:
+    {
+      "tree":
+        {
+          "$": "widget",
+          "name": "core::Column",
+          "args":
+            {
+              "children":
+                [
+                  {"$": "widget", "name": "core::Text", "args": {"text": "phone"}},
+                  {"$": "widget", "name": "core::Text", "args": {"text": "plain"}},
+                ],
+            },
+        },
+    }
+  steps:
+    - size: {"width": 1300, "height": 900}
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": "tablet"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "plain"}},
+                    ],
+                },
+            },
+        }
+- name: reuse_after_a_registration_gives_the_full_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-15]
+  description: "After another library is registered again, templates of it and templates that read nothing it changed are as a full expansion gives them."
+  libraries:
+    ext: |
+      import core;
+      export widget Card = Text(text: "card");
+    main: |
+      import core;
+      import ext;
+      widget root = Column(children: [Local(), ext::Card()]);
+      widget Local = Text(text: "local");
+  expect:
+    {
+      "tree":
+        {
+          "$": "widget",
+          "name": "core::Column",
+          "args":
+            {
+              "children":
+                [
+                  {"$": "widget", "name": "core::Text", "args": {"text": "local"}},
+                  {"$": "widget", "name": "core::Text", "args": {"text": "card"}},
+                ],
+            },
+        },
+    }
+  steps:
+    - register:
+        ext: |
+          import core;
+          export widget Card = Box(child: Text(text: "new card"));
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": "local"}},
+                      {
+                        "$": "widget",
+                        "name": "core::Box",
+                        "args":
+                          {
+                            "child":
+                              {"$": "widget", "name": "core::Text", "args": {"text": "new card"}},
+                          },
+                      },
+                    ],
+                },
+            },
+        }
+- name: a_reused_template_takes_handlers_of_the_new_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-15]
+  description: "A handler passed to a template reads the loop variable of the expansion that gave it: after the item changes, firing it uses the new item."
+  libraries:
+    main: |
+      import core;
+      widget root { s: "" } = Column(children: [
+        Text(text: state.s),
+        ...for x in data.items: Item(h: set state.s = concat(a: x, b: event.value)),
+      ]);
+      widget Item = Button(onPressed: args.h);
+  data: '{ items: ["a", "b"] }'
+  expect:
+    {
+      "tree":
+        {
+          "$": "widget",
+          "name": "core::Column",
+          "args":
+            {
+              "children":
+                [
+                  {"$": "widget", "name": "core::Text", "args": {"text": ""}},
+                  {
+                    "$": "widget",
+                    "name": "core::Button",
+                    "args":
+                      {
+                        "onPressed":
+                          {
+                            "$": "setState",
+                            "state": {"at": [], "widget": "main::root"},
+                            "parts": ["s"],
+                            "value": {"$": "fireTime"},
+                          },
+                      },
+                  },
+                  {
+                    "$": "widget",
+                    "name": "core::Button",
+                    "args":
+                      {
+                        "onPressed":
+                          {
+                            "$": "setState",
+                            "state": {"at": [], "widget": "main::root"},
+                            "parts": ["s"],
+                            "value": {"$": "fireTime"},
+                          },
+                      },
+                  },
+                ],
+            },
+        },
+      "states": [{"at": [], "widget": "main::root", "value": {"s": ""}}],
+    }
+  steps:
+    - data: '{ items: ["z", "b"] }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": ""}},
+                      {
+                        "$": "widget",
+                        "name": "core::Button",
+                        "args":
+                          {
+                            "onPressed":
+                              {
+                                "$": "setState",
+                                "state": {"at": [], "widget": "main::root"},
+                                "parts": ["s"],
+                                "value": {"$": "fireTime"},
+                              },
+                          },
+                      },
+                      {
+                        "$": "widget",
+                        "name": "core::Button",
+                        "args":
+                          {
+                            "onPressed":
+                              {
+                                "$": "setState",
+                                "state": {"at": [], "widget": "main::root"},
+                                "parts": ["s"],
+                                "value": {"$": "fireTime"},
+                              },
+                          },
+                      },
+                    ],
+                },
+            },
+          "states": [{"at": [], "widget": "main::root", "value": {"s": ""}}],
+        }
+    - fire: ["children", 1, "onPressed"]
+      event_args: '{ value: "!" }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": "z!"}},
+                      {
+                        "$": "widget",
+                        "name": "core::Button",
+                        "args":
+                          {
+                            "onPressed":
+                              {
+                                "$": "setState",
+                                "state": {"at": [], "widget": "main::root"},
+                                "parts": ["s"],
+                                "value": {"$": "fireTime"},
+                              },
+                          },
+                      },
+                      {
+                        "$": "widget",
+                        "name": "core::Button",
+                        "args":
+                          {
+                            "onPressed":
+                              {
+                                "$": "setState",
+                                "state": {"at": [], "widget": "main::root"},
+                                "parts": ["s"],
+                                "value": {"$": "fireTime"},
+                              },
+                          },
+                      },
+                    ],
+                },
+            },
+          "states": [{"at": [], "widget": "main::root", "value": {"s": "z!"}}],
+        }
+- name: a_widget_argument_placed_elsewhere_after_an_update
+  action: expand_template
+  features: [F-CRAFT-RT-15]
+  description: "A widget passed in an argument and placed at another position after an update is expanded at that position, its errors there."
+  libraries:
+    main: |
+      import core;
+      widget root = Pair(w: Item());
+      widget Pair = Box(a: switch data.both { true: args.w, default: Text() }, b: args.w);
+      widget Item = Box(child: Nope());
+  data: "{ both: true }"
+  expect:
+    {
+      "tree":
+        {
+          "$": "widget",
+          "name": "core::Box",
+          "args":
+            {
+              "a": {"$": "error", "kind": "unknownFunction"},
+              "b": {"$": "error", "kind": "unknownFunction"},
+            },
+        },
+      "errors":
+        [{"at": ["a"], "kind": "unknownFunction"}, {"at": ["b"], "kind": "unknownFunction"}],
+    }
+  steps:
+    - data: "{ both: false }"
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Box",
+              "args":
+                {
+                  "a": {"$": "widget", "name": "core::Text", "args": {}},
+                  "b": {"$": "error", "kind": "unknownFunction"},
+                },
+            },
+          "errors": [{"at": ["b"], "kind": "unknownFunction"}],
+        }
+- name: limits_apply_to_the_whole_tree_after_updates
+  action: expand_template
+  features: [F-CRAFT-RT-15]
+  description: "Rows that an update leaves unchanged still count toward maxSteps: the third row makes the expansion exceed it, as it does a full expansion."
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [...for m in data.rows: Row(item: m)]);
+      widget Row = Text(text: concat(a: args.item, b: "!"));
+  data: '{ rows: ["a"] }'
+  limits: {"maxSteps": 20}
+  expect:
+    {
+      "tree":
+        {
+          "$": "widget",
+          "name": "core::Column",
+          "args": {"children": [{"$": "widget", "name": "core::Text", "args": {"text": "a!"}}]},
+        },
+    }
+  steps:
+    - data: '{ rows: ["a", "b"] }'
+      expect:
+        {
+          "tree":
+            {
+              "$": "widget",
+              "name": "core::Column",
+              "args":
+                {
+                  "children":
+                    [
+                      {"$": "widget", "name": "core::Text", "args": {"text": "a!"}},
+                      {"$": "widget", "name": "core::Text", "args": {"text": "b!"}},
+                    ],
+                },
+            },
+        }
+    - data: '{ rows: ["a", "b", "c"] }'
+      expect:
+        {
+          "tree": {"$": "error", "kind": "stepsExceeded"},
+          "errors": [{"at": [], "kind": "stepsExceeded"}],
+        }

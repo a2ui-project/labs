@@ -17,6 +17,7 @@ Each sample is organized in its own sub-folder with a dedicated `README.md` cont
 
 ## Available Samples
 
+- [`compose-big-bento`](./compose-big-bento/): Android app for the Jetpack Compose A2UI renderer, with a Gemini model as the agent.
 - [`flutter-starter`](./flutter-starter/): Starter project for building A2UI client applications with Flutter.
 - [`typescript-starter`](./typescript-starter/): Starter project for building A2UI client applications with TypeScript and Node.js.
 - [`yjs-a2ui`](./yjs-a2ui/): Experimental real-time collaboration sample where multiple users and an AI agent can co-edit an A2UI interface simultaneously, powered by an Angular frontend and a Go (`ygo`) backend, using Yjs CRDT.

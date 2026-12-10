@@ -600,6 +600,20 @@ class MediaReference extends Reference {
   String toString() => 'media.${parts.join(".")}';
 }
 
+/// Reference to the arguments of the event that fires a handler:
+/// `event.value` has the parts `["value"]`. It is read only in a handler's
+/// payload, which is then evaluated when the handler fires (see the
+/// `craft_runtime` blueprint).
+class EventArgReference extends Reference {
+  /// Wraps the given [parts] as an [EventArgReference].
+  ///
+  /// The [parts] must not be mutated after the object is created.
+  const EventArgReference(super.parts);
+
+  @override
+  String toString() => 'event.${parts.join(".")}';
+}
+
 /// Reference to the static metadata that the host registered for a named
 /// widget or function.
 ///

@@ -125,5 +125,5 @@ void _value(ConformanceTestCase c) {
     return;
   }
   expect(expected.keys, <String>['value'], reason: 'expect has one key');
-  expect(evaluate(), expected['value']);
+  expect(evaluate(), canonicalEquals(expected['value']));
 }

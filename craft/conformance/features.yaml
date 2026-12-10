@@ -53,6 +53,12 @@
   blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#6-line-breaks
   claimedBy:
     - dart-craft
+- id: F-CRAFT-TEXT-07
+  title: "Text Format: event argument references"
+  specAnchor: blueprints/features/craft_text_format.blueprint.md#7-event-argument-references
+  blueprintAnchor: blueprints/features/craft_text_format.blueprint.md#7-event-argument-references
+  claimedBy:
+    - dart-craft
 - id: F-CRAFT-NAMES-01
   title: "Libraries and Names: qualified names"
   specAnchor: blueprints/features/craft_libraries_and_names.blueprint.md#1-qualified-names
@@ -311,6 +317,36 @@
   blueprintAnchor: blueprints/features/craft_functions.blueprint.md#13-optional-values
   claimedBy:
     - dart-craft
+- id: F-CRAFT-FUNC-14
+  title: "Functions: splitting, joining and replacing"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#14-splitting-joining-and-replacing
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#14-splitting-joining-and-replacing
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-FUNC-15
+  title: "Functions: regex dialect"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#15-regex-dialect
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#15-regex-dialect
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-FUNC-16
+  title: "Functions: regex functions"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#16-regex-functions
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#16-regex-functions
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-FUNC-17
+  title: "Functions: numbers from strings"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#17-numbers-from-strings
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#17-numbers-from-strings
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-FUNC-18
+  title: "Functions: dates"
+  specAnchor: blueprints/features/craft_functions.blueprint.md#18-dates
+  blueprintAnchor: blueprints/features/craft_functions.blueprint.md#18-dates
+  claimedBy:
+    - dart-craft
 - id: F-CRAFT-REG-01
   title: "Template Registry: registration"
   specAnchor: blueprints/features/craft_template_registry.blueprint.md#1-registration
@@ -449,6 +485,18 @@
   blueprintAnchor: blueprints/features/craft_runtime.blueprint.md#13-updates
   claimedBy:
     - dart-craft
+- id: F-CRAFT-RT-14
+  title: "Runtime: event arguments"
+  specAnchor: blueprints/features/craft_runtime.blueprint.md#14-event-arguments
+  blueprintAnchor: blueprints/features/craft_runtime.blueprint.md#14-event-arguments
+  claimedBy:
+    - dart-craft
+- id: F-CRAFT-RT-15
+  title: "Runtime: incremental expansion"
+  specAnchor: blueprints/features/craft_runtime.blueprint.md#15-incremental-expansion
+  blueprintAnchor: blueprints/features/craft_runtime.blueprint.md#15-incremental-expansion
+  claimedBy:
+    - dart-craft
 - id: F-CRAFT-A2UI-01
   title: "A2UI Integration: catalog components"
   specAnchor: blueprints/features/craft_a2ui_integration.blueprint.md#1-catalog-components
@@ -576,3 +624,66 @@
   blueprintAnchor: blueprints/features/craft_limits.blueprint.md#9-firing
   claimedBy:
     - dart-craft
+- id: F-CRAFT-BLOCKS-01
+  title: "Building Blocks: blocks and metadata"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#1-blocks-and-metadata
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#1-blocks-and-metadata
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.
+- id: F-CRAFT-BLOCKS-02
+  title: "Building Blocks: value formats"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#2-value-formats
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#2-value-formats
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.
+- id: F-CRAFT-BLOCKS-03
+  title: "Building Blocks: sizing"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#3-sizing
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#3-sizing
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.
+- id: F-CRAFT-BLOCKS-04
+  title: "Building Blocks: Row and Column"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#4-row-and-column
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#4-row-and-column
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.
+- id: F-CRAFT-BLOCKS-05
+  title: "Building Blocks: Stack, Box, ScrollView and Grid"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#5-stack-box-scrollview-and-grid
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#5-stack-box-scrollview-and-grid
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.
+- id: F-CRAFT-BLOCKS-06
+  title: "Building Blocks: LazyList"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#6-lazylist
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#6-lazylist
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.
+- id: F-CRAFT-BLOCKS-07
+  title: "Building Blocks: Text, Image, Icon and Divider"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#7-text-image-icon-and-divider
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#7-text-image-icon-and-divider
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.
+- id: F-CRAFT-BLOCKS-08
+  title: "Building Blocks: controls"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#8-controls
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#8-controls
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.
+- id: F-CRAFT-BLOCKS-09
+  title: "Building Blocks: accessibility"
+  specAnchor: blueprints/features/craft_building_blocks.blueprint.md#9-accessibility
+  blueprintAnchor: blueprints/features/craft_building_blocks.blueprint.md#9-accessibility
+  claimedBy:
+    - dart-craft-flutter
+  uncovered: The building blocks need a UI framework; covered by the widget tests of packages/a2ui_craft_building_blocks/test/.

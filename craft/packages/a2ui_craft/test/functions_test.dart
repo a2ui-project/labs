@@ -129,6 +129,18 @@ void main() {
         'listWithout',
         'isSet',
         'orElse',
+        'split',
+        'join',
+        'replace',
+        'regex',
+        'regexFind',
+        'regexCapture',
+        'regexReplace',
+        'toInt',
+        'toNumber',
+        'dateToDays',
+        'daysToDate',
+        'daysBetween',
       });
     });
 
@@ -241,6 +253,19 @@ void main() {
         );
       });
     }
+
+    test('an event reference is notEvaluated by this evaluator', () {
+      expect(
+        () => _evaluate(const EventArgReference(<Object>['value'])),
+        throwsA(
+          isA<EvaluationException>().having(
+            (EvaluationException e) => e.kind,
+            'kind',
+            EvaluationErrorKind.notEvaluated,
+          ),
+        ),
+      );
+    });
 
     test('a root call() is notEvaluated', () {
       expect(

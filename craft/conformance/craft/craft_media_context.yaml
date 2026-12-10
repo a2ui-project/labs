@@ -534,3 +534,45 @@
       arg: '{ k: "!" }'
       expect:
         tree: {$: widget, name: "core::Text", args: {text: "large!"}}
+- name: a_payload_reads_the_media_context_of_its_expansion
+  action: expand_template
+  features: [F-CRAFT-RT-14]
+  description: "A payload left for firing reads media references as they were at the expansion that gave the handler: a handler of the expansion before a media change still reads the old width class."
+  libraries:
+    main: |
+      import core;
+      widget root = Button(onPressed: event "e" { w: media.width, v: event.v });
+  media: {width: compact, height: medium, orientation: portrait}
+  expect:
+    tree:
+      {$: widget, name: "core::Button", args: {onPressed: {$: event, name: e, args: {$: fireTime}}}}
+  steps:
+    - media: {width: expanded, height: medium, orientation: landscape}
+      expect:
+        tree:
+          {
+            $: widget,
+            name: "core::Button",
+            args: {onPressed: {$: event, name: e, args: {$: fireTime}}},
+          }
+    - fire: [onPressed]
+      in: previous
+      event_args: "{ v: 1 }"
+      expect:
+        events: [{event: e, args: {w: compact, v: {$: int, value: 1}}}]
+        tree:
+          {
+            $: widget,
+            name: "core::Button",
+            args: {onPressed: {$: event, name: e, args: {$: fireTime}}},
+          }
+    - fire: [onPressed]
+      event_args: "{ v: 2 }"
+      expect:
+        events: [{event: e, args: {w: expanded, v: {$: int, value: 2}}}]
+        tree:
+          {
+            $: widget,
+            name: "core::Button",
+            args: {onPressed: {$: event, name: e, args: {$: fireTime}}},
+          }

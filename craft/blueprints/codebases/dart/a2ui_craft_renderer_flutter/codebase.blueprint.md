@@ -6,7 +6,7 @@ implemented_features: {}
 local_development:
   test_command: 'flutter test'
   lint_command: 'dart analyze --fatal-infos'
-  format_command: 'dart format .'
+  format_command: '../../../scripts/fix_format.sh'
 ---
 
 # **Flutter A2UI Template Catalog Codebase Blueprint**
@@ -25,6 +25,6 @@ Craft templates as catalog components of the A2UI Flutter renderer (`a2ui_craft_
 
 ## **Validation & Execution Recipes**
 
-- **Test execution**: `flutter test` runs widget tests that drive an A2UI surface with v1.0 messages through a `MessageProcessor` with strict validation, over the template catalog and the basic catalog, with test-only primitives, including the media class a component sees with each media source of the catalog, components inside `IntrinsicWidth` and `IntrinsicHeight` with each media source (sized to their content, not 0 px), a library registered again while on screen (new version rendered in the next frame, and the first tap after it counted) and a host's error placeholder.
+- **Test execution**: `flutter test` runs widget tests that drive an A2UI surface with v1.0 messages through a `MessageProcessor` with strict validation, over the template catalog and the basic catalog, with test-only primitives, including the media class a component sees with each media source of the catalog, components inside `IntrinsicWidth` and `IntrinsicHeight` with each media source (sized to their content, not 0 px), a library registered again while on screen (new version rendered in the next frame, and the first tap after it counted), a host's error placeholder, and a keystroke in a field bound to the data model rebuilding only that field's primitives.
 - **Static analysis**: `dart analyze --fatal-infos`.
-- **Formatting**: `dart format .`.
+- **Formatting**: `scripts/fix_format.sh` from the repository root, as CI checks it (it formats Dart with a fixed language version, unlike `dart format .` in the package).

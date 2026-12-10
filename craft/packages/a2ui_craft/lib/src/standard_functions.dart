@@ -14,6 +14,7 @@
 
 import 'functions.dart';
 import 'rfw/model.dart';
+import 'text_functions.dart';
 
 /// The standard functions, which every engine offers under these names (see
 /// the `craft_functions` blueprint for each one's meaning).
@@ -63,10 +64,19 @@ final Map<String, LocalFunction> standardFunctions =
       'concat': LocalFunction(
         arguments: _twoAny,
         implementation: (DynamicMap arguments) =>
-            '${_display(arguments['a'])}${_display(arguments['b'])}',
+            '${displayString(arguments['a'])}${displayString(arguments['b'])}',
       ),
       'trim': _unaryString((String s) => s.trim()),
-      'length': _unaryString((String s) => s.length),
+      'length': LocalFunction(
+        arguments: const <String, FunctionArgType>{
+          'value': FunctionArgType.any,
+        },
+        implementation: (DynamicMap arguments) => switch (arguments['value']) {
+          final String value => value.length,
+          final List<Object?> value => value.length,
+          _ => null,
+        },
+      ),
       'contains': _listFunction(
         (List<Object?> list, Object value) =>
             value is! Missing && _has(list, value),
@@ -101,6 +111,7 @@ final Map<String, LocalFunction> standardFunctions =
             ? arguments['otherwise']
             : arguments['value'],
       ),
+      ...textFunctions,
     });
 
 const Map<String, FunctionArgType> _twoNumbers = <String, FunctionArgType>{
@@ -227,16 +238,6 @@ LocalFunction _unaryString(Object Function(String value) compute) =>
         _ => null,
       },
     );
-
-/// How `concat` shows an operand: a string as is, a number by
-/// [numberToDisplayString], a boolean as `true` or `false`, anything else
-/// (absent, a list, a map) as nothing.
-String _display(Object? value) => switch (value) {
-  final String s => s,
-  final num n => numberToDisplayString(n),
-  final bool b => b ? 'true' : 'false',
-  _ => '',
-};
 
 bool _has(List<Object?> list, Object value) =>
     list.any((Object? e) => valueEquals(e ?? missing, value));

@@ -16,6 +16,8 @@
 // following A2UI's harness conventions (conformance/README.md in A2UI): one
 // test per case, dispatched on its `action`, unknown actions and keys fail,
 // and an executed-case manifest when A2UI_CONFORMANCE_MANIFEST_DIR is set.
+// Canonical forms are compared with [canonicalEquals], which tells -0.0
+// from 0.0.
 
 import 'dart:convert';
 
@@ -211,4 +213,53 @@ void recordManifest(String suite, String name, String status, [String? why]) {
     '$dir/${processFileName(harnessName)}.jsonl',
     '${jsonEncode(record)}\n',
   );
+}
+
+/// Matches a canonical JSON form equal to [expected], where a double (the
+/// `value` of a `{$: double}` map) also has the same sign: `-0.0` is not
+/// `0.0`, though Dart's `==` says it is. Integers are compared with `==`
+/// (under dart2js, where a whole double is an integer, `-0` equals `0`).
+Matcher canonicalEquals(Object? expected) => _CanonicalEquals(expected);
+
+class _CanonicalEquals extends Matcher {
+  const _CanonicalEquals(this.expected);
+
+  final Object? expected;
+
+  @override
+  bool matches(Object? item, Map<Object?, Object?> matchState) =>
+      _equal(item, expected);
+
+  static bool _equal(Object? a, Object? b) {
+    if (a is List<Object?> && b is List<Object?>) {
+      if (a.length != b.length) return false;
+      for (int i = 0; i < a.length; i += 1) {
+        if (!_equal(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
+      if (a.length != b.length) return false;
+      if (a[r'$'] == 'double' &&
+          b[r'$'] == 'double' &&
+          a['value'] is num &&
+          b['value'] is num &&
+          (a['value']! as num).isNegative != (b['value']! as num).isNegative) {
+        return false;
+      }
+      for (final MapEntry<Object?, Object?> entry in a.entries) {
+        if (!b.containsKey(entry.key) || !_equal(entry.value, b[entry.key])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return a == b;
+  }
+
+  @override
+  Description describe(Description description) => description
+      .add('the canonical form ')
+      .addDescriptionOf(expected)
+      .add(' (doubles with their sign)');
 }

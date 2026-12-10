@@ -174,7 +174,7 @@ void _run(ConformanceTestCase c, {required bool classify}) {
     return;
   }
   expect(expected.keys, <String>['value'], reason: 'expect has one key');
-  expect(evaluate(), expected['value']);
+  expect(evaluate(), canonicalEquals(expected['value']));
 }
 
 Object _kind(CallKind kind) => switch (kind) {

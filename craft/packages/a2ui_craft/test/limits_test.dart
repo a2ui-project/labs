@@ -318,10 +318,10 @@ void main() {
       // expansion must not succeed and then copy ~64 * 85 nodes in fire().
       const String source = '''
 import core;
-widget S { v: 0 } = X0(x: [0, 0, 0, 0]);
+widget S = X0(x: [0, 0, 0, 0]);
 widget X0 = X1(x: [args.x, args.x, args.x, args.x]);
 widget X1 = X2(x: [args.x, args.x, args.x, args.x]);
-widget X2 = U0(s: set state.v = args.x);
+widget X2 { v: 0 } = U0(s: set state.v = args.x);
 widget U0 = U1(s: [args.s, args.s, args.s, args.s]);
 widget U1 = U2(s: [args.s, args.s, args.s, args.s]);
 widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
@@ -338,6 +338,10 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
                 .errors
           : const <FireError>[];
       expect(expansion.errors.isNotEmpty || fireErrors.isNotEmpty, isTrue);
+      expect(
+        expansion.errors.single.node.kind,
+        ExpansionErrorKind.nodesExceeded,
+      );
     });
 
     test('setters of a large value count it at each place', () {
@@ -345,9 +349,9 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
       // copied by one firing if a setter were one node.
       final String source =
           'import core;\n'
-          'widget S { v: 0 } = X0(x: [0, 0, 0, 0]);\n'
+          'widget S = X0(x: [0, 0, 0, 0]);\n'
           '${replicate('X', 'x', 6, 'Y')}'
-          'widget Y = U0(s: set state.v = args.x);\n'
+          'widget Y { v: 0 } = U0(s: set state.v = args.x);\n'
           '${replicate('U', 's', 7, 'Button')}';
       final Stopwatch watch = Stopwatch()..start();
       final Expansion expansion = CraftRuntime(
@@ -580,6 +584,41 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
       expect(utf8Length('a\u00E9\u20AC\u{1F600}'), 1 + 2 + 3 + 4);
       expect(utf8Length('\uD800a'), 3 + 1);
     });
+  });
+
+  test('an expansion reports the steps and nodes it counted', () {
+    // Steps: the List call, its list, the loop and its input, and one call
+    // per row; per row, the Text call, concat, args.item, the argument's
+    // value m, "!", and concat's two arguments checked as values. Nodes:
+    // the list, a text and a Text per row, the List.
+    const String source = '''
+      import core;
+      widget root = List(children: [...for m in data.rows: Row(item: m)]);
+      widget Row = Text(text: concat(a: args.item, b: "!"));
+    ''';
+    for (final bool incremental in <bool>[true, false]) {
+      final CraftRuntime runtime = CraftRuntime(
+        _registry(source),
+        library: _main,
+        widget: 'root',
+        data: <String, Object?>{
+          'rows': <Object?>['a', 'b'],
+        },
+        incremental: incremental,
+      );
+      final Expansion expansion = runtime.expand();
+      expect((expansion.steps, expansion.nodes), (20, 6));
+      final CraftRuntime limited = CraftRuntime(
+        _registry(source, limits: CraftLimits(maxSteps: 19)),
+        library: _main,
+        widget: 'root',
+        data: <String, Object?>{
+          'rows': <Object?>['a', 'b'],
+        },
+        incremental: incremental,
+      );
+      expect(limited.expand().steps, 20, reason: 'the step beyond the limit');
+    }
   });
 
   test('a rejected library leaves the registry unchanged', () {

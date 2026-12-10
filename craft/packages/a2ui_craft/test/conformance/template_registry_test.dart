@@ -167,7 +167,11 @@ class _Engine {
         );
       } else {
         expect(expectation.keys, <String>['value'], reason: 'one key');
-        expect(evaluate(), expectation['value'], reason: '$query');
+        expect(
+          evaluate(),
+          canonicalEquals(expectation['value']),
+          reason: '$query',
+        );
       }
     } else if (query['availability'] case final String library) {
       expect(
