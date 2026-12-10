@@ -107,6 +107,10 @@ export interface OutboundRpcControllerOptions {
   debounceMs?: number;
   /** Receives the measured trace of each validation call the agent answered. */
   onValidationTrace?: (trace: ValidationTrace) => void;
+  /** Called when an empty agenda clears any prior validation result. */
+  onValidationCleared?: (surfaceId: string) => void;
+  /** Called when a new agenda edit begins debouncing so stale validity clears. */
+  onValidationPending?: (surfaceId: string) => void;
   /** Receives transport failures and error answers. Cancellations are not reported. */
   onError?: (error: RpcErrorInfo) => void;
 }
@@ -141,6 +145,15 @@ function parseAgentCall(message: unknown): Omit<PendingCall, 'timer'> | null {
   const surfaceId = asString(call['surfaceId']);
   const name = asString(asRecord(call['callFunction'])?.['@call']);
   return {key: `${surfaceId}:${name}`, surfaceId, name, callId, message};
+}
+
+function isEmptyAgendaCall(message: unknown, name: string): boolean {
+  if (name !== AGENDA_PREDICATE_NAME) return false;
+  const call = asRecord(asRecord(message)?.['callAgentFunction']);
+  const fn = asRecord(call?.['callFunction']);
+  const args = asRecord(fn?.['args']);
+  const value = args?.['value'];
+  return typeof value === 'string' && value.trim() === '';
 }
 
 function findAgentAnswer(messages: readonly A2uiMessage[], callId: string): AgentAnswer | null {
@@ -183,16 +196,23 @@ export class OutboundRpcController {
   private readonly apiClient: RpcTransport;
   private readonly debounceMs: number;
   private readonly onValidationTrace?: (trace: ValidationTrace) => void;
+  private readonly onValidationCleared?: (surfaceId: string) => void;
+  private readonly onValidationPending?: (surfaceId: string) => void;
   private readonly onError?: (error: RpcErrorInfo) => void;
 
   // The newest unsettled call per debounce key, waiting or in flight.
   private readonly pending = new Map<string, PendingCall>();
+  // Tracks surfaces where `/agendaValid` was last set to `true` so edits
+  // immediately clear stale validity without redundant writes when already false.
+  private readonly validSurfaces = new Set<string>();
 
   constructor(options: OutboundRpcControllerOptions) {
     this.processor = options.processor;
     this.apiClient = options.apiClient;
     this.debounceMs = options.debounceMs ?? DEFAULT_RPC_DEBOUNCE_MS;
     this.onValidationTrace = options.onValidationTrace;
+    this.onValidationCleared = options.onValidationCleared;
+    this.onValidationPending = options.onValidationPending;
     this.onError = options.onError;
   }
 
@@ -201,7 +221,9 @@ export class OutboundRpcController {
    *
    * A `callAgentFunction` message replaces the unsettled call with the same
    * surface and function name, which is settled with `CANCELLED` at once, even
-   * when its request is in flight. Other messages are ignored.
+   * when its request is in flight. Empty agenda checks settle locally with
+   * `value: true` (keeping the empty field clean) while holding `/agendaValid`
+   * at `false`. Other messages are ignored.
    *
    * Declared as an arrow function so that it can be passed as a callback
    * without binding.
@@ -209,6 +231,24 @@ export class OutboundRpcController {
   readonly handleOutbound = (message: unknown): void => {
     const call = parseAgentCall(message);
     if (call === null) return;
+    if (isEmptyAgendaCall(message, call.name)) {
+      const superseded = this.pending.get(call.key);
+      if (superseded !== undefined) {
+        this.pending.delete(call.key);
+        this.cancel(superseded, SUPERSEDED_MESSAGE);
+      }
+      this.deliver([
+        {
+          version: '1.0',
+          agentFunctionResponse: {functionCallId: call.callId, value: true},
+        },
+      ]);
+      if (this.validSurfaces.delete(call.surfaceId)) {
+        this.setValidity({...call, timer: null}, false);
+      }
+      this.onValidationCleared?.(call.surfaceId);
+      return;
+    }
     const entry: PendingCall = {
       ...call,
       timer: setTimeout(() => {
@@ -223,6 +263,10 @@ export class OutboundRpcController {
     if (superseded !== undefined) {
       this.cancel(superseded, SUPERSEDED_MESSAGE);
     }
+    if (entry.name === AGENDA_PREDICATE_NAME && this.validSurfaces.delete(entry.surfaceId)) {
+      this.setValidity(entry, false);
+      this.onValidationPending?.(entry.surfaceId);
+    }
   };
 
   /**
@@ -233,6 +277,11 @@ export class OutboundRpcController {
    * Answers that arrive later for these calls are ignored.
    */
   clearPending(surfaceId?: string): void {
+    if (surfaceId === undefined) {
+      this.validSurfaces.clear();
+    } else {
+      this.validSurfaces.delete(surfaceId);
+    }
     for (const entry of Array.from(this.pending.values())) {
       if (surfaceId !== undefined && entry.surfaceId !== surfaceId) continue;
       if (this.pending.get(entry.key) !== entry) continue;
@@ -316,6 +365,11 @@ export class OutboundRpcController {
 
   private setValidity(entry: PendingCall, valid: boolean): void {
     if (entry.name !== AGENDA_PREDICATE_NAME) return;
+    if (valid) {
+      this.validSurfaces.add(entry.surfaceId);
+    } else {
+      this.validSurfaces.delete(entry.surfaceId);
+    }
     try {
       this.deliver([
         {

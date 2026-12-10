@@ -19,6 +19,7 @@ import {
   TARGET_PCM_SAMPLE_RATE,
   downsampleToPcm16,
 } from './pcm-worklet.js';
+import pcmWorkletModuleUrl from './pcm-worklet.ts?worker&url';
 import type {VoiceEvent, VoiceMode} from './types.js';
 
 export const SCRIPTED_VOICE_SENTENCE =
@@ -522,7 +523,7 @@ export class VoiceController {
         return;
       }
       ctx = new this.audioContextCtor();
-      await ctx.audioWorklet.addModule(new URL('./pcm-worklet.ts', import.meta.url));
+      await ctx.audioWorklet.addModule(pcmWorkletModuleUrl);
       if (!this.isActiveSocket(sessionId, ws)) {
         this.disposeStaleAudio(stream, ctx);
         return;
