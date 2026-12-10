@@ -816,7 +816,8 @@ export class YjsA2uiBinder {
         currentJson === undefined
           ? -1
           : nextItems.findIndex(
-              (candidate, idx) => !matchedNextIndices.has(idx) && jsonEquals(currentJson, candidate),
+              (candidate, idx) =>
+                !matchedNextIndices.has(idx) && jsonEquals(currentJson, candidate),
             );
       if (matchIdx >= 0) {
         matchedNextIndices.add(matchIdx);

@@ -381,7 +381,9 @@ describe('YjsA2uiBinder', () => {
     });
 
     const voteCtrl = binderA.getSnapshot().controls.find(c => c.componentId === 'my_vote');
-    const pillarsCtrl = binderA.getSnapshot().controls.find(c => c.componentId === 'shared_pillars');
+    const pillarsCtrl = binderA
+      .getSnapshot()
+      .controls.find(c => c.componentId === 'shared_pillars');
     expect(voteCtrl?.crdtKind).toBe('Y.Map(LWW)');
     expect(pillarsCtrl?.crdtKind).toBe('Y.Array');
     expect(binderA.findControlByLabel('Shared Notes (Internal)')?.componentId).toBe(
