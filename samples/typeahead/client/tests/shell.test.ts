@@ -21,6 +21,8 @@ import {TypeaheadShell} from '../src/typeahead-shell.js';
 import {
   DEFAULT_THRESHOLD,
   SURFACE_ID,
+  type BatchTrace,
+  type ExtractorMeta,
   type HealthResponse,
   type RpcFunctionResponse,
   type TypeaheadResponse,
@@ -115,6 +117,102 @@ async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 6; i += 1) {
     await Promise.resolve();
   }
+}
+
+const GLINER2: ExtractorMeta = {
+  backend: 'gliner2',
+  modelId: 'fastino/gliner2-base-v1',
+  usesLlm: false,
+};
+const FLASH_LITE: ExtractorMeta = {
+  backend: 'flash-lite',
+  modelId: 'gemini-flash-lite',
+  usesLlm: true,
+};
+const REGEX: ExtractorMeta = {backend: 'regex', modelId: 'regex', usesLlm: false};
+
+const NO_LLM_CLAIM = /no LLM in the loop/i;
+const DECISIONS_ONLY_CLAIM = /Built entirely by decisions/i;
+
+function makeExtractorTurn(trace: Partial<BatchTrace>): TypeaheadResponse {
+  const base = makeCardResponse();
+  return {...base, trace: {...base.trace, ...trace}};
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {status});
+}
+
+const PASSING_VALIDATION: RpcFunctionResponse = {
+  messages: [{version: '1.0', agentFunctionResponse: {functionCallId: 'fn-1', value: true}}],
+  trace: {
+    row: {
+      technique: 'Validation',
+      questionId: 'predicate:agenda_on_topic',
+      label: 'Is the agenda about the launch?',
+      answer: 'yes',
+      prob: 0.94,
+      confident: true,
+      ok: true,
+    },
+    latencyMs: 12,
+    ok: true,
+    errorCode: null,
+    message: '',
+  },
+};
+
+/**
+ * Builds an API client that answers `/api/health` with [health], each
+ * `/api/typeahead` call with the next entry of [turns] (the last entry
+ * repeats), and `/api/a2ui/function` with a passing agenda validation.
+ */
+function makeScriptedApi(health: HealthResponse, turns: Response[]): TypeaheadApiClient {
+  let turn = 0;
+  return new TypeaheadApiClient({
+    fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) return jsonResponse(health);
+      if (url.endsWith('/api/a2ui/function')) return jsonResponse(PASSING_VALIDATION);
+      const next = turns[Math.min(turn, turns.length - 1)];
+      turn += 1;
+      return next.clone();
+    }),
+  });
+}
+
+async function mountShell(api: TypeaheadApiClient): Promise<TypeaheadShell> {
+  const shell = new TypeaheadShell({apiClient: api});
+  document.body.appendChild(shell);
+  await flushMicrotasks();
+  await shell.updateComplete;
+  return shell;
+}
+
+async function typeText(shell: TypeaheadShell, text: string): Promise<void> {
+  const input = shell.shadowRoot!.querySelector('#composer-input') as HTMLInputElement;
+  input.value = text;
+  input.dispatchEvent(new Event('input'));
+  await vi.advanceTimersByTimeAsync(50);
+  await flushMicrotasks();
+  await shell.updateComplete;
+}
+
+function shellText(shell: TypeaheadShell, selector: string): string {
+  const el = shell.shadowRoot!.querySelector(selector);
+  return el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+type PanelElement = HTMLElement & {
+  footerText: string;
+  extractorLabel: string;
+  extractorMs: number;
+  extractorCached: boolean;
+  updateComplete: Promise<boolean>;
+};
+
+function tracePanel(shell: TypeaheadShell): PanelElement {
+  return shell.shadowRoot!.querySelector('decision-trace-panel') as PanelElement;
 }
 
 describe('TypeaheadShell', () => {
@@ -471,4 +569,188 @@ describe('TypeaheadShell', () => {
       'Plain text is enough',
     );
   });
+
+  it('omits the extractor pill when /api/health reports no extractor', async () => {
+    const shell = await mountShell(
+      makeScriptedApi(makeHealth(), [jsonResponse(makeCardResponse())]),
+    );
+
+    expect(shell.shadowRoot!.querySelector('#extractor-pill')).toBeNull();
+
+    await typeText(shell, 'Schedule a meeting');
+    expect(shell.shadowRoot!.querySelector('#extractor-pill')).toBeNull();
+    expect(tracePanel(shell).extractorLabel).toBe('');
+  });
+
+  it('renders the extractor pill from /api/health and updates it from turn traces', async () => {
+    const shell = await mountShell(
+      makeScriptedApi(makeHealth({extractor: GLINER2}), [
+        jsonResponse(makeExtractorTurn({extractor: FLASH_LITE, extractorMs: 212})),
+        jsonResponse(makeExtractorTurn({extractor: REGEX, extractorMs: 0})),
+      ]),
+    );
+
+    let pill = shell.shadowRoot!.querySelector('#extractor-pill')!;
+    expect(shellText(shell, '#extractor-pill')).toBe('extractor: fastino/gliner2-base-v1');
+    expect(pill.classList.contains('warn')).toBe(false);
+
+    await typeText(shell, 'Schedule a meeting');
+    pill = shell.shadowRoot!.querySelector('#extractor-pill')!;
+    expect(shellText(shell, '#extractor-pill')).toBe('extractor: gemini-flash-lite');
+    expect(pill.classList.contains('warn')).toBe(true);
+    const panel = tracePanel(shell);
+    expect(panel.extractorLabel).toBe('flash-lite');
+    expect(panel.extractorMs).toBe(212);
+    await panel.updateComplete;
+    expect(panel.shadowRoot!.querySelector('.badge.extractor')?.textContent).toBe(
+      'flash-lite: 212 ms',
+    );
+
+    // A locked card turn keeps the badge even when regex extraction took 0 ms.
+    await typeText(shell, 'Schedule a meeting with Priya');
+    pill = shell.shadowRoot!.querySelector('#extractor-pill')!;
+    expect(shellText(shell, '#extractor-pill')).toBe('extractor: regex');
+    expect(pill.classList.contains('warn')).toBe(false);
+    expect(panel.extractorLabel).toBe('regex');
+    await panel.updateComplete;
+    expect(panel.shadowRoot!.querySelector('.badge.extractor')?.textContent).toBe('regex: 0 ms');
+  });
+
+  it('counts LLM calls only on uncached Flash-Lite turns', async () => {
+    const shell = await mountShell(
+      makeScriptedApi(makeHealth({extractor: FLASH_LITE}), [
+        jsonResponse(makeExtractorTurn({extractor: FLASH_LITE, extractorMs: 180})),
+        jsonResponse(
+          makeExtractorTurn({
+            extractor: FLASH_LITE,
+            extractorMs: 0,
+            extractorCached: true,
+          }),
+        ),
+        jsonResponse(makeExtractorTurn({extractor: GLINER2, extractorMs: 35})),
+        jsonResponse(makeExtractorTurn({extractor: REGEX, extractorMs: 1})),
+      ]),
+    );
+    const stats = () => shellText(shell, '#stats');
+    expect(stats()).toBe('0 batches · 0 LLM calls');
+
+    await typeText(shell, 'Schedule a meeting');
+    expect(stats()).toBe('1 batch · 1 LLM call');
+
+    await typeText(shell, 'Schedule a meeting with');
+    expect(stats()).toBe('2 batches · 1 LLM call');
+    const panel = tracePanel(shell);
+    await panel.updateComplete;
+    expect(panel.shadowRoot!.querySelector('.badge.extractor')?.textContent).toBe(
+      'flash-lite: cached',
+    );
+
+    await typeText(shell, 'Schedule a meeting with Priya');
+    expect(stats()).toBe('3 batches · 1 LLM call');
+
+    await typeText(shell, 'Schedule a meeting with Priya at 3pm');
+    expect(stats()).toBe('4 batches · 1 LLM call');
+  });
+
+  it('never claims there is no LLM in the loop while the extractor uses an LLM', async () => {
+    const shell = await mountShell(
+      makeScriptedApi(makeHealth({extractor: FLASH_LITE}), [
+        jsonResponse(makeExtractorTurn({extractor: FLASH_LITE, extractorMs: 150})),
+      ]),
+    );
+    const panel = tracePanel(shell);
+    const expectHonestCopy = () => {
+      expect(shellText(shell, '#subtitle')).not.toMatch(NO_LLM_CLAIM);
+      expect(shellText(shell, '#subtitle')).toContain('Candidate extraction uses an LLM');
+      expect(panel.footerText).not.toMatch(NO_LLM_CLAIM);
+      expect(panel.footerText).not.toMatch(DECISIONS_ONLY_CLAIM);
+    };
+
+    expectHonestCopy();
+    expect(panel.footerText).toContain('Flash-Lite LLM fallback');
+
+    // Each keystroke resets the footer to the default line.
+    await typeText(shell, 'Schedule a meeting');
+    expectHonestCopy();
+    expect(panel.footerText).toContain('Flash-Lite LLM fallback');
+
+    const outbound = (shell.processor as unknown as {outboundListener?: (m: unknown) => void})
+      .outboundListener;
+    outbound?.({
+      version: '1.0',
+      callAgentFunction: {
+        surfaceId: SURFACE_ID,
+        functionCallId: 'fn-1',
+        callFunction: {
+          '@call': 'agenda_on_topic',
+          catalogId: 'https://a2ui.org/samples/typeahead/rpc/v1',
+          args: {value: 'Launch checklist review'},
+        },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(360);
+    await flushMicrotasks();
+    await shell.updateComplete;
+
+    const sendBtn = shell.shadowRoot!.querySelector('#send-btn') as HTMLButtonElement;
+    expect(sendBtn.disabled).toBe(false);
+    sendBtn.click();
+    await shell.updateComplete;
+    expectHonestCopy();
+    expect(panel.footerText).toContain('Flash-Lite candidate extraction');
+
+    // Play example resets the demo but keeps the extractor from the server.
+    (shell.shadowRoot!.querySelector('#play-btn') as HTMLButtonElement).click();
+    await shell.updateComplete;
+    expectHonestCopy();
+    expect(panel.footerText).toContain('Flash-Lite LLM fallback');
+    expect(shellText(shell, '#extractor-pill')).toBe('extractor: gemini-flash-lite');
+    expect(shellText(shell, '#stats')).toBe('0 batches · 0 LLM calls');
+    expect(panel.extractorLabel).toBe('');
+
+    shell.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    await shell.updateComplete;
+  });
+
+  it('switches to honest copy when the first turn reveals an LLM extractor', async () => {
+    const shell = await mountShell(
+      makeScriptedApi(makeHealth(), [
+        jsonResponse(makeExtractorTurn({extractor: FLASH_LITE, extractorMs: 150})),
+      ]),
+    );
+    const panel = tracePanel(shell);
+    expect(shellText(shell, '#subtitle')).toMatch(NO_LLM_CLAIM);
+    expect(panel.footerText).toMatch(NO_LLM_CLAIM);
+
+    await typeText(shell, 'Schedule a meeting');
+    expect(shellText(shell, '#subtitle')).not.toMatch(NO_LLM_CLAIM);
+    expect(panel.footerText).not.toMatch(NO_LLM_CLAIM);
+    expect(panel.footerText).toContain('Flash-Lite LLM fallback');
+  });
+
+  it.each([
+    {status: 502, code: 'EXTRACTOR_TIMEOUT', error: 'Candidate extraction timed out.'},
+    {status: 429, code: 'EXTRACTOR_RATE_LIMITED', error: 'Candidate extraction rate limit.'},
+  ])(
+    'keeps the mounted card and shows an error banner on HTTP $status $code',
+    async ({status, code, error}) => {
+      const shell = await mountShell(
+        makeScriptedApi(makeHealth({extractor: FLASH_LITE}), [
+          jsonResponse(makeExtractorTurn({extractor: FLASH_LITE, extractorMs: 150})),
+          jsonResponse({error, code}, status),
+        ]),
+      );
+
+      await typeText(shell, 'Schedule a meeting');
+      expect(shell.processor.model.surfacesMap.has(SURFACE_ID)).toBe(true);
+      expect(shell.shadowRoot!.querySelector('#error-banner')).toBeNull();
+
+      await typeText(shell, 'Schedule a meeting with Priya');
+      expect(shellText(shell, '#error-banner')).toBe(`${error} (${code})`);
+      expect(shell.processor.model.surfacesMap.has(SURFACE_ID)).toBe(true);
+      // A failed turn is not an LLM call, and the extractor disclosure stays.
+      expect(shellText(shell, '#stats')).toBe('1 batch · 1 LLM call');
+      expect(shellText(shell, '#extractor-pill')).toBe('extractor: gemini-flash-lite');
+    },
+  );
 });

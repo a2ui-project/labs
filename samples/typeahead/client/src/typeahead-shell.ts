@@ -45,6 +45,7 @@ import {
   TIGHT_BUDGET_MS,
   type BatchTrace,
   type DecisionRow,
+  type ExtractorMeta,
   type FallbackResponse,
   type LockState,
   type ModelMeta,
@@ -63,6 +64,17 @@ const EXAMPLE_BAD_AGENDA = 'Team offsite ideas';
 const EXAMPLE_GOOD_AGENDA = 'Launch checklist review';
 const DEFAULT_FOOTER = 'Every step is a decision call. No LLM in the loop.';
 const SENT_FOOTER = 'Built entirely by decisions. This is where your agent’s LLM would run, once.';
+const DEFAULT_SUBTITLE =
+  'Each pause sends one batch of questions to a decision model. Real A2UI v1.0 messages ' +
+  'assemble the card with no LLM in the loop until fallback or Send.';
+const LLM_EXTRACTOR_SUBTITLE =
+  'Each pause sends one batch of questions to a decision model. Candidate extraction uses an ' +
+  'LLM fallback; real A2UI v1.0 messages assemble the card.';
+const LLM_EXTRACTOR_FOOTER =
+  'Decision calls bind the card; candidate extraction uses Flash-Lite LLM fallback.';
+const LLM_EXTRACTOR_SENT_FOOTER =
+  'Card assembled with Flash-Lite candidate extraction and decision calls. ' +
+  'This is where your agent’s LLM would run.';
 const KEYSTROKE_DEBOUNCE_MS = 40;
 
 const INITIAL_LOCK: LockState = {
@@ -384,6 +396,9 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
   @state() private _errorBanner: string | null = null;
   @state() private _footerText = DEFAULT_FOOTER;
   @state() private _playingExample = false;
+  @state() private _extractor: ExtractorMeta | null = null;
+  @state() private _extractorMs = 0;
+  @state() private _extractorCached = false;
 
   private readonly _api: TypeaheadApiClient;
   private readonly _processor: v0_9.MessageProcessor<v0_9.ComponentApi>;
@@ -486,6 +501,8 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
       this._threshold = health.threshold;
       this._fallbackAvailable = health.fallbackAvailable;
       this._voice.setGeminiLiveAvailable(health.geminiLiveAvailable);
+      this._extractor = health.extractor ?? null;
+      this.#refreshDefaultFooter();
     } catch {
       this._model = {
         backend: 'offline',
@@ -526,7 +543,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
     this._errorBanner = null;
     this._fallbackLabel = '';
     this._fallbackPending = false;
-    this._footerText = DEFAULT_FOOTER;
+    this._footerText = this.#defaultFooter();
     this._api.cancelFallback();
 
     if (this._inputTimer !== null) {
@@ -565,6 +582,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
     this._mode = res.mode;
     this._lock = res.lock;
     this.#applyTrace(res.trace);
+    this.#countExtractorLlmCall(res.trace);
 
     if (res.trace.questionCount > 0) {
       this._batches += 1;
@@ -620,6 +638,53 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
     this._latencyMs = trace.latencyMs;
     this._routerSkipped = trace.routerSkipped;
     this._threshold = trace.threshold;
+    if (trace.extractor) {
+      this._extractor = trace.extractor;
+    }
+    this._extractorMs = trace.extractorMs ?? 0;
+    this._extractorCached = Boolean(trace.extractorCached);
+    this.#refreshDefaultFooter();
+  }
+
+  /** Counts an LLM call when the turn ran an LLM extractor instead of reusing its cache. */
+  #countExtractorLlmCall(trace: BatchTrace): void {
+    if (trace.extractor?.usesLlm === true && !trace.extractorCached) {
+      this._llmCalls += 1;
+    }
+  }
+
+  #usesLlmExtractor(): boolean {
+    return this._extractor?.usesLlm === true;
+  }
+
+  #headerSubtitle(): string {
+    return this.#usesLlmExtractor() ? LLM_EXTRACTOR_SUBTITLE : DEFAULT_SUBTITLE;
+  }
+
+  #defaultFooter(): string {
+    return this.#usesLlmExtractor() ? LLM_EXTRACTOR_FOOTER : DEFAULT_FOOTER;
+  }
+
+  #sentFooter(): string {
+    return this.#usesLlmExtractor() ? LLM_EXTRACTOR_SENT_FOOTER : SENT_FOOTER;
+  }
+
+  /**
+   * Re-derives the footer when it still shows a default line, so a change of
+   * extractor never leaves a stale claim about LLM use on screen. Footers set by
+   * fallback or Send stay as they are.
+   */
+  #refreshDefaultFooter(): void {
+    if (this._footerText === DEFAULT_FOOTER || this._footerText === LLM_EXTRACTOR_FOOTER) {
+      this._footerText = this.#defaultFooter();
+    }
+  }
+
+  /** The extractor name for the trace panel badge, or `''` when no extraction ran. */
+  #extractorBadgeLabel(): string {
+    if (!this._extractor) return '';
+    const ran = this._extractorCached || this._extractorMs > 0 || this._mode === 'card';
+    return ran ? this._extractor.backend : '';
   }
 
   #scheduleFallback(keptComponents: string[]): void {
@@ -691,7 +756,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
 
   #handleSendComplete = (): void => {
     if (!this._agendaValid) return;
-    this._footerText = SENT_FOOTER;
+    this._footerText = this.#sentFooter();
   };
 
   #toggleTightBudget = (): void => {
@@ -783,6 +848,8 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
     this._questionCount = 0;
     this._latencyMs = 0;
     this._routerSkipped = false;
+    this._extractorMs = 0;
+    this._extractorCached = false;
     this._batches = 0;
     this._llmCalls = 0;
     this._agendaValid = false;
@@ -791,7 +858,8 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
     this._fallbackSurfaceMounted = false;
     this._fallbackLabel = '';
     this._errorBanner = null;
-    this._footerText = DEFAULT_FOOTER;
+    // The extractor is a server setting, so it survives a demo reset.
+    this._footerText = this.#defaultFooter();
   }
 
   #renderGhostState() {
@@ -833,14 +901,16 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
     return html`
       <header>
         <h1>A screen that forms while you type</h1>
-        <p class="sub">
-          Each pause sends one batch of questions to a decision model. Real A2UI v1.0 messages
-          assemble the card with no LLM in the loop until fallback or Send.
-        </p>
+        <p class="sub" id="subtitle">${this.#headerSubtitle()}</p>
         <div class="meta">
           <span class="pill ${this._model.isStandin ? 'warn' : ''}" id="model-pill">
             model: ${this._model.modelId}
           </span>
+          ${this._extractor
+            ? html`<span class="pill ${this._extractor.usesLlm ? 'warn' : ''}" id="extractor-pill">
+                extractor: ${this._extractor.modelId}
+              </span>`
+            : nothing}
           ${this._voiceMode === 'gemini-live'
             ? html`<span class="pill live" id="voice-live-pill">Listening · Gemini Live</span>`
             : nothing}
@@ -942,6 +1012,9 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
             .latencyMs=${this._latencyMs}
             .routerSkipped=${this._routerSkipped}
             .threshold=${this._threshold}
+            .extractorMs=${this._extractorMs}
+            .extractorCached=${this._extractorCached}
+            .extractorLabel=${this.#extractorBadgeLabel()}
             .footerText=${this._footerText}
           ></decision-trace-panel>
         </div>
