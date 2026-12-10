@@ -57,14 +57,16 @@ def MeetingCard(
     day: DynamicString | None = None,
     time: DynamicString | None = None,
     length: DynamicString | None = None,
+    agenda: DynamicString | None = None,
 ) -> Card:
-    """Meeting invitation card with optional attendee, day, start time, and duration.
+    """Meeting invitation card with optional attendee, day, start time, duration, and agenda.
 
     Args:
         who: Attendee person name.
         day: Day of week for the meeting.
         time: Meeting start time.
         length: Meeting duration.
+        agenda: Meeting topic or agenda description.
     """
     return Card(
         child=Column(
@@ -94,6 +96,13 @@ def MeetingCard(
                     children=[
                         Text(text="Length", variant="caption"),
                         Text(text=length or ""),
+                    ],
+                    justify="spaceBetween",
+                ),
+                Row(
+                    children=[
+                        Text(text="Agenda", variant="caption"),
+                        Text(text=agenda or ""),
                     ],
                     justify="spaceBetween",
                 ),

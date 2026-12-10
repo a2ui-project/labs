@@ -326,13 +326,14 @@ async def test_concurrent_binder_and_gated_isolation_and_rpc_schema_validation(
 
     binding_rows = [r for r in resp.trace.rows if r.technique == "Binding"]
     gated_rows = [r for r in resp.trace.rows if r.technique == "Gated part"]
-    assert len(binding_rows) == 4
+    assert len(binding_rows) == 5
     assert len(gated_rows) == 1
     assert {r.label: r.answer for r in binding_rows} == {
         "Who is it with?": "Priya",
         "Which day?": "Tue",
         "What time?": "3:00 PM",
         "How long?": "30 minutes",
+        "What is it about?": "none",
     }
     assert gated_rows[0].question_id == "gate:video_row"
     assert gated_rows[0].answer == "yes"
@@ -402,6 +403,8 @@ async def test_sub_threshold_abstention_and_declaration_order_tie_break(
             elif q.id.endswith(":time"):
                 answers.append(_choice_answer(q, {"/time_0": 0.91, "none": 0.09}))
             elif q.id.endswith(":length"):
+                answers.append(_choice_answer(q, {"none": 0.92}))
+            elif q.id.endswith(":agenda"):
                 answers.append(_choice_answer(q, {"none": 0.92}))
             elif q.id == "gate:video_row":
                 answers.append(_bool_answer(q, 0.10))
@@ -818,3 +821,35 @@ async def test_default_cascade_formatter_marks_live_typeahead_context(
     gate_q = next(q for q in batch.questions if q.id == "gate:needs_ui")
     assert "fragment" in gate_q.prompt.lower()
     assert "incomplete" in gate_q.context["no"].lower()
+
+
+async def test_pipeline_binds_lowercase_person_and_about_topic_into_agenda(
+    tmp_path: Path,
+) -> None:
+    pipeline = LockThenParallelPipeline(
+        RuleStandIn(),
+        BatchLogger(tmp_path / "batches.jsonl"),
+    )
+    res = await pipeline.run_turn(
+        TypeaheadRequest(
+            text=(
+                "Schedule a meeting with joe next week at 2pm on wednesday"
+                " about buying a house. Let's use Meet for the video"
+            ),
+            locked_template="meeting",
+            locked_prefix="Schedule a meeting",
+            surface_mounted=True,
+        ),
+        session_id="s-agenda-bind",
+    )
+    assert res.mode == "card"
+    updates = {
+        msg["updateDataModel"]["path"]: msg["updateDataModel"]["value"]
+        for msg in res.messages
+        if "updateDataModel" in msg
+    }
+    assert updates["/who"] == "Joe"
+    assert updates["/day"] == "Wed"
+    assert updates["/time"] == "2:00 PM"
+    assert updates["/agenda"] == "buying a house"
+    assert res.lock.video_visible is True

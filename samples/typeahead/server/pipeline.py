@@ -72,12 +72,13 @@ from .surfaces import (
     get_basic_v1_catalog,
 )
 
-_BINDER_SLOTS: tuple[str, ...] = ("who", "day", "time", "length")
+_BINDER_SLOTS: tuple[str, ...] = ("who", "day", "time", "length", "agenda")
 _SLOT_LABELS: dict[str, str] = {
     "who": "Who is it with?",
     "day": "Which day?",
     "time": "What time?",
     "length": "How long?",
+    "agenda": "What is it about?",
 }
 _WEEKDAY_SET: frozenset[str] = frozenset(WEEKDAY_CHOICES)
 
@@ -257,7 +258,6 @@ class SurfaceProjector:
         initial_data = {
             **MEETING_DEFAULT_DATA,
             **bound_values,
-            "agenda": "",
             "agendaValid": False,
         }
         messages: list[dict[str, Any]] = [create_msg]

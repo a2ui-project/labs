@@ -56,6 +56,7 @@ _SLOT_POINTER_PREFIXES: dict[str, str] = {
     "day": "/day_",
     "time": "/time_",
     "length": "/length_",
+    "agenda": "/topic_",
 }
 
 

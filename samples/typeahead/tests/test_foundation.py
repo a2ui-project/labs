@@ -72,6 +72,31 @@ def test_parse_utterance_omits_empty_groups_and_caps_at_four() -> None:
     assert "day_0" not in payload
 
 
+def test_parse_utterance_handles_lowercase_cue_names_contractions_and_topics() -> None:
+    payload = parse_utterance(
+        "Schedule a meeting with joe next week at 2pm on wednesday about buying a"
+        " house. Let's use Meet for the video"
+    )
+    assert payload == {
+        "person_0": "Joe",
+        "day_0": "Wed",
+        "time_0": "2:00 PM",
+        "topic_0": "buying a house",
+    }
+
+    multi = parse_utterance(
+        "Schedule a meeting with joe and sarah about launch checklist review on Tuesday"
+        " at 3pm"
+    )
+    assert multi == {
+        "person_0": "Joe",
+        "person_1": "Sarah",
+        "day_0": "Tue",
+        "time_0": "3:00 PM",
+        "topic_0": "launch checklist review",
+    }
+
+
 async def test_rule_standin_answers_all_sdk_question_ids() -> None:
     standin = RuleStandIn()
     recorder = RecordingDecisionBackend(standin)

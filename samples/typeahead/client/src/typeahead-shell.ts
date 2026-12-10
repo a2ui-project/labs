@@ -393,6 +393,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
   private _playbackRunId = 0;
   private _fallbackAvailable = false;
   private _fallbackSurfaceMounted = false;
+  private _lastBoundAgenda = '';
 
   constructor(deps?: {apiClient?: TypeaheadApiClient; voiceController?: VoiceController}) {
     super();
@@ -572,6 +573,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
       this._rpc.clearPending(SURFACE_ID);
       this._validationRow = null;
       this._agendaValid = false;
+      this._lastBoundAgenda = '';
     }
     if (this._fallbackSurfaceMounted) {
       this._fallbackSurfaceMounted = false;
@@ -579,8 +581,9 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
         this._processor.model.deleteSurface(SURFACE_ID);
       }
     }
-    if (res.messages.length > 0) {
-      this._processor.processMessages(res.messages as unknown as ProcessableMessagePayload);
+    const messagesToApply = this.#filterRedundantAgendaUpdates(res.messages);
+    if (messagesToApply.length > 0) {
+      this._processor.processMessages(messagesToApply as unknown as ProcessableMessagePayload);
     }
     if (res.mode === 'fallback') {
       this.#scheduleFallback(res.trace.keptComponents);
@@ -589,6 +592,26 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
       this._fallbackPending = false;
       this._fallbackLabel = '';
     }
+  }
+
+  #shouldApplyMessage(msg: TypeaheadResponse['messages'][number]): boolean {
+    const update = msg['updateDataModel'] as {path?: unknown; value?: unknown} | undefined;
+    if (!update || typeof update !== 'object') return true;
+    if (update.path === '/' && update.value && typeof update.value === 'object') {
+      const agenda = (update.value as Record<string, unknown>)['agenda'];
+      if (typeof agenda === 'string') this._lastBoundAgenda = agenda;
+      return true;
+    }
+    if (update.path !== '/agenda' || typeof update.value !== 'string') return true;
+    if (update.value === this._lastBoundAgenda) return false;
+    this._lastBoundAgenda = update.value;
+    return true;
+  }
+
+  #filterRedundantAgendaUpdates(
+    messages: TypeaheadResponse['messages'],
+  ): TypeaheadResponse['messages'] {
+    return messages.filter(msg => this.#shouldApplyMessage(msg));
   }
 
   #applyTrace(trace: BatchTrace): void {
@@ -763,6 +786,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
     this._batches = 0;
     this._llmCalls = 0;
     this._agendaValid = false;
+    this._lastBoundAgenda = '';
     this._fallbackPending = false;
     this._fallbackSurfaceMounted = false;
     this._fallbackLabel = '';
