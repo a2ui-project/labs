@@ -54,6 +54,9 @@ function finiteOr(value: number, fallback: number): number {
  *   .latencyMs=${trace.latencyMs}
  *   .routerSkipped=${trace.routerSkipped}
  *   .threshold=${trace.threshold}
+ *   .extractorMs=${trace.extractorMs ?? 0}
+ *   .extractorCached=${trace.extractorCached ?? false}
+ *   .extractorLabel=${trace.extractor?.backend ?? ''}
  * ></decision-trace-panel>`;
  * ```
  *
@@ -108,6 +111,11 @@ export class DecisionTracePanel extends LitElement {
     .badge.skipped {
       border-color: var(--slow, #a65d00);
       color: var(--slow, #a65d00);
+    }
+
+    .badge.extractor {
+      border-color: var(--accent, #1f4fd8);
+      color: var(--accent, #1f4fd8);
     }
 
     .rows {
@@ -261,6 +269,22 @@ export class DecisionTracePanel extends LitElement {
   @property({type: Number})
   threshold = DEFAULT_THRESHOLD;
 
+  /** The measured duration of the turn's candidate extraction, in milliseconds. */
+  @property({type: Number, attribute: 'extractor-ms'})
+  extractorMs = 0;
+
+  /** Whether the turn reused cached extraction candidates instead of running the extractor. */
+  @property({type: Boolean, attribute: 'extractor-cached'})
+  extractorCached = false;
+
+  /**
+   * The name of the candidate extractor that ran for the turn, such as `gliner2`.
+   *
+   * The extraction badge renders only when this is non-empty.
+   */
+  @property({attribute: 'extractor-label'})
+  extractorLabel = '';
+
   /** The explanatory line under the rows. */
   @property({attribute: 'footer-text'})
   footerText = 'Every step is a decision call. No LLM in the loop.';
@@ -291,10 +315,18 @@ export class DecisionTracePanel extends LitElement {
         <div class="summary">
           <span class="count">${count} ${noun} · ${latency} ms</span>
           ${this.routerSkipped ? html`<span class="badge skipped">router skipped</span>` : nothing}
+          ${this.renderExtractorBadge()}
           <span class="badge threshold">threshold ${threshold}</span>
         </div>
       </header>
     `;
+  }
+
+  private renderExtractorBadge(): TemplateResult | typeof nothing {
+    if (!this.extractorLabel) return nothing;
+    const ms = Math.max(0, Math.round(finiteOr(this.extractorMs, 0)));
+    const detail = this.extractorCached ? 'cached' : `${ms} ms`;
+    return html`<span class="badge extractor">${this.extractorLabel}: ${detail}</span>`;
   }
 
   private renderRow(row: DecisionRow): TemplateResult {

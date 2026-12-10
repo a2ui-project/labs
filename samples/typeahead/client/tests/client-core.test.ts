@@ -1629,6 +1629,60 @@ describe('<decision-trace-panel>', () => {
     expect(texts(root, '.badge')).toEqual(['threshold 0.70']);
   });
 
+  it('omits the extraction badge when no extractor label is set', async () => {
+    const root = await render({extractorMs: 120, extractorCached: true});
+
+    expect(root.querySelector('.badge.extractor')).toBeNull();
+    expect(texts(root, '.badge')).toEqual(['threshold 0.70']);
+  });
+
+  it('shows rounded extraction time beside the count without changing it', async () => {
+    const root = await render({
+      questionCount: 6,
+      latencyMs: 41.6,
+      extractorLabel: 'gliner2',
+      extractorMs: 87.4,
+    });
+
+    expect(texts(root, '.count')).toEqual(['6 questions · 42 ms']);
+    expect(texts(root, '.badge.extractor')).toEqual(['gliner2: 87 ms']);
+    expect(texts(root, '.badge')).toEqual(['gliner2: 87 ms', 'threshold 0.70']);
+  });
+
+  it('shows cached instead of a time when extraction reused cached candidates', async () => {
+    const root = await render({
+      extractorLabel: 'flash-lite',
+      extractorMs: 240,
+      extractorCached: true,
+    });
+
+    expect(texts(root, '.badge.extractor')).toEqual(['flash-lite: cached']);
+  });
+
+  it('clamps a negative or non-finite extraction time to zero', async () => {
+    let root = await render({extractorLabel: 'regex', extractorMs: -5});
+    expect(texts(root, '.badge.extractor')).toEqual(['regex: 0 ms']);
+
+    root = await render({extractorMs: Number.NaN});
+    expect(texts(root, '.badge.extractor')).toEqual(['regex: 0 ms']);
+  });
+
+  it('removes the extraction badge when the label is cleared', async () => {
+    let root = await render({extractorLabel: 'gliner2', extractorMs: 30});
+    expect(root.querySelector('.badge.extractor')).not.toBeNull();
+
+    root = await render({extractorLabel: ''});
+    expect(root.querySelector('.badge.extractor')).toBeNull();
+  });
+
+  it('renders an HTML-like extractor label as text', async () => {
+    const label = '<img src=x onerror="alert(1)">';
+    const root = await render({extractorLabel: label, extractorMs: 4});
+
+    expect(root.querySelector('img')).toBeNull();
+    expect(root.querySelector('.badge.extractor')!.textContent).toBe(`${label}: 4 ms`);
+  });
+
   it('renders one row per decision with its technique pill, label, and question ID', async () => {
     const root = await render({rows: TRACE_ROWS, validationRow: VALIDATION_ROW});
 
