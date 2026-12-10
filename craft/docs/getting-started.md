@@ -377,7 +377,8 @@ a `FireError` reports a handler that failed when tapped. `templateCatalog`'s
 
 **Limits** bound what a library and an expansion may cost: the size of a
 source, the length of a string, the number of declarations, the nesting
-depth, the number of nodes, and the evaluation steps of one expansion. The
+depth, the number of nodes, the evaluation steps of one expansion, and the
+text it gives the building blocks to lay out. The
 defaults are generous (100,000 steps and nodes); a host can lower them for a
 slower device:
 
@@ -387,8 +388,22 @@ final TemplateRegistry registry = TemplateRegistry(
 );
 ```
 
+The text limits bound what the building blocks lay out: `maxTextLength`
+(8,192 UTF-16 code units) for one string, and `maxTextUnits` (200,000) for
+all the text of one expansion. A host that shows less text can lower them,
+and one that shows long documents can raise them:
+
+```dart
+final TemplateRegistry registry = TemplateRegistry(
+  limits: CraftLimits(maxTextLength: 2000, maxTextUnits: 50000),
+);
+```
+
 An expansion that runs out of steps renders one placeholder for the whole
-component and reports `stepsExceeded`. The
+component and reports `stepsExceeded`; one that has too much text reports
+`textExceeded`, and a string longer than `maxTextLength` makes its block a
+placeholder with `textTooLong`. A `TextInput` never accepts more than
+`maxTextLength`. The
 [`craft_limits`](../blueprints/features/craft_limits.blueprint.md) blueprint
 has the exact rules.
 

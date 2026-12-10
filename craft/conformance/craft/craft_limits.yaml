@@ -82,16 +82,20 @@
       maxDepth: 100
       maxNodes: 100000
       maxSteps: 100000
+      maxTextLength: 8192
+      maxTextUnits: 200000
 - name: hosts_set_each_limit
   action: parse_limits
   features: [F-CRAFT-LIMIT-01]
   description:
     "A host raises or lowers any limit; the others keep their defaults. Unknown names, values that
     are not positive integers, and the JSON null are rejected."
-  limits_json: {maxDepth: 7, maxSteps: 2000000}
+  limits_json: {maxDepth: 7, maxSteps: 2000000, maxTextUnits: 8}
   invalid:
     - {maxDepth: 0}
     - {maxNodes: -1}
+    - {maxTextLength: 0}
+    - {maxTextUnits: 1.5}
     - {maxSteps: 1.5}
     - {maxSteps: "10"}
     - {maxSteps: null}
@@ -104,6 +108,8 @@
       maxDepth: 7
       maxNodes: 100000
       maxSteps: 2000000
+      maxTextLength: 8192
+      maxTextUnits: 8
 
 # --- 2. Library measures (checked by registration) --------------------------
 
@@ -2400,3 +2406,294 @@
       event_args: '{s: "aaaaaaaaaaaaaaaaaaaaa"}'
       expect:
         states: [{at: [], widget: main::root, value: {r: true}}]
+
+# --- 11. Text of an expansion -------------------------------------------------
+
+- name: text_of_an_expansion
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "Text lists `text` as its text argument; Column has none. The two texts place 3 + 3 code units:
+    with maxTextUnits 6 the tree expands."
+  limits: {maxTextUnits: 6}
+  primitives:
+    core: {Column: null, Text: {text: [text]}}
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [Text(text: "abc"), Text(text: data.s)]);
+  data: '{s: "def"}'
+  expect:
+    tree:
+      $: widget
+      name: core::Column
+      args:
+        children:
+          - {$: widget, name: core::Text, args: {text: abc}}
+          - {$: widget, name: core::Text, args: {text: def}}
+- name: text_of_an_expansion_beyond
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "Control case for text_of_an_expansion: one more code unit (7 with maxTextUnits 6) stops the
+    expansion with one error node textExceeded at the root; data within the limit expands again."
+  limits: {maxTextUnits: 6}
+  primitives:
+    core: {Column: null, Text: {text: [text]}}
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [Text(text: "abc"), Text(text: data.s)]);
+  data: '{s: "defg"}'
+  expect:
+    tree: {$: error, kind: textExceeded}
+    errors:
+      - {at: [], kind: textExceeded}
+  steps:
+    - data: '{s: "de"}'
+      expect:
+        tree:
+          $: widget
+          name: core::Column
+          args:
+            children:
+              - {$: widget, name: core::Text, args: {text: abc}}
+              - {$: widget, name: core::Text, args: {text: de}}
+- name: a_text_at_the_length_limit
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "Lengths are in UTF-16 code units: two emoji outside the basic plane are 4 code units, exactly
+    maxTextLength 4."
+  limits: {maxTextLength: 4}
+  primitives:
+    core: {Column: null, Text: {text: [text]}}
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [Text(text: "😀😀"), Text(text: "abcd")]);
+  expect:
+    tree:
+      $: widget
+      name: core::Column
+      args:
+        children:
+          - {$: widget, name: core::Text, args: {text: "😀😀"}}
+          - {$: widget, name: core::Text, args: {text: abcd}}
+- name: a_text_beyond_the_length_limit
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "Control case for a_text_at_the_length_limit: a string of 5 code units fails its Text call with
+    textTooLong, an error node at the call's position; the rest of the tree expands, and the failed
+    call's text does not count (the other Text's 1 code unit is exactly maxTextUnits 1)."
+  limits: {maxTextLength: 4, maxTextUnits: 1}
+  primitives:
+    core: {Column: null, Text: {text: [text]}}
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [
+        Text(text: "😀😀a"),
+        Text(text: "x"),
+      ]);
+  expect:
+    tree:
+      $: widget
+      name: core::Column
+      args:
+        children:
+          - {$: error, kind: textTooLong}
+          - {$: widget, name: core::Text, args: {text: x}}
+    errors:
+      - {at: [children, 0], kind: textTooLong, template: main::root, line: 3}
+- name: text_arguments_come_from_metadata
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "Only the arguments a primitive's metadata lists under `text` count: Text's `text` (listed
+    twice, and with an entry that is no string, which is ignored), not its `other`; Label's `text` is
+    no list, and Box's `args` entry is no `text` entry. With maxTextUnits 3 and maxTextLength 3 the
+    tree expands, and with 2 code units in Text's `text`; a fourth code unit fails the Text call."
+  limits: {maxTextUnits: 3, maxTextLength: 3}
+  primitives:
+    core:
+      Column: null
+      Text: {text: [text, 7, text]}
+      Label: {text: label}
+      Box: {args: {text: string}}
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [
+        Text(text: data.s, other: "zzzzzz"),
+        Label(label: "zzzzzz"),
+        Box(text: "zzzzzz"),
+      ]);
+  data: '{s: "abc"}'
+  expect:
+    tree:
+      $: widget
+      name: core::Column
+      args:
+        children:
+          - {$: widget, name: core::Text, args: {text: abc, other: zzzzzz}}
+          - {$: widget, name: core::Label, args: {label: zzzzzz}}
+          - {$: widget, name: core::Box, args: {text: zzzzzz}}
+  steps:
+    - data: '{s: "ab"}'
+      expect:
+        tree:
+          $: widget
+          name: core::Column
+          args:
+            children:
+              - {$: widget, name: core::Text, args: {text: ab, other: zzzzzz}}
+              - {$: widget, name: core::Label, args: {label: zzzzzz}}
+              - {$: widget, name: core::Box, args: {text: zzzzzz}}
+    - data: '{s: "abcd"}'
+      expect:
+        tree:
+          $: widget
+          name: core::Column
+          args:
+            children:
+              - {$: error, kind: textTooLong}
+              - {$: widget, name: core::Label, args: {label: zzzzzz}}
+              - {$: widget, name: core::Box, args: {text: zzzzzz}}
+        errors:
+          - {at: [children, 0], kind: textTooLong}
+- name: text_in_lists_and_maps
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "Every string in a text argument counts, at any depth of its lists and maps: `ab`, `cd`, `e` and
+    `f` are 6 code units, exactly maxTextUnits 6. Map keys, numbers and booleans do not count, nor
+    does the widget Inner placed there (whose primitive has no text arguments). One more code unit
+    in `data.s` stops the expansion."
+  limits: {maxTextUnits: 6}
+  primitives:
+    core: {Pick: {text: [options]}, Inner: null}
+  libraries:
+    main: |
+      import core;
+      widget root = Pick(options: [
+        "ab",
+        {label: data.s, value: "e", n: 12345, "on": true},
+        [["f"]],
+        Inner(text: "zzzzzzzz"),
+      ]);
+  data: '{s: "cd"}'
+  expect:
+    tree:
+      $: widget
+      name: core::Pick
+      args:
+        options:
+          - ab
+          - {label: cd, value: e, n: {$: int, value: 12345}, "on": true}
+          - [[f]]
+          - {$: widget, name: core::Inner, args: {text: zzzzzzzz}}
+  steps:
+    - data: '{s: "cde"}'
+      expect:
+        tree: {$: error, kind: textExceeded}
+        errors:
+          - {at: [], kind: textExceeded}
+- name: each_builder_output_has_its_own_text_budget
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "The root places 3 code units, and the output for each item counts its own: 4 code units, the
+    limit, for the first; 5 for the second stops that output at its own position, without affecting
+    the root or the first output."
+  limits: {maxTextUnits: 4}
+  primitives:
+    core: {List: null, Text: {text: [text]}}
+  libraries:
+    main: |
+      import core;
+      widget root = List(title: Text(text: "abc"), item: (i) => Text(text: i.t));
+  expect:
+    tree:
+      $: widget
+      name: core::List
+      args:
+        title: {$: widget, name: core::Text, args: {text: abc}}
+        item: {$: builder}
+  steps:
+    - build: [item]
+      key: 0
+      arg: '{t: "abcd"}'
+      expect:
+        tree: {$: widget, name: core::Text, args: {text: abcd}}
+    - build: [item]
+      key: 1
+      arg: '{t: "abcde"}'
+      expect:
+        tree: {$: error, kind: textExceeded}
+        errors:
+          - {at: [item, 1], kind: textExceeded}
+- name: a_root_primitive_counts_its_text
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "A root that names a primitive places the host's arguments: 4 code units with maxTextUnits 3
+    stop the expansion; 3 expand."
+  limits: {maxTextUnits: 3}
+  primitives:
+    core: {Text: {text: [text]}}
+  libraries:
+    main: |
+      import core;
+      widget unused = Text();
+  root: {widget: "core::Text"}
+  args: '{text: "abcd"}'
+  expect:
+    tree: {$: error, kind: textExceeded}
+    errors:
+      - {at: [], kind: textExceeded}
+  steps:
+    - args: '{text: "abc"}'
+      expect:
+        tree: {$: widget, name: core::Text, args: {text: abc}}
+- name: reused_parts_count_their_text
+  action: expand_template
+  features: [F-CRAFT-LIMIT-11]
+  description:
+    "A part reused from the previous expansion counts its text again: the first A places 2 code
+    units and the second 3, exactly maxTextUnits 5. When the data changes, the first A is unchanged
+    (an engine may reuse it), and the second's 4 code units make 6, which stops the expansion;
+    within the limit again, it expands."
+  limits: {maxTextUnits: 5}
+  primitives:
+    core: {Column: null, Text: {text: [text]}}
+  libraries:
+    main: |
+      import core;
+      widget root = Column(children: [A(t: "ab"), A(t: data.s)]);
+      widget A = Text(text: args.t);
+  data: '{s: "abc"}'
+  expect:
+    tree:
+      $: widget
+      name: core::Column
+      args:
+        children:
+          - {$: widget, name: core::Text, args: {text: ab}}
+          - {$: widget, name: core::Text, args: {text: abc}}
+  steps:
+    - data: '{s: "abcd"}'
+      expect:
+        tree: {$: error, kind: textExceeded}
+        errors:
+          - {at: [], kind: textExceeded}
+    - data: '{s: "xyz"}'
+      expect:
+        tree:
+          $: widget
+          name: core::Column
+          args:
+            children:
+              - {$: widget, name: core::Text, args: {text: ab}}
+              - {$: widget, name: core::Text, args: {text: xyz}}

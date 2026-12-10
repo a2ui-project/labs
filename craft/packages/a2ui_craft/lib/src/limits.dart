@@ -38,6 +38,13 @@ enum CraftLimit {
 
   /// The number of evaluation steps of an expansion.
   maxSteps,
+
+  /// The length of one string of text that an expansion places in a
+  /// primitive, in UTF-16 code units.
+  maxTextLength,
+
+  /// The text that an expansion places in primitives, in UTF-16 code units.
+  maxTextUnits,
 }
 
 /// The limits under which an engine loads and expands templates (see the
@@ -54,6 +61,8 @@ class CraftLimits {
     this.maxDepth = 100,
     this.maxNodes = 100000,
     this.maxSteps = 100000,
+    this.maxTextLength = 8192,
+    this.maxTextUnits = 200000,
   }) {
     for (final CraftLimit limit in CraftLimit.values) {
       if (this[limit] < 1) {
@@ -94,6 +103,8 @@ class CraftLimits {
       maxDepth: pick(CraftLimit.maxDepth),
       maxNodes: pick(CraftLimit.maxNodes),
       maxSteps: pick(CraftLimit.maxSteps),
+      maxTextLength: pick(CraftLimit.maxTextLength),
+      maxTextUnits: pick(CraftLimit.maxTextUnits),
     );
   }
 
@@ -118,6 +129,14 @@ class CraftLimits {
   /// The most evaluation steps of an expansion.
   final int maxSteps;
 
+  /// The longest string of text that an expansion places in a primitive, in
+  /// UTF-16 code units.
+  final int maxTextLength;
+
+  /// The most text that an expansion places in primitives, in UTF-16 code
+  /// units.
+  final int maxTextUnits;
+
   /// The value of [limit].
   int operator [](CraftLimit limit) => switch (limit) {
     CraftLimit.maxSourceBytes => maxSourceBytes,
@@ -126,6 +145,8 @@ class CraftLimits {
     CraftLimit.maxDepth => maxDepth,
     CraftLimit.maxNodes => maxNodes,
     CraftLimit.maxSteps => maxSteps,
+    CraftLimit.maxTextLength => maxTextLength,
+    CraftLimit.maxTextUnits => maxTextUnits,
   };
 
   /// The JSON form that a host publishes: every limit by name.

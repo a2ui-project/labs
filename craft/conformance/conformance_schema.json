@@ -2076,6 +2076,14 @@
         "maxSteps": {
           "type": "integer",
           "minimum": 1
+        },
+        "maxTextLength": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxTextUnits": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "additionalProperties": false,

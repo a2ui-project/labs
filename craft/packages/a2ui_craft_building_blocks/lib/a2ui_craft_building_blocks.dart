@@ -22,4 +22,9 @@ library;
 
 export 'src/block_args.dart' show BlockArgs, CraftBlockArgs;
 export 'src/library.dart'
-    show BlockBuilder, BuildingBlock, buildingBlocks, craftBuildingBlocks;
+    show
+        BlockBuilder,
+        BuildingBlock,
+        buildingBlockTextArguments,
+        buildingBlocks,
+        craftBuildingBlocks;

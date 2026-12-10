@@ -113,6 +113,13 @@ TemplateRegistry createRegistryForSlowDevices() {
   return registry;
 }
 
+TemplateRegistry createRegistryWithLessText() {
+  final TemplateRegistry registry = TemplateRegistry(
+    limits: CraftLimits(maxTextLength: 2000, maxTextUnits: 50000),
+  );
+  return registry;
+}
+
 const String _doc = '../../docs/getting-started.md';
 
 /// Runs [body] and returns what it printed with [debugPrint].
@@ -307,17 +314,48 @@ void main() {
             <String, Object?>{
               'id': 'root',
               'component': 'Names',
-              'names': <String>[for (int i = 0; i < 10000; i++) 'n$i'],
+              // Numbers: their text doesn't count toward maxTextUnits, so
+              // the steps run out first.
+              'names': <int>[for (int i = 0; i < 10000; i++) i],
             },
           ],
         },
       },
     ]);
     await tester.pumpWidget(greetingApp(processor));
-    expect(find.text('n0'), findsNothing);
+    expect(find.text('0'), findsNothing);
     expect(
       errors.map((Object e) => (e as ExpansionError).kind),
       <ExpansionErrorKind>[ExpansionErrorKind.stepsExceeded],
     );
+  });
+
+  test('the text limits a host sets stop long text', () {
+    final TemplateRegistry registry = createRegistryWithLessText()
+      ..setPrimitiveLibrary(coreLibrary, craftBuildingBlocks())
+      ..setTemplateLibrary(
+        greetings,
+        parseLibraryFile('''
+          import core;
+          widget Names = Column(children: [...for n in data.names: Text(text: n)]);
+        '''),
+      );
+    List<ExpansionErrorKind> expand(List<String> names) => <ExpansionErrorKind>[
+      for (final ExpansionError e in CraftRuntime(
+        registry,
+        library: greetings,
+        widget: 'Names',
+        data: <String, Object?>{'names': names},
+      ).expand().errors)
+        e.kind,
+    ];
+    expect(expand(<String>['a' * 2000]), isEmpty);
+    expect(expand(<String>['a' * 2001]), <ExpansionErrorKind>[
+      ExpansionErrorKind.textTooLong,
+    ]);
+    expect(expand(List<String>.filled(25, 'a' * 2000)), isEmpty);
+    expect(expand(List<String>.filled(26, 'a' * 2000)), <ExpansionErrorKind>[
+      ExpansionErrorKind.textExceeded,
+    ]);
   });
 }
