@@ -46,41 +46,39 @@ _DAYS: tuple[tuple[str, str], ...] = (
 
 _DAY_WORDS: frozenset[str] = frozenset(raw.capitalize() for raw, _ in _DAYS)
 _STOP_WORDS: frozenset[str] = (
-    frozenset(
-        {
-            "Schedule",
-            "Set",
-            "Book",
-            "Meet",
-            "Meeting",
-            "Call",
-            "Sync",
-            "Remind",
-            "Split",
-            "Agenda",
-            "Launch",
-            "Team",
-            "Video",
-            "Zoom",
-            "Google",
-            "Please",
-            "With",
-            "For",
-            "The",
-            "This",
-            "That",
-            "What",
-            "When",
-            "Where",
-            "Show",
-            "Add",
-            "Create",
-            "Send",
-            "Invite",
-            "Dinner",
-            "Bill",
-        }
-    )
+    frozenset({
+        "Schedule",
+        "Set",
+        "Book",
+        "Meet",
+        "Meeting",
+        "Call",
+        "Sync",
+        "Remind",
+        "Split",
+        "Agenda",
+        "Launch",
+        "Team",
+        "Video",
+        "Zoom",
+        "Google",
+        "Please",
+        "With",
+        "For",
+        "The",
+        "This",
+        "That",
+        "What",
+        "When",
+        "Where",
+        "Show",
+        "Add",
+        "Create",
+        "Send",
+        "Invite",
+        "Dinner",
+        "Bill",
+    })
     | _DAY_WORDS
 )
 
@@ -105,7 +103,7 @@ def _extract_people(text: str, limit: int) -> list[str]:
     raw = [
         match.group(1)
         for match in _PERSON_RE.finditer(text)
-        if match.group(1) not in _STOP_WORDS
+        if match.group(1) not in _STOP_WORDS and match.start() > 0
     ]
     return _uniq_ordered(raw, limit)
 
@@ -144,14 +142,15 @@ def parse_utterance(text: str, *, max_per_group: int = 4) -> dict[str, str]:
 
     Empty candidate groups are omitted so no empty pointers enter the batch.
     """
-    if not text or not text.strip():
+    stripped = text.strip() if text else ""
+    if not stripped:
         return {}
     limit = max(1, max_per_group)
     groups = (
-        ("person", _extract_people(text, limit)),
-        ("day", _extract_days(text, limit)),
-        ("time", _extract_times(text, limit)),
-        ("length", _extract_lengths(text, limit)),
+        ("person", _extract_people(stripped, limit)),
+        ("day", _extract_days(stripped, limit)),
+        ("time", _extract_times(stripped, limit)),
+        ("length", _extract_lengths(stripped, limit)),
     )
     payload: dict[str, str] = {}
     for prefix, values in groups:

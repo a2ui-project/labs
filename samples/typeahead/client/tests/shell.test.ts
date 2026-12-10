@@ -232,7 +232,9 @@ describe('TypeaheadShell', () => {
     await flushMicrotasks();
     await defaultShell.updateComplete;
 
-    const playVoiceBtn = defaultShell.shadowRoot?.querySelector('#play-voice-btn') as HTMLButtonElement;
+    const playVoiceBtn = defaultShell.shadowRoot?.querySelector(
+      '#play-voice-btn',
+    ) as HTMLButtonElement;
     playVoiceBtn.click();
     await defaultShell.updateComplete;
     expect(defaultShell.shadowRoot?.querySelector('#mode-lab')?.textContent?.trim()).toBe(
@@ -255,9 +257,7 @@ describe('TypeaheadShell', () => {
 
   it('enables Send only after validation passes and completes demo via Send or Send invite', async () => {
     const rpcResponse: RpcFunctionResponse = {
-      messages: [
-        {version: '1.0', agentFunctionResponse: {functionCallId: 'fn-1', value: true}},
-      ],
+      messages: [{version: '1.0', agentFunctionResponse: {functionCallId: 'fn-1', value: true}}],
       trace: {
         row: {
           technique: 'Validation',
@@ -302,9 +302,8 @@ describe('TypeaheadShell', () => {
     await vi.advanceTimersByTimeAsync(50);
     await flushMicrotasks();
 
-    const outbound = (
-      shell.processor as unknown as {outboundListener?: (m: unknown) => void}
-    ).outboundListener;
+    const outbound = (shell.processor as unknown as {outboundListener?: (m: unknown) => void})
+      .outboundListener;
     outbound?.({
       version: '1.0',
       callAgentFunction: {

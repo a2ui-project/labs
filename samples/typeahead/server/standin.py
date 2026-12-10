@@ -41,18 +41,16 @@ _VIDEO_CUES_RE = re.compile(
     r"\b(video|zoom|meet link|remote|online|google meet)\b",
     re.IGNORECASE,
 )
-_KEEP_COMPONENTS: frozenset[str] = frozenset(
-    {
-        "card",
-        "column",
-        "row",
-        "text",
-        "textfield",
-        "button",
-        "choicepicker",
-        "datetimeinput",
-    }
-)
+_KEEP_COMPONENTS: frozenset[str] = frozenset({
+    "card",
+    "column",
+    "row",
+    "text",
+    "textfield",
+    "button",
+    "choicepicker",
+    "datetimeinput",
+})
 _SLOT_POINTER_PREFIXES: dict[str, str] = {
     "who": "/person_",
     "day": "/day_",
@@ -78,7 +76,9 @@ def _choice_distribution(
     if not candidates:
         return DecisionDistribution(probabilities={}, calibrated=False)
     if len(candidates) == 1:
-        return DecisionDistribution(probabilities={candidates[0]: 1.0}, calibrated=False)
+        return DecisionDistribution(
+            probabilities={candidates[0]: 1.0}, calibrated=False
+        )
     if winner not in candidates:
         winner = "none" if "none" in candidates else candidates[0]
     rest = (1.0 - win_prob) / max(len(candidates) - 1, 1)
@@ -114,12 +114,18 @@ def _pick_bind_candidate(qid: str, candidates: tuple[str, ...]) -> str | None:
 def _score_choice(question: DecisionQuestion, state: str) -> DecisionDistribution:
     candidates = question.candidates()
     if question.id == "route:template":
-        winner = "meeting" if ("meeting" in candidates and _MEETING_CUES_RE.search(state)) else "none"
+        winner = (
+            "meeting"
+            if ("meeting" in candidates and _MEETING_CUES_RE.search(state))
+            else "none"
+        )
         return _choice_distribution(question, winner, win_prob=0.90)
     if question.id.startswith("bind:"):
         winner = _pick_bind_candidate(question.id, candidates)
         return _choice_distribution(question, winner or "none", win_prob=0.93)
-    return _choice_distribution(question, "none" if "none" in candidates else None, win_prob=0.80)
+    return _choice_distribution(
+        question, "none" if "none" in candidates else None, win_prob=0.80
+    )
 
 
 class RuleStandIn:

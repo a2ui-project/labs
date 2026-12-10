@@ -54,6 +54,8 @@ def test_parse_utterance_emits_indexed_scalar_keys_in_order() -> None:
 
 def test_parse_utterance_omits_empty_groups_and_caps_at_four() -> None:
     assert parse_utterance("Schedule a meeting") == {}
+    assert parse_utterance("Sched") == {}
+    assert parse_utterance("How much is the baggage fee?") == {}
     payload = parse_utterance(
         "Meet Priya, Alex, Jordan, Sam, Maya, and Taylor at 9am or 10:30am for 1 hour"
     )
@@ -172,22 +174,22 @@ def test_threshold_validation(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_typeahead_request_rejects_unknown_fields_and_invalid_template() -> None:
-    req = TypeaheadRequest.model_validate(
-        {
-            "text": "Schedule a meeting",
-            "lockedTemplate": "meeting",
-            "lockedPrefix": "Schedule a meeting",
-            "surfaceMounted": True,
-            "latencyBudgetMs": 350,
-        }
-    )
+    req = TypeaheadRequest.model_validate({
+        "text": "Schedule a meeting",
+        "lockedTemplate": "meeting",
+        "lockedPrefix": "Schedule a meeting",
+        "surfaceMounted": True,
+        "latencyBudgetMs": 350,
+    })
     assert req.locked_template == "meeting"
     assert req.surface_mounted is True
     assert req.latency_budget_ms == 350.0
     with pytest.raises(ValidationError):
         TypeaheadRequest.model_validate({"text": "hi", "sessionId": "forged"})
     with pytest.raises(ValidationError):
-        TypeaheadRequest.model_validate({"text": "hi", "lockedTemplate": "expense_split"})
+        TypeaheadRequest.model_validate(
+            {"text": "hi", "lockedTemplate": "expense_split"}
+        )
 
 
 async def test_metrics_logger_and_latency_report_exclude_standin_by_default(

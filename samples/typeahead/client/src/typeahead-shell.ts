@@ -22,10 +22,7 @@ import {repeat} from 'lit/directives/repeat.js';
 
 import {Context, basicCatalog} from '@a2ui/lit/v0_9';
 import {renderMarkdown} from '@a2ui/markdown-it';
-import type {
-  MarkdownRenderer,
-  MarkdownRendererOptions,
-} from '@a2ui/web_core/catalogs/basic/v1';
+import type {MarkdownRenderer, MarkdownRendererOptions} from '@a2ui/web_core/catalogs/basic/v1';
 import * as v0_9 from '@a2ui/web_core/v0_9';
 import {
   injectBasicCatalogStyles,
@@ -104,9 +101,7 @@ function errorMessageOf(err: unknown, fallback: string): string {
 export class TypeaheadShell extends SignalWatcher(LitElement) {
   @provide({context: Context.markdown})
   markdownRenderer: MarkdownRenderer = (value: string, options?: MarkdownRendererOptions) => {
-    return Promise.resolve(
-      renderMarkdown(value, options as Record<string, unknown> | undefined),
-    );
+    return Promise.resolve(renderMarkdown(value, options as Record<string, unknown> | undefined));
   };
 
   static override styles = css`
@@ -398,10 +393,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
   private _playbackRunId = 0;
   private _fallbackAvailable = false;
 
-  constructor(deps?: {
-    apiClient?: TypeaheadApiClient;
-    voiceController?: VoiceController;
-  }) {
+  constructor(deps?: {apiClient?: TypeaheadApiClient; voiceController?: VoiceController}) {
     super();
     this._api = deps?.apiClient ?? new TypeaheadApiClient();
     this._processor = new v0_9.MessageProcessor<v0_9.ComponentApi>(
@@ -788,9 +780,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
         ([surfaceId]) => surfaceId,
         ([, surface]) => html`<a2ui-surface .surface=${surface}></a2ui-surface>`,
       )}
-      ${this._fallbackLabel
-        ? html`<p class="fallback-meta">${this._fallbackLabel}</p>`
-        : nothing}
+      ${this._fallbackLabel ? html`<p class="fallback-meta">${this._fallbackLabel}</p>` : nothing}
     `;
   }
 
@@ -812,9 +802,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
             ? html`<span class="pill live" id="voice-live-pill">Listening · Gemini Live</span>`
             : nothing}
           <span class="pill" id="threshold-pill">threshold: ${this._threshold.toFixed(2)}</span>
-          <span id="stats">
-            ${this._batches} ${batchWord} · ${this._llmCalls} ${llmWord}
-          </span>
+          <span id="stats"> ${this._batches} ${batchWord} · ${this._llmCalls} ${llmWord} </span>
           <div class="controls">
             <button
               type="button"
@@ -825,12 +813,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
             >
               ${this._tightBudget ? 'Budget: 350 ms' : 'Budget: normal'}
             </button>
-            <button
-              type="button"
-              class="toggle-btn"
-              id="theme-toggle"
-              @click=${this.#cycleTheme}
-            >
+            <button type="button" class="toggle-btn" id="theme-toggle" @click=${this.#cycleTheme}>
               Theme: ${this._theme}
             </button>
           </div>
@@ -877,12 +860,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
           >
             ${this._voiceMode === 'scripted' ? 'Stop voice' : 'Play voice'}
           </button>
-          <button
-            type="button"
-            class="btn ghost"
-            id="play-btn"
-            @click=${this.#playTypingExample}
-          >
+          <button type="button" class="btn ghost" id="play-btn" @click=${this.#playTypingExample}>
             Play example
           </button>
           <button
@@ -925,8 +903,9 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
           ></decision-trace-panel>
         </div>
         <p class="note" id="standin-banner" ?hidden=${!this._model.isStandin}>
-          This is running on the rule-based stand-in, not a decision model. Set DECISION_BACKEND=gemini
-          or DECISION_BACKEND=jev to run on a real model. Never quote stand-in latency numbers.
+          This is running on the rule-based stand-in, not a decision model. Set
+          DECISION_BACKEND=gemini or DECISION_BACKEND=jev to run on a real model. Never quote
+          stand-in latency numbers.
         </p>
       </main>
     `;

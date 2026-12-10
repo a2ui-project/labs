@@ -129,31 +129,39 @@ def load_jsonl_rows(log_path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _mean_question_count(rows: list[dict[str, Any]]) -> float:
+    if not rows:
+        return 0.0
+    return sum(float(r.get("question_count", 0)) for r in rows) / len(rows)
+
+
+def _is_below_threshold(row: dict[str, Any]) -> bool:
+    return (
+        int(row.get("below_threshold_count", 0)) > 0
+        or row.get("outcome") == "abstained"
+    )
+
+
 def _summarize_group(group: list[dict[str, Any]]) -> dict[str, Any]:
     latencies = sorted(float(r.get("latency_ms", 0.0)) for r in group)
     q_counts = sorted(float(r.get("question_count", 0)) for r in group)
     total = len(group)
-    below_batches = sum(
-        1
-        for r in group
-        if int(r.get("below_threshold_count", 0)) > 0 or r.get("outcome") == "abstained"
-    )
+    below_batches = sum(1 for r in group if _is_below_threshold(r))
     fallback_batches = sum(1 for r in group if r.get("outcome") == "fallback")
     skipped_rows = [r for r in group if r.get("router_skipped")]
     unskipped_rows = [
-        r for r in group if not r.get("router_skipped") and r.get("stage") != "validation"
+        r
+        for r in group
+        if not r.get("router_skipped") and r.get("stage") != "validation"
     ]
-    avg_unskipped_q = (
-        sum(float(r.get("question_count", 0)) for r in unskipped_rows) / len(unskipped_rows)
-        if unskipped_rows
-        else 0.0
-    )
-    avg_skipped_q = (
-        sum(float(r.get("question_count", 0)) for r in skipped_rows) / len(skipped_rows)
+    saved_per_skip = (
+        max(
+            0.0,
+            _mean_question_count(unskipped_rows) - _mean_question_count(skipped_rows),
+        )
         if skipped_rows
         else 0.0
     )
-    saved_per_skip = max(0.0, avg_unskipped_q - avg_skipped_q) if skipped_rows else 0.0
     return {
         "batches": total,
         "p50_ms": round(_percentile(latencies, 50.0), 1),

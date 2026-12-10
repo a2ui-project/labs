@@ -20,13 +20,7 @@ export const AGENDA_PREDICATE_NAME = 'agenda_on_topic';
 export const DEFAULT_THRESHOLD = 0.7;
 export const TIGHT_BUDGET_MS = 350;
 
-export type Technique =
-  | 'Gate'
-  | 'Template'
-  | 'Pruning'
-  | 'Binding'
-  | 'Gated part'
-  | 'Validation';
+export type Technique = 'Gate' | 'Template' | 'Pruning' | 'Binding' | 'Gated part' | 'Validation';
 
 export type TurnMode = 'empty' | 'text_only' | 'card' | 'fallback';
 

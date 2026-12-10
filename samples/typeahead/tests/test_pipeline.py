@@ -598,12 +598,10 @@ async def test_validation_service_valid_invalid_rate_limit_timeout_malformed_and
     assert valid.trace.row.confident is True
     assert valid.trace.row.ok is True
     assert valid.trace.row.prob == 0.94
-    assert valid.messages == [
-        {
-            "version": "1.0",
-            "agentFunctionResponse": {"functionCallId": "c-valid", "value": True},
-        }
-    ]
+    assert valid.messages == [{
+        "version": "1.0",
+        "agentFunctionResponse": {"functionCallId": "c-valid", "value": True},
+    }]
 
     # 2. Off-topic agenda (ok=False, real recorded prob 0.92 for "no").
     invalid = await svc.handle_call(
@@ -618,12 +616,10 @@ async def test_validation_service_valid_invalid_rate_limit_timeout_malformed_and
     assert invalid.trace.row.confident is True
     assert invalid.trace.row.answer == "no"
     assert invalid.trace.row.prob == 0.92
-    assert invalid.messages == [
-        {
-            "version": "1.0",
-            "agentFunctionResponse": {"functionCallId": "c-invalid", "value": False},
-        }
-    ]
+    assert invalid.messages == [{
+        "version": "1.0",
+        "agentFunctionResponse": {"functionCallId": "c-invalid", "value": False},
+    }]
 
     # 3. Third call consumes remaining quota; fourth triggers RATE_LIMITED.
     await svc.handle_call(
@@ -714,7 +710,8 @@ async def test_express_fallback_generator_missing_key_success_and_rate_limit(
             text=(
                 "<a2ui>\n"
                 f'surface("{SURFACE_ID}")\n'
-                'root = Card(Column([Text("### Split Dinner Bill"), Text("With Sam")]))\n'
+                'root = Card(Column([Text("### Split Dinner Bill"), Text("With'
+                ' Sam")]))\n'
                 "</a2ui>"
             )
         )
@@ -788,3 +785,36 @@ async def test_express_fallback_generator_missing_key_success_and_rate_limit(
             FallbackRequest(text="Split lunch"),
             session_id="s12",
         )
+
+
+async def test_default_cascade_formatter_marks_live_typeahead_context(
+    tmp_path: Path,
+) -> None:
+    seen_batches: list[DecisionBatch] = []
+
+    def handler(batch: DecisionBatch) -> tuple[DecisionAnswer, ...]:
+        seen_batches.append(batch)
+        answers: list[DecisionAnswer] = []
+        for q in batch.questions:
+            if q.kind.value == "boolean":
+                answers.append(_bool_answer(q, 0.1))
+            else:
+                cands = q.candidates()
+                winner = "none" if "none" in cands else cands[0]
+                rest = 0.1 / max(len(cands) - 1, 1)
+                probs = {c: 0.9 if c == winner else rest for c in cands}
+                answers.append(_choice_answer(q, probs))
+        return tuple(answers)
+
+    pipeline = LockThenParallelPipeline(
+        ScriptedDecisionModel(handler),
+        BatchLogger(tmp_path / "batches.jsonl"),
+    )
+    res = await pipeline.run_turn(TypeaheadRequest(text="Sched"), session_id="s-fmt")
+    assert res.mode == "text_only"
+    assert len(seen_batches) == 1
+    batch = seen_batches[0]
+    assert "live typing" in (batch.state or "")
+    gate_q = next(q for q in batch.questions if q.id == "gate:needs_ui")
+    assert "fragment" in gate_q.prompt.lower()
+    assert "incomplete" in gate_q.context["no"].lower()

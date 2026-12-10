@@ -73,11 +73,7 @@ CONTENT_SECURITY_POLICY = (
 
 
 def _resolve_gemini_api_key() -> str | None:
-    return (
-        os.environ.get("GEMINI_API_KEY")
-        or os.environ.get("GOOGLE_API_KEY")
-        or None
-    )
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or None
 
 
 def _resolve_voice_model() -> str:

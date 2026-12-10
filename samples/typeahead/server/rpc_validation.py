@@ -265,13 +265,11 @@ class ValidationService:
     ) -> None:
         questions, _, _ = flatten_recorded_calls(rec.calls)
         answers = (
-            [
-                {
-                    "id": trace.row.question_id,
-                    "answer": trace.row.answer,
-                    "prob": trace.row.prob,
-                }
-            ]
+            [{
+                "id": trace.row.question_id,
+                "answer": trace.row.answer,
+                "prob": trace.row.prob,
+            }]
             if trace.row is not None
             else []
         )

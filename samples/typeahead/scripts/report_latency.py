@@ -36,25 +36,35 @@ from server.metrics import (  # noqa: E402
 def format_markdown_table(summary: dict[str, dict[str, object]]) -> str:
     """Formats per-backend metrics as a Markdown table."""
     if not summary:
-        return "No matching batches found (pass --include-standin to include stand-in rows)."
+        return (
+            "No matching batches found (pass --include-standin to include stand-in"
+            " rows)."
+        )
     lines = [
-        "| Backend | Batches | p50 (ms) | p95 (ms) | Median Qs | Below Threshold | Fallback | Router Skips (Saved Qs) |",
+        (
+            "| Backend | Batches | p50 (ms) | p95 (ms) | Median Qs | Below Threshold |"
+            " Fallback | Router Skips (Saved Qs) |"
+        ),
         "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |",
     ]
     for backend, stats in summary.items():
         below_pct = f"{float(stats['below_threshold_share']) * 100:.1f}%"
         fb_pct = f"{float(stats['fallback_share']) * 100:.1f}%"
-        skip_str = f"{stats['router_skip_count']} (-{stats['router_skip_saved_questions']} Qs)"
+        skip_str = (
+            f"{stats['router_skip_count']} (-{stats['router_skip_saved_questions']} Qs)"
+        )
         lines.append(
-            f"| {backend} | {stats['batches']} | {stats['p50_ms']} | {stats['p95_ms']} | "
-            f"{stats['median_questions']} | {below_pct} | {fb_pct} | {skip_str} |"
+            f"| {backend} | {stats['batches']} | {stats['p50_ms']} | {stats['p95_ms']}"
+            f" | {stats['median_questions']} | {below_pct} | {fb_pct} | {skip_str} |"
         )
     return "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Compute per-backend latency and question statistics from batches.jsonl."
+        description=(
+            "Compute per-backend latency and question statistics from batches.jsonl."
+        )
     )
     parser.add_argument(
         "--log",
@@ -65,7 +75,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--include-standin",
         action="store_true",
-        help="Include RuleStandIn rows (excluded by default; never publish stand-in numbers).",
+        help=(
+            "Include RuleStandIn rows (excluded by default; never publish stand-in"
+            " numbers)."
+        ),
     )
     parser.add_argument(
         "--json",

@@ -24,8 +24,11 @@ from typing import Any
 
 from a2ui.experimental.decision import (
     DecisionAnswer,
+    DecisionBatch,
     DecisionModel,
     DecisionModelError,
+    DecisionQuestion,
+    QuestionKind,
 )
 from a2ui.experimental.decision.binder import ToolPointerBinder
 from a2ui.experimental.decision.cascade import (
@@ -371,6 +374,136 @@ def _build_gated_part_rows(
     return rows
 
 
+def _build_tier_question(
+    has_templates: bool, allow_sandbox_app: bool
+) -> DecisionQuestion:
+    entries: list[tuple[str, str]] = []
+    if has_templates:
+        entries.append((
+            CascadeTier.TEMPLATE.value,
+            "Match a pre-registered UI surface template directly.",
+        ))
+    entries.append((
+        CascadeTier.PRUNED_CATALOG.value,
+        "Generate a UI surface with a pruned component subset.",
+    ))
+    entries.append((
+        CascadeTier.FULL_CATALOG.value,
+        "Generate a UI surface with the full component catalogs.",
+    ))
+    if allow_sandbox_app:
+        entries.append((
+            CascadeTier.SANDBOX_APP.value,
+            "Launch an interactive sandbox app beyond standard components.",
+        ))
+    return DecisionQuestion(
+        id="route:tier",
+        kind=QuestionKind.CHOICE,
+        prompt="Which rendering tier best fits this request?",
+        options=tuple(k for k, _ in entries),
+        option_texts=tuple(d for _, d in entries),
+        allow_none=False,
+    )
+
+
+def _build_prune_questions(
+    catalogs: Sequence[Any], graph: Any
+) -> list[DecisionQuestion]:
+    questions: list[DecisionQuestion] = []
+    for cid_idx, catalog in enumerate(catalogs):
+        for comp_name in catalog.components:
+            spec = graph.get_component_by_key((catalog.catalog_id, comp_name))
+            desc = spec.description if spec is not None and spec.description else ""
+            prompt = (
+                f"Keep component '{comp_name}' ({desc}) for this UI?"
+                if desc
+                else f"Keep component '{comp_name}' for this UI?"
+            )
+            questions.append(
+                DecisionQuestion(
+                    id=f"prune:{cid_idx}:{comp_name}",
+                    kind=QuestionKind.BOOLEAN,
+                    prompt=prompt,
+                )
+            )
+    return questions
+
+
+def typeahead_cascade_batch_formatter(
+    *,
+    prompt: str,
+    catalogs: Sequence[Any],
+    graph: Any,
+    templates: Sequence[Any],
+    config: CascadeConfig,
+    latency_budget_ms: float | None,
+    allow_sandbox_app: bool,
+    include_tier: bool,
+    include_prune: bool,
+    context: Mapping[str, Any] | None,
+    conversation: Sequence[Any],
+    input_parts: Sequence[Any],
+) -> DecisionBatch:
+    """Formats cascade router batches for live typeahead input."""
+    del config
+    questions: list[DecisionQuestion] = [
+        DecisionQuestion(
+            id="gate:needs_ui",
+            kind=QuestionKind.BOOLEAN,
+            prompt=(
+                "Has the user typed a complete, clear request that benefits from"
+                " an interactive UI card or form (not an incomplete word fragment"
+                " or a plain factual question)?"
+            ),
+            context={
+                "yes": (
+                    "The input states a complete interactive task (such as"
+                    " scheduling a meeting or splitting a bill)."
+                ),
+                "no": (
+                    "The input is an incomplete word fragment, a single partial"
+                    " word, or a factual question best answered in plain text."
+                ),
+            },
+        )
+    ]
+    if include_tier:
+        questions.append(_build_tier_question(bool(templates), allow_sandbox_app))
+    if templates:
+        questions.append(
+            DecisionQuestion(
+                id="route:template",
+                kind=QuestionKind.CHOICE,
+                prompt=(
+                    "Which registered UI surface template clearly matches this request?"
+                ),
+                options=tuple(t.id for t in templates),
+                option_texts=tuple(t.description for t in templates),
+                allow_none=True,
+            )
+        )
+    if include_prune and graph is not None:
+        questions.extend(_build_prune_questions(catalogs, graph))
+    catalog_summary = ", ".join(
+        f"{cat.catalog_id} ({len(cat.components)} components)" for cat in catalogs
+    )
+    state_parts = [
+        f"User input (live typing): {prompt}",
+        f"Catalogs: {catalog_summary}",
+        f"Registered templates: {len(templates)}",
+        f"Sandbox app allowed: {allow_sandbox_app}",
+    ]
+    if latency_budget_ms is not None:
+        state_parts.append(f"Latency budget (ms): {latency_budget_ms:.1f}")
+    return DecisionBatch(
+        shared_context=dict(context) if context is not None else {},
+        questions=tuple(questions),
+        state="\n".join(state_parts),
+        conversation=tuple(conversation),
+        input_parts=tuple(input_parts),
+    )
+
+
 def _serialize_trace_answers(rows: Sequence[DecisionRow]) -> list[dict[str, Any]]:
     return [
         {"id": row.question_id, "answer": row.answer, "prob": row.prob} for row in rows
@@ -391,7 +524,7 @@ class LockThenParallelPipeline:
         self._model = model
         self._logger = logger
         self._threshold = threshold
-        self._batch_formatter = batch_formatter
+        self._batch_formatter = batch_formatter or typeahead_cascade_batch_formatter
         self._basic_catalog = get_basic_v1_catalog()
         self._rpc_schema_catalog = build_rpc_schema_catalog()
         self._meeting_template = build_meeting_card_template(threshold=threshold)

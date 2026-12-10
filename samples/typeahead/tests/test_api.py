@@ -34,7 +34,9 @@ from server.standin import RuleStandIn
 from server.surfaces import AGENDA_PREDICATE
 
 
-def _rpc_envelope(call_id: str, value: str, *, surface_id: str = SURFACE_ID) -> dict[str, Any]:
+def _rpc_envelope(
+    call_id: str, value: str, *, surface_id: str = SURFACE_ID
+) -> dict[str, Any]:
     return {
         "version": "1.0",
         "callAgentFunction": {
@@ -104,7 +106,9 @@ def test_full_example_sentence_progression_and_lock_skip(tmp_path: Path) -> None
         r2 = client.post(
             "/api/typeahead",
             json={
-                "text": "Schedule a meeting with Priya Tuesday at 3pm for 30 min on video",
+                "text": (
+                    "Schedule a meeting with Priya Tuesday at 3pm for 30 min on video"
+                ),
                 "lockedTemplate": r1["lock"]["lockedTemplate"],
                 "lockedPrefix": r1["lock"]["lockedPrefix"],
                 "surfaceMounted": r1["lock"]["surfaceMounted"],

@@ -225,8 +225,8 @@ def build_meeting_card_template(
                 "extensions": {
                     GATE_EXTENSION_KEY: {
                         "condition": (
-                            "Show the video link section when the user asks for a"
-                            " video, Zoom, online, or remote meeting."
+                            "Does the user ask for a video call, video link, Zoom,"
+                            " online, or remote meeting?"
                         ),
                         "threshold": threshold,
                     }
@@ -246,16 +246,14 @@ def build_meeting_card_template(
             "label": "Agenda",
             "placeholder": "What is it about?",
             "value": {"@path": "/agenda"},
-            "@checks": [
-                {
-                    "condition": {
-                        "@call": AGENDA_PREDICATE.name,
-                        "catalogId": RPC_CATALOG_ID,
-                        "args": {"value": {"@path": "/agenda"}},
-                    },
-                    "message": AGENDA_REJECT,
-                }
-            ],
+            "@checks": [{
+                "condition": {
+                    "@call": AGENDA_PREDICATE.name,
+                    "catalogId": RPC_CATALOG_ID,
+                    "args": {"value": {"@path": "/agenda"}},
+                },
+                "message": AGENDA_REJECT,
+            }],
         },
         {
             "id": "send_invite_btn",
@@ -263,12 +261,10 @@ def build_meeting_card_template(
             "variant": "primary",
             "child": "send_invite_label",
             "action": {"event": {"name": "send_invite"}},
-            "@checks": [
-                {
-                    "condition": {"@path": "/agendaValid"},
-                    "message": AGENDA_REJECT,
-                }
-            ],
+            "@checks": [{
+                "condition": {"@path": "/agendaValid"},
+                "message": AGENDA_REJECT,
+            }],
         },
         {"id": "send_invite_label", "component": "Text", "text": "Send invite"},
     )
