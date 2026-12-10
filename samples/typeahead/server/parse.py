@@ -23,6 +23,10 @@ model chooses.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Mapping, Sequence
+
+DEFAULT_MAX_SPAN_CHARS = 120
+_CANONICAL_GROUPS: tuple[str, ...] = ("person", "day", "time", "length", "topic")
 
 _DAYS: tuple[tuple[str, str], ...] = (
     ("monday", "Mon"),
@@ -168,10 +172,15 @@ _DAY_RE = re.compile(
 )
 _DAY_MAP: dict[str, str] = dict(_DAYS)
 _TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d\d))?\s?(am|pm)\b", re.IGNORECASE)
+_TIME_24H_RE = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b")
+_NOON_RE = re.compile(r"\b(?:12\s+)?noon\b", re.IGNORECASE)
+_MIDNIGHT_RE = re.compile(r"\b(?:12\s+)?midnight\b", re.IGNORECASE)
 _LENGTH_RE = re.compile(
     r"\b(\d{1,3})\s?(min|mins|minute|minutes|hr|hrs|hour|hours|h)\b",
     re.IGNORECASE,
 )
+_HALF_HOUR_RE = re.compile(r"\bhalf\s+(?:an\s+)?hour\b", re.IGNORECASE)
+_AN_HOUR_RE = re.compile(r"\ban\s+hour\b", re.IGNORECASE)
 _TOPIC_RE = re.compile(
     r"\b(?:about|regarding|to\s+discuss|agenda\s*:|topic\s*:)\s+([^.!?\n;]+)",
     re.IGNORECASE,
@@ -189,8 +198,11 @@ _TOPIC_STOP_RE = re.compile(
 )
 
 
-def _uniq_ordered(items: list[str], limit: int) -> list[str]:
-    return list(dict.fromkeys(items))[:limit]
+def _truncate_span(raw: str, max_span_chars: int) -> str:
+    collapsed = " ".join(raw.split())
+    if max_span_chars > 0 and len(collapsed) > max_span_chars:
+        return collapsed[:max_span_chars].strip()
+    return collapsed
 
 
 def _is_sentence_start(text: str, pos: int) -> bool:
@@ -200,8 +212,157 @@ def _is_sentence_start(text: str, pos: int) -> bool:
     return idx < 0 or text[idx] in ".!?\n"
 
 
-def _normalize_person_name(raw: str) -> str:
-    return raw.capitalize() if raw.islower() else raw
+def _capitalize_name_token(token: str) -> str:
+    if not token or not token.islower():
+        return token
+    return token[0].upper() + token[1:]
+
+
+def _normalize_person_name(
+    raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS
+) -> str:
+    cleaned = _truncate_span(raw.strip(" ,;:.!?\"'()[]"), max_span_chars)
+    if not cleaned:
+        return ""
+    return " ".join(_capitalize_name_token(tok) for tok in cleaned.split())
+
+
+def _normalize_day(raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS) -> str:
+    cleaned = _truncate_span(raw.strip(" ,;:.!?\"'()[]"), max_span_chars)
+    if not cleaned:
+        return ""
+    direct = _DAY_MAP.get(cleaned.lower())
+    if direct is not None:
+        return direct
+    match = _DAY_RE.search(cleaned)
+    if match is not None:
+        return _DAY_MAP[match.group(1).lower()]
+    return cleaned
+
+
+def _format_12h_time(hour: int, minute: int, meridiem: str) -> str:
+    if 1 <= hour <= 12 and 0 <= minute <= 59:
+        return f"{hour}:{minute:02d} {meridiem.upper()}"
+    return ""
+
+
+def _format_24h_time(hour: int, minute: int) -> str:
+    meridiem = "AM" if hour < 12 else "PM"
+    hour_12 = hour % 12 or 12
+    return f"{hour_12}:{minute:02d} {meridiem}"
+
+
+def _normalize_time(raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS) -> str:
+    cleaned = _truncate_span(raw.strip(" ,;:.!?\"'()[]"), max_span_chars)
+    if not cleaned:
+        return ""
+    if _NOON_RE.search(cleaned):
+        return "12:00 PM"
+    if _MIDNIGHT_RE.search(cleaned):
+        return "12:00 AM"
+    match = _TIME_RE.search(cleaned)
+    if match is not None:
+        hour = int(match.group(1))
+        minute = int(match.group(2)) if match.group(2) else 0
+        formatted = _format_12h_time(hour, minute, match.group(3))
+        if formatted:
+            return formatted
+    match_24h = _TIME_24H_RE.search(cleaned)
+    if match_24h is not None:
+        return _format_24h_time(int(match_24h.group(1)), int(match_24h.group(2)))
+    return cleaned
+
+
+def _format_duration(count: int, unit: str) -> str:
+    if count <= 0:
+        return ""
+    base = "minute" if unit.lower().startswith("m") else "hour"
+    suffix = "" if count == 1 else "s"
+    return f"{count} {base}{suffix}"
+
+
+def _normalize_length(
+    raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS
+) -> str:
+    cleaned = _truncate_span(raw.strip(" ,;:.!?\"'()[]"), max_span_chars)
+    if not cleaned:
+        return ""
+    if _HALF_HOUR_RE.search(cleaned):
+        return "30 minutes"
+    if _AN_HOUR_RE.search(cleaned):
+        return "1 hour"
+    match = _LENGTH_RE.search(cleaned)
+    if match is None:
+        return cleaned
+    formatted = _format_duration(int(match.group(1)), match.group(2))
+    return formatted or cleaned
+
+
+def _normalize_topic(raw: str, *, max_span_chars: int = DEFAULT_MAX_SPAN_CHARS) -> str:
+    cleaned = _truncate_span(raw.strip(" ,;:-.!?\"'"), max_span_chars)
+    return cleaned if len(cleaned) >= 2 else ""
+
+
+_GROUP_NORMALIZERS: dict[str, Callable[..., str]] = {
+    "person": _normalize_person_name,
+    "day": _normalize_day,
+    "time": _normalize_time,
+    "length": _normalize_length,
+    "topic": _normalize_topic,
+}
+
+
+def _dedup_normalized(
+    raw_values: Sequence[str],
+    normalizer: Callable[..., str],
+    *,
+    limit: int,
+    max_span_chars: int,
+) -> list[str]:
+    seen_lower: set[str] = set()
+    ordered: list[str] = []
+    for raw in raw_values:
+        if not isinstance(raw, str):
+            continue
+        value = normalizer(raw, max_span_chars=max_span_chars)
+        if not value:
+            continue
+        key = value.lower()
+        if key not in seen_lower:
+            seen_lower.add(key)
+            ordered.append(value)
+            if len(ordered) >= limit:
+                break
+    return ordered
+
+
+def normalize_extracted_candidates(
+    raw_groups: Mapping[str, Sequence[str]],
+    *,
+    max_per_group: int = 4,
+    max_span_chars: int = DEFAULT_MAX_SPAN_CHARS,
+) -> dict[str, str]:
+    """Normalizes raw extracted spans into flat indexed scalar candidate pointers.
+
+    Accepts canonical singular group keys (`person`, `day`, `time`, `length`,
+    `topic`), deduplicates each group case-insensitively in mention order,
+    truncates spans to `max_span_chars`, and caps each group at `max_per_group`.
+    """
+    limit = max(1, max_per_group)
+    payload: dict[str, str] = {}
+    for prefix in _CANONICAL_GROUPS:
+        raw_values = raw_groups.get(prefix)
+        if not raw_values:
+            continue
+        values = _dedup_normalized(
+            raw_values,
+            _GROUP_NORMALIZERS[prefix],
+            limit=limit,
+            max_span_chars=max_span_chars,
+        )
+        for idx, value in enumerate(values):
+            payload[f"{prefix}_{idx}"] = value
+    return payload
 
 
 def _collect_cue_people(text: str) -> list[tuple[int, str]]:
@@ -213,11 +374,11 @@ def _collect_cue_people(text: str) -> list[tuple[int, str]]:
             word = tok.group(1)
             if word.lower() in _STOP_WORDS_LOWER:
                 continue
-            found.append((base + tok.start(1), _normalize_person_name(word)))
+            found.append((base + tok.start(1), word))
     return found
 
 
-def _extract_people(text: str, limit: int) -> list[str]:
+def _extract_people(text: str) -> list[str]:
     positioned = _collect_cue_people(text)
     for match in _CAP_PERSON_RE.finditer(text):
         word = match.group(1)
@@ -225,56 +386,45 @@ def _extract_people(text: str, limit: int) -> list[str]:
             continue
         positioned.append((match.start(), word))
     positioned.sort(key=lambda item: item[0])
-    seen_lower: set[str] = set()
-    ordered: list[str] = []
-    for _, name in positioned:
-        key = name.lower()
-        if key not in seen_lower:
-            seen_lower.add(key)
-            ordered.append(name)
-    return ordered[:limit]
+    return [name for _, name in positioned]
 
 
-def _extract_days(text: str, limit: int) -> list[str]:
-    raw = [_DAY_MAP[match.group(1).lower()] for match in _DAY_RE.finditer(text)]
-    return _uniq_ordered(raw, limit)
+def _extract_days(text: str) -> list[str]:
+    return [match.group(1) for match in _DAY_RE.finditer(text)]
 
 
-def _extract_times(text: str, limit: int) -> list[str]:
+def _extract_times(text: str) -> list[str]:
     found: list[str] = []
-    for hour_s, minute_s, meridiem in _TIME_RE.findall(text):
-        hour = int(hour_s)
-        minute = int(minute_s) if minute_s else 0
-        if 1 <= hour <= 12 and 0 <= minute <= 59:
-            found.append(f"{hour}:{minute:02d} {meridiem.upper()}")
-    return _uniq_ordered(found, limit)
+    for match in _TIME_RE.finditer(text):
+        hour = int(match.group(1))
+        minute = int(match.group(2)) if match.group(2) else 0
+        formatted = _format_12h_time(hour, minute, match.group(3))
+        if formatted:
+            found.append(formatted)
+    if _NOON_RE.search(text):
+        found.append("noon")
+    if _MIDNIGHT_RE.search(text):
+        found.append("midnight")
+    return found
 
 
-def _extract_lengths(text: str, limit: int) -> list[str]:
+def _extract_lengths(text: str) -> list[str]:
     found: list[str] = []
-    for count_s, unit in _LENGTH_RE.findall(text):
-        count = int(count_s)
-        if count <= 0:
-            continue
-        if unit.lower().startswith("m"):
-            label = "minute" if count == 1 else "minutes"
-        else:
-            label = "hour" if count == 1 else "hours"
-        found.append(f"{count} {label}")
-    return _uniq_ordered(found, limit)
+    for match in _LENGTH_RE.finditer(text):
+        if int(match.group(1)) > 0:
+            found.append(match.group(0))
+    return found
 
 
-def _extract_topics(text: str, limit: int) -> list[str]:
+def _extract_topics(text: str) -> list[str]:
     found: list[str] = []
     for match in _TOPIC_RE.finditer(text):
         clause = match.group(1)
         stop = _TOPIC_STOP_RE.search(clause)
         if stop is not None:
             clause = clause[: stop.start()]
-        cleaned = clause.strip(" ,;:-")
-        if len(cleaned) >= 2:
-            found.append(cleaned)
-    return _uniq_ordered(found, limit)
+        found.append(clause)
+    return found
 
 
 def parse_utterance(text: str, *, max_per_group: int = 4) -> dict[str, str]:
@@ -285,16 +435,13 @@ def parse_utterance(text: str, *, max_per_group: int = 4) -> dict[str, str]:
     stripped = text.strip() if text else ""
     if not stripped:
         return {}
-    limit = max(1, max_per_group)
-    groups = (
-        ("person", _extract_people(stripped, limit)),
-        ("day", _extract_days(stripped, limit)),
-        ("time", _extract_times(stripped, limit)),
-        ("length", _extract_lengths(stripped, limit)),
-        ("topic", _extract_topics(stripped, limit)),
+    return normalize_extracted_candidates(
+        {
+            "person": _extract_people(stripped),
+            "day": _extract_days(stripped),
+            "time": _extract_times(stripped),
+            "length": _extract_lengths(stripped),
+            "topic": _extract_topics(stripped),
+        },
+        max_per_group=max_per_group,
     )
-    payload: dict[str, str] = {}
-    for prefix, values in groups:
-        for idx, value in enumerate(values):
-            payload[f"{prefix}_{idx}"] = value
-    return payload

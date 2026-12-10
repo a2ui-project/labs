@@ -31,9 +31,15 @@ from pydantic import ValidationError
 from scripts.report_latency import format_markdown_table
 from scripts.report_latency import main as report_main
 from server.backend import describe_model, load_decision_model, load_threshold
-from server.contracts import TypeaheadRequest
+from server.contracts import (
+    BatchTrace,
+    ExtractorMeta,
+    HealthResponse,
+    ModelMeta,
+    TypeaheadRequest,
+)
 from server.metrics import BatchLogger, compute_latency_summary, load_jsonl_rows
-from server.parse import parse_utterance
+from server.parse import normalize_extracted_candidates, parse_utterance
 from server.recording import RecordingDecisionBackend, flatten_recorded_calls
 from server.standin import RuleStandIn
 
@@ -287,3 +293,153 @@ async def test_metrics_logger_and_latency_report_exclude_standin_by_default(
     parsed = json.loads(capsys.readouterr().out)
     assert "gemini (gemini-decision-1)" in parsed
     assert all("standin" not in k for k in parsed)
+
+
+def test_normalize_extracted_candidates_handles_all_groups_and_limits() -> None:
+    long_topic = "buying a house " * 15
+    payload = normalize_extracted_candidates(
+        {
+            "person": [
+                "joe",
+                "priya patel",
+                "McDonald",
+                "JOE",
+                "alex",
+                "maya",
+            ],
+            "day": ["next wednesday", "saturday", "today", "Wed", "tomorrow"],
+            "time": ["2pm", "noon", "midnight", "14:30", "2:00 pm"],
+            "length": ["half an hour", "an hour", "45 mins", "30 minutes"],
+            "topic": [f"  {long_topic}!!! ", "x", "Q4 roadmap."],
+        }
+    )
+    assert payload["person_0"] == "Joe"
+    assert payload["person_1"] == "Priya Patel"
+    assert payload["person_2"] == "McDonald"
+    assert payload["person_3"] == "Alex"
+    assert "person_4" not in payload
+
+    assert payload["day_0"] == "Wed"
+    assert payload["day_1"] == "Sat"
+    assert payload["day_2"] == "Today"
+    assert payload["day_3"] == "Tomorrow"
+
+    assert payload["time_0"] == "2:00 PM"
+    assert payload["time_1"] == "12:00 PM"
+    assert payload["time_2"] == "12:00 AM"
+    assert payload["time_3"] == "2:30 PM"
+
+    assert payload["length_0"] == "30 minutes"
+    assert payload["length_1"] == "1 hour"
+    assert payload["length_2"] == "45 minutes"
+    assert "length_3" not in payload
+
+    assert len(payload["topic_0"]) <= 120
+    assert payload["topic_0"].startswith("buying a house")
+    assert payload["topic_1"] == "Q4 roadmap"
+    assert "topic_2" not in payload
+
+
+def test_extractor_wire_contracts_serialize_camelcase_and_keep_defaults() -> None:
+    meta = ExtractorMeta(
+        backend="flash-lite",
+        model_id="gemini-3.5-flash-lite",
+        uses_llm=True,
+    )
+    trace = BatchTrace(
+        extractor=meta,
+        extractor_ms=42.5,
+        extractor_cached=True,
+    )
+    dumped_trace = trace.model_dump(by_alias=True)
+    assert dumped_trace["extractor"] == {
+        "backend": "flash-lite",
+        "modelId": "gemini-3.5-flash-lite",
+        "usesLlm": True,
+    }
+    assert dumped_trace["extractorMs"] == 42.5
+    assert dumped_trace["extractorCached"] is True
+
+    legacy_health = HealthResponse(
+        model=ModelMeta(backend="standin", model_id="standin", is_standin=True),
+        threshold=0.7,
+        gemini_live_available=False,
+        fallback_available=False,
+    )
+    assert legacy_health.extractor is None
+
+
+async def test_compute_latency_summary_separates_extractors_and_keeps_legacy_rows(
+    tmp_path: Path,
+) -> None:
+    log_path = tmp_path / "mixed.jsonl"
+    logger = BatchLogger(log_path)
+    await logger.append(
+        logger.make_entry(
+            backend="jev",
+            model_id="jev-1.14.0",
+            stage="locked_parallel",
+            text_len=40,
+            question_ids=["bind:who"],
+            answers=[],
+            latency_ms=110.0,
+            router_skipped=True,
+            outcome="applied",
+        )
+    )
+    await logger.append(
+        logger.make_entry(
+            backend="jev",
+            model_id="jev-1.14.0",
+            stage="locked_parallel",
+            text_len=40,
+            question_ids=["bind:who"],
+            answers=[],
+            latency_ms=120.0,
+            router_skipped=True,
+            outcome="applied",
+            extractor_backend="gliner2",
+            extractor_ms=45.0,
+        )
+    )
+    await logger.append(
+        logger.make_entry(
+            backend="jev",
+            model_id="jev-1.14.0",
+            stage="locked_parallel",
+            text_len=40,
+            question_ids=["bind:who"],
+            answers=[],
+            latency_ms=130.0,
+            router_skipped=True,
+            outcome="applied",
+            extractor_backend="gliner2",
+            extractor_ms=85.0,
+        )
+    )
+    await logger.append(
+        logger.make_entry(
+            backend="jev",
+            model_id="jev-1.14.0",
+            stage="locked_parallel",
+            text_len=40,
+            question_ids=["bind:who"],
+            answers=[],
+            latency_ms=140.0,
+            router_skipped=True,
+            outcome="applied",
+            extractor_backend="flash-lite",
+            extractor_ms=210.0,
+        )
+    )
+
+    summary = compute_latency_summary(load_jsonl_rows(log_path))
+    assert set(summary.keys()) == {
+        "jev (jev-1.14.0)",
+        "jev (jev-1.14.0) [gliner2]",
+        "jev (jev-1.14.0) [flash-lite]",
+    }
+    assert summary["jev (jev-1.14.0)"]["extractor_p50_ms"] == 0.0
+    assert summary["jev (jev-1.14.0) [gliner2]"]["extractor_p50_ms"] == 65.0
+    assert summary["jev (jev-1.14.0) [gliner2]"]["extractor_p95_ms"] == 83.0
+    assert summary["jev (jev-1.14.0) [flash-lite]"]["extractor_p50_ms"] == 210.0

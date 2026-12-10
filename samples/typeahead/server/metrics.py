@@ -48,6 +48,8 @@ class BatchLogEntry:
     router_skipped: bool
     outcome: BatchOutcome
     below_threshold_count: int = 0
+    extractor_backend: str = ""
+    extractor_ms: float = 0.0
 
 
 class BatchLogger:
@@ -81,6 +83,8 @@ class BatchLogger:
         router_skipped: bool,
         outcome: BatchOutcome,
         below_threshold_count: int = 0,
+        extractor_backend: str = "",
+        extractor_ms: float = 0.0,
     ) -> BatchLogEntry:
         return BatchLogEntry(
             timestamp=datetime.now(UTC).isoformat(),
@@ -96,6 +100,8 @@ class BatchLogger:
             router_skipped=router_skipped,
             outcome=outcome,
             below_threshold_count=below_threshold_count,
+            extractor_backend=extractor_backend,
+            extractor_ms=round(extractor_ms, 2),
         )
 
 
@@ -144,6 +150,11 @@ def _is_below_threshold(row: dict[str, Any]) -> bool:
 
 def _summarize_group(group: list[dict[str, Any]]) -> dict[str, Any]:
     latencies = sorted(float(r.get("latency_ms", 0.0)) for r in group)
+    ext_latencies = sorted(
+        float(r.get("extractor_ms", 0.0))
+        for r in group
+        if str(r.get("extractor_backend", "")).strip()
+    )
     q_counts = sorted(float(r.get("question_count", 0)) for r in group)
     total = len(group)
     below_batches = sum(1 for r in group if _is_below_threshold(r))
@@ -166,12 +177,20 @@ def _summarize_group(group: list[dict[str, Any]]) -> dict[str, Any]:
         "batches": total,
         "p50_ms": round(_percentile(latencies, 50.0), 1),
         "p95_ms": round(_percentile(latencies, 95.0), 1),
+        "extractor_p50_ms": round(_percentile(ext_latencies, 50.0), 1),
+        "extractor_p95_ms": round(_percentile(ext_latencies, 95.0), 1),
         "median_questions": round(_percentile(q_counts, 50.0), 1),
         "below_threshold_share": round(below_batches / total, 3),
         "fallback_share": round(fallback_batches / total, 3),
         "router_skip_count": len(skipped_rows),
         "router_skip_saved_questions": round(saved_per_skip, 1),
     }
+
+
+def _group_label(backend: str, model_id: str, extractor_backend: str) -> str:
+    if extractor_backend:
+        return f"{backend} ({model_id}) [{extractor_backend}]"
+    return f"{backend} ({model_id})"
 
 
 def compute_latency_summary(
@@ -182,7 +201,8 @@ def compute_latency_summary(
     """Computes per-backend latency and decision-count statistics.
 
     Excludes `backend == "standin"` by default so stand-in rows are never
-    mistaken for real model benchmarks.
+    mistaken for real model benchmarks. Groups rows by `extractor_backend`
+    when recorded so runs on different extractors stay separated.
     """
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
@@ -190,5 +210,6 @@ def compute_latency_summary(
         if backend == "standin" and not include_standin:
             continue
         model_id = str(row.get("model_id", backend))
-        grouped[f"{backend} ({model_id})"].append(row)
+        extractor_backend = str(row.get("extractor_backend", "") or "").strip()
+        grouped[_group_label(backend, model_id, extractor_backend)].append(row)
     return {key: _summarize_group(items) for key, items in sorted(grouped.items())}

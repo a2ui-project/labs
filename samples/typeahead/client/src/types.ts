@@ -54,6 +54,14 @@ export interface DecisionRow {
   kept?: string[] | null;
 }
 
+export type ExtractorBackendKind = 'gliner2' | 'flash-lite' | 'regex';
+
+export interface ExtractorMeta {
+  backend: ExtractorBackendKind;
+  modelId: string;
+  usesLlm: boolean;
+}
+
 export interface BatchTrace {
   rows: DecisionRow[];
   questionCount: number;
@@ -61,6 +69,9 @@ export interface BatchTrace {
   routerSkipped: boolean;
   threshold: number;
   keptComponents: string[];
+  extractor?: ExtractorMeta | null;
+  extractorMs?: number;
+  extractorCached?: boolean;
 }
 
 export interface ModelMeta {
@@ -110,6 +121,7 @@ export interface HealthResponse {
   threshold: number;
   geminiLiveAvailable: boolean;
   fallbackAvailable: boolean;
+  extractor?: ExtractorMeta;
 }
 
 export type VoiceEvent =

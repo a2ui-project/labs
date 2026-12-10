@@ -33,6 +33,13 @@ Technique = Literal[
 ]
 TurnMode = Literal["empty", "text_only", "card", "fallback"]
 BatchOutcome = Literal["applied", "abstained", "fallback", "error"]
+ExtractorBackendKind = Literal["gliner2", "flash-lite", "regex"]
+ExtractorErrorCode = Literal[
+    "EXTRACTOR_UNAVAILABLE",
+    "EXTRACTOR_TIMEOUT",
+    "EXTRACTOR_RATE_LIMITED",
+    "EXTRACTOR_FAILED",
+]
 
 
 def _to_camel(field_name: str) -> str:
@@ -84,6 +91,14 @@ class DecisionRow(_ApiModel):
     kept: list[str] | None = None
 
 
+class ExtractorMeta(_ApiModel):
+    """Metadata describing the active candidate extractor backend."""
+
+    backend: ExtractorBackendKind
+    model_id: str
+    uses_llm: bool = False
+
+
 class BatchTrace(_ApiModel):
     """Measured batch trace for one typeahead turn."""
 
@@ -93,6 +108,9 @@ class BatchTrace(_ApiModel):
     router_skipped: bool = False
     threshold: float = DEFAULT_THRESHOLD
     kept_components: list[str] = Field(default_factory=list)
+    extractor: ExtractorMeta | None = None
+    extractor_ms: float = 0.0
+    extractor_cached: bool = False
 
 
 class ModelMeta(_ApiModel):
@@ -157,6 +175,7 @@ class HealthResponse(_ApiModel):
     threshold: float
     gemini_live_available: bool
     fallback_available: bool
+    extractor: ExtractorMeta | None = None
 
 
 class TypeaheadPipeline(Protocol):
