@@ -392,6 +392,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
   private _inputTimer: ReturnType<typeof setTimeout> | null = null;
   private _playbackRunId = 0;
   private _fallbackAvailable = false;
+  private _fallbackSurfaceMounted = false;
 
   constructor(deps?: {apiClient?: TypeaheadApiClient; voiceController?: VoiceController}) {
     super();
@@ -504,6 +505,10 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
   };
 
   #onComposerInput = (event: Event): void => {
+    if (this._playingExample) {
+      this._playbackRunId += 1;
+      this._playingExample = false;
+    }
     const input = event.target as HTMLInputElement;
     this.#setTextAndSchedule(input.value);
   };
@@ -568,6 +573,12 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
       this._validationRow = null;
       this._agendaValid = false;
     }
+    if (this._fallbackSurfaceMounted) {
+      this._fallbackSurfaceMounted = false;
+      if (this._processor.model.surfacesMap.has(SURFACE_ID)) {
+        this._processor.model.deleteSurface(SURFACE_ID);
+      }
+    }
     if (res.messages.length > 0) {
       this._processor.processMessages(res.messages as unknown as ProcessableMessagePayload);
     }
@@ -589,10 +600,16 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
   }
 
   #scheduleFallback(keptComponents: string[]): void {
-    this._fallbackPending = true;
     this._fallbackLabel = '';
     const promptText = this._text.trim();
     if (!promptText) return;
+    if (!this._fallbackAvailable) {
+      this._fallbackPending = false;
+      this._footerText =
+        'No template matched. Set GEMINI_API_KEY to enable live A2UI Express fallback.';
+      return;
+    }
+    this._fallbackPending = true;
     this._api.scheduleFallback(
       {
         text: promptText,
@@ -609,17 +626,16 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
           this._fallbackLabel = `Express LLM fallback (${res.model}) · ${Math.round(res.llmMs)} ms`;
           this._footerText = `No template matched. A2UI Express wrote this screen in ${Math.round(res.llmMs)} ms.`;
           if (res.messages.length > 0) {
+            if (this._processor.model.surfacesMap.has(SURFACE_ID)) {
+              this._processor.model.deleteSurface(SURFACE_ID);
+            }
             this._processor.processMessages(res.messages as unknown as ProcessableMessagePayload);
+            this._fallbackSurfaceMounted = this._processor.model.surfacesMap.has(SURFACE_ID);
           }
         },
         onError: (err: unknown) => {
           this._fallbackPending = false;
-          this._errorBanner = errorMessageOf(
-            err,
-            this._fallbackAvailable
-              ? 'Express fallback failed.'
-              : 'No template matches. Set GEMINI_API_KEY to enable live Express fallback.',
-          );
+          this._errorBanner = errorMessageOf(err, 'Express fallback failed.');
         },
       },
     );
@@ -748,6 +764,7 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
     this._llmCalls = 0;
     this._agendaValid = false;
     this._fallbackPending = false;
+    this._fallbackSurfaceMounted = false;
     this._fallbackLabel = '';
     this._errorBanner = null;
     this._footerText = DEFAULT_FOOTER;
@@ -758,7 +775,9 @@ export class TypeaheadShell extends SignalWatcher(LitElement) {
       return html`<p class="ghost-note" id="ghost">
         ${this._fallbackPending
           ? 'No template matched. Writing screen with A2UI Express...'
-          : 'No template covers this yet. A2UI Express writes this screen from the pruned catalog.'}
+          : this._fallbackAvailable
+            ? 'No template covers this yet. A2UI Express writes this screen from the pruned catalog.'
+            : 'No template covers this yet. Set GEMINI_API_KEY to enable live A2UI Express fallback.'}
       </p>`;
     }
     if (this._mode === 'text_only') {

@@ -354,4 +354,121 @@ describe('TypeaheadShell', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBeNull();
     expect(shell.shadowRoot?.querySelector('.split')).not.toBeNull();
   });
+
+  it('clears a mounted fallback surface when the next turn is text_only and skips fallback without key', async () => {
+    let fallbackCalls = 0;
+    const keylessApi = new TypeaheadApiClient({
+      fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/health')) {
+          return new Response(JSON.stringify(makeHealth({fallbackAvailable: false})), {
+            status: 200,
+          });
+        }
+        if (url.endsWith('/api/fallback')) {
+          fallbackCalls += 1;
+          return new Response(JSON.stringify({error: 'should not be called'}), {status: 503});
+        }
+        return new Response(
+          JSON.stringify(
+            makeCardResponse({
+              messages: [],
+              mode: 'fallback',
+              lock: {
+                lockedTemplate: null,
+                lockedPrefix: '',
+                surfaceMounted: false,
+                videoVisible: false,
+                routerSkipped: false,
+              },
+            }),
+          ),
+          {status: 200},
+        );
+      }),
+    });
+
+    const keylessShell = new TypeaheadShell({apiClient: keylessApi});
+    document.body.appendChild(keylessShell);
+    await flushMicrotasks();
+    await keylessShell.updateComplete;
+
+    const keylessInput = keylessShell.shadowRoot?.querySelector(
+      '#composer-input',
+    ) as HTMLInputElement;
+    keylessInput.value = 'Split the dinner bill with Sam';
+    keylessInput.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(700);
+    await flushMicrotasks();
+    await keylessShell.updateComplete;
+
+    expect(fallbackCalls).toBe(0);
+    expect(keylessShell.shadowRoot?.querySelector('#error-banner')).toBeNull();
+    expect(keylessShell.shadowRoot?.querySelector('#ghost')?.textContent).toContain(
+      'GEMINI_API_KEY',
+    );
+
+    // Now test live fallbackAvailable: mount fallback card, then switch to text_only.
+    let turn = 0;
+    const liveApi = new TypeaheadApiClient({
+      fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/health')) {
+          return new Response(JSON.stringify(makeHealth({fallbackAvailable: true})), {status: 200});
+        }
+        if (url.endsWith('/api/fallback')) {
+          return new Response(
+            JSON.stringify({
+              messages: makeCardResponse().messages,
+              model: 'gemini-4-hydrogen',
+              llmMs: 420,
+            }),
+            {status: 200},
+          );
+        }
+        turn += 1;
+        return new Response(
+          JSON.stringify(
+            makeCardResponse({
+              messages: [],
+              mode: turn === 1 ? 'fallback' : 'text_only',
+              lock: {
+                lockedTemplate: null,
+                lockedPrefix: '',
+                surfaceMounted: false,
+                videoVisible: false,
+                routerSkipped: false,
+              },
+            }),
+          ),
+          {status: 200},
+        );
+      }),
+    });
+
+    const liveShell = new TypeaheadShell({apiClient: liveApi});
+    document.body.appendChild(liveShell);
+    await flushMicrotasks();
+    await liveShell.updateComplete;
+
+    const liveInput = liveShell.shadowRoot?.querySelector('#composer-input') as HTMLInputElement;
+    liveInput.value = 'Split the dinner bill with Sam';
+    liveInput.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(700);
+    await flushMicrotasks();
+    await liveShell.updateComplete;
+
+    expect(liveShell.processor.model.surfacesMap.has(SURFACE_ID)).toBe(true);
+
+    liveInput.value = 'What is the baggage fee?';
+    liveInput.dispatchEvent(new Event('input'));
+    await vi.advanceTimersByTimeAsync(50);
+    await flushMicrotasks();
+    await liveShell.updateComplete;
+
+    expect(liveShell.processor.model.surfacesMap.has(SURFACE_ID)).toBe(false);
+    expect(liveShell.shadowRoot?.querySelector('#ghost')?.textContent).toContain(
+      'Plain text is enough',
+    );
+  });
 });
