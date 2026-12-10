@@ -780,6 +780,7 @@ class LockThenParallelPipeline:
             outcome="applied",
             extractor_backend=extraction.meta.backend,
             extractor_ms=extraction.latency_ms,
+            extractor_cached=extraction.cached,
         )
         return TypeaheadResponse(
             messages=projection.messages,
@@ -857,6 +858,7 @@ class LockThenParallelPipeline:
         outcome: BatchOutcome,
         extractor_backend: str = "",
         extractor_ms: float = 0.0,
+        extractor_cached: bool = False,
     ) -> None:
         below_count = sum(1 for row in rows if not row.confident)
         entry = self._logger.make_entry(
@@ -872,6 +874,7 @@ class LockThenParallelPipeline:
             below_threshold_count=below_count,
             extractor_backend=extractor_backend,
             extractor_ms=extractor_ms,
+            extractor_cached=extractor_cached,
         )
         await self._logger.append(entry)
 

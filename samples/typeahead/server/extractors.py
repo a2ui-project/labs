@@ -21,6 +21,7 @@ import concurrent.futures
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -46,6 +47,8 @@ DEFAULT_GLINER_THRESHOLD = 0.35
 DEFAULT_EXTRACTOR_TIMEOUT_S = 5.0
 DEFAULT_GLINER_WARMUP_TIMEOUT_S = 120.0
 DEFAULT_CACHE_SIZE = 64
+
+_CLOSING_UTTERANCE_TAG_RE = re.compile(r"</\s*utterance\s*>", re.IGNORECASE)
 
 _FLASH_SYSTEM_INSTRUCTION = (
     "You extract scheduling candidate spans from the text inside "
@@ -482,7 +485,7 @@ class FlashLiteExtractor:
             )
         client = self._get_client()
         self._acquire_rate_limit(session_id)
-        safe_text = stripped.replace("</utterance>", "< /utterance>")
+        safe_text = _CLOSING_UTTERANCE_TAG_RE.sub("< /utterance>", stripped)
         start = time.perf_counter()
         try:
             response = await asyncio.wait_for(

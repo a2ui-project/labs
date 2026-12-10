@@ -423,6 +423,22 @@ async def test_compute_latency_summary_separates_extractors_and_keeps_legacy_row
             text_len=40,
             question_ids=["bind:who"],
             answers=[],
+            latency_ms=125.0,
+            router_skipped=True,
+            outcome="applied",
+            extractor_backend="gliner2",
+            extractor_ms=0.0,
+            extractor_cached=True,
+        )
+    )
+    await logger.append(
+        logger.make_entry(
+            backend="jev",
+            model_id="jev-1.14.0",
+            stage="locked_parallel",
+            text_len=40,
+            question_ids=["bind:who"],
+            answers=[],
             latency_ms=140.0,
             router_skipped=True,
             outcome="applied",

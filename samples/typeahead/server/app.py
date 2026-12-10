@@ -204,7 +204,7 @@ def _register_routes(
                 session_id=str(request.state.session_id),
             )
         except ExtractorError as exc:
-            logger.warning("Candidate extractor failed: %s", exc.code)
+            logger.warning("Candidate extractor failed (%s): %s", exc.code, exc)
             return JSONResponse(
                 status_code=exc.status_code,
                 content={
@@ -339,35 +339,39 @@ async def _init_app_state(
         gemini_api_key if gemini_api_key is not None else _resolve_gemini_api_key()
     )
     owns_extractor = extractor is None
+    active_extractor: CandidateExtractor | None = None
     try:
         active_extractor = (
             extractor
             if extractor is not None
             else await resolve_and_warmup_extractor(api_key=active_api_key or "")
         )
+        application.state.model = active_model
+        application.state.extractor = active_extractor
+        application.state.threshold = active_threshold
+        application.state.logger = active_logger
+        application.state.gemini_api_key = active_api_key
+        application.state.voice_model = voice_model or _resolve_voice_model()
+        application.state.pipeline = pipeline or LockThenParallelPipeline(
+            active_model,
+            active_logger,
+            threshold=active_threshold,
+            extractor=active_extractor,
+        )
+        application.state.validation_service = validation_service or ValidationService(
+            active_model,
+            active_logger,
+        )
+        application.state.fallback_generator = (
+            fallback_generator or ExpressFallbackGenerator(api_key=active_api_key or "")
+        )
     except Exception:
-        await _close_if_owned(active_model, owns_model)
+        try:
+            await _close_if_owned(active_extractor, owns_extractor)
+        finally:
+            await _close_if_owned(active_model, owns_model)
         raise
 
-    application.state.model = active_model
-    application.state.extractor = active_extractor
-    application.state.threshold = active_threshold
-    application.state.logger = active_logger
-    application.state.gemini_api_key = active_api_key
-    application.state.voice_model = voice_model or _resolve_voice_model()
-    application.state.pipeline = pipeline or LockThenParallelPipeline(
-        active_model,
-        active_logger,
-        threshold=active_threshold,
-        extractor=active_extractor,
-    )
-    application.state.validation_service = validation_service or ValidationService(
-        active_model,
-        active_logger,
-    )
-    application.state.fallback_generator = (
-        fallback_generator or ExpressFallbackGenerator(api_key=active_api_key or "")
-    )
     return active_model, owns_model, active_extractor, owns_extractor
 
 

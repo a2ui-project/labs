@@ -172,7 +172,12 @@ async def run_benchmark(
 
     extractor = None
     try:
-        extractor = await resolve_and_warmup_extractor(extractor_backend)
+        # Disable LRU caching during benchmarks so repeated iterations measure
+        # real uncached extraction latency rather than 0 ms cache hits.
+        extractor = await resolve_and_warmup_extractor(
+            extractor_backend,
+            cache_size=0,
+        )
         batch_logger = BatchLogger(log_path)
         threshold = load_threshold()
         pipeline = LockThenParallelPipeline(

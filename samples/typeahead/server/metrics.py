@@ -50,6 +50,7 @@ class BatchLogEntry:
     below_threshold_count: int = 0
     extractor_backend: str = ""
     extractor_ms: float = 0.0
+    extractor_cached: bool = False
 
 
 class BatchLogger:
@@ -85,6 +86,7 @@ class BatchLogger:
         below_threshold_count: int = 0,
         extractor_backend: str = "",
         extractor_ms: float = 0.0,
+        extractor_cached: bool = False,
     ) -> BatchLogEntry:
         return BatchLogEntry(
             timestamp=datetime.now(UTC).isoformat(),
@@ -102,6 +104,7 @@ class BatchLogger:
             below_threshold_count=below_threshold_count,
             extractor_backend=extractor_backend,
             extractor_ms=round(extractor_ms, 2),
+            extractor_cached=extractor_cached,
         )
 
 
@@ -154,6 +157,7 @@ def _summarize_group(group: list[dict[str, Any]]) -> dict[str, Any]:
         float(r.get("extractor_ms", 0.0))
         for r in group
         if str(r.get("extractor_backend", "")).strip()
+        and not bool(r.get("extractor_cached", False))
     )
     q_counts = sorted(float(r.get("question_count", 0)) for r in group)
     total = len(group)
