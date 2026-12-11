@@ -114,12 +114,18 @@ const COMPAT_DECLARATIONS = `declare namespace NodeJS {
 }
 `;
 
-const APP_FILE = '/react-app/App.tsx';
-const TYPINGS_FILE = '/react-app/a2ui.d.ts';
-const BINDINGS_FILE = '/react-app/a2ui-bindings.d.ts';
-const COMPAT_FILE = '/react-app/compat.d.ts';
+const VIRTUAL_ROOT = resolve('/');
+const VIRTUAL_DIR = resolve(VIRTUAL_ROOT, 'react-app');
+const APP_FILE = resolve(VIRTUAL_DIR, 'App.tsx');
+const TYPINGS_FILE = resolve(VIRTUAL_DIR, 'a2ui.d.ts');
+const BINDINGS_FILE = resolve(VIRTUAL_DIR, 'a2ui-bindings.d.ts');
+const COMPAT_FILE = resolve(VIRTUAL_DIR, 'compat.d.ts');
 const EMPTY_BINDINGS = 'export {};\n';
 const MAX_TYPE_DIAGNOSTICS = 30;
+
+function resolveFromVirtualRoot(target: string): string {
+  return resolve(VIRTUAL_ROOT, target);
+}
 
 let cachedDefaultTypings: string | undefined;
 
@@ -158,7 +164,7 @@ export function buildAllowedDirs(dirs: Iterable<string>): AllowedDirs {
   const resolved = new Set<string>();
   const real = new Set<string>();
   for (const dir of dirs) {
-    const normalized = resolve('/', dir);
+    const normalized = resolveFromVirtualRoot(dir);
     resolved.add(normalized);
     real.add(safeRealpath(normalized) ?? normalized);
   }
@@ -181,15 +187,15 @@ function resolveAllowedDirs(reactTypes: string, settings: ts.CompilerOptions): A
   return buildAllowedDirs(dirs);
 }
 
-/** Returns whether `target` (resolved against `'/'`) is equal to or inside one of `allowedDirs`. */
+/** Returns whether `target` (resolved against the virtual root) is equal to or inside one of `allowedDirs`. */
 export function isUnderDir(target: string, allowedDirs: readonly string[]): boolean {
-  const normalized = resolve('/', target);
+  const normalized = resolveFromVirtualRoot(target);
   return allowedDirs.some(dir => normalized === dir || normalized.startsWith(withTrailingSep(dir)));
 }
 
 /** Returns whether `target` exists under `allowedDirs.resolved` and its realpath stays under `allowedDirs.real`. */
 export function isAllowedExistingPath(target: string, allowedDirs: AllowedDirs): boolean {
-  const normalized = resolve('/', target);
+  const normalized = resolveFromVirtualRoot(target);
   if (!isUnderDir(normalized, allowedDirs.resolved)) {
     return false;
   }
@@ -199,7 +205,7 @@ export function isAllowedExistingPath(target: string, allowedDirs: AllowedDirs):
 
 /** Returns whether `target` is a strict ancestor of (or equal to) at least one directory in `allowedDirs`. */
 export function isAncestorOfAllowedDir(target: string, allowedDirs: readonly string[]): boolean {
-  const normalized = resolve('/', target);
+  const normalized = resolveFromVirtualRoot(target);
   const prefix = withTrailingSep(normalized);
   return allowedDirs.some(dir => dir === normalized || dir.startsWith(prefix));
 }
@@ -251,7 +257,7 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
       ...TYPE_CHECK_OPTIONS,
       lib: [...TYPE_CHECK_LIBS],
       types: [...TYPE_CHECK_TYPES],
-      baseUrl: '/',
+      baseUrl: VIRTUAL_ROOT,
       paths: {
         react: [join(reactTypes, 'index.d.ts')],
         'react/jsx-runtime': [join(reactTypes, 'jsx-runtime.d.ts')],
@@ -275,7 +281,7 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
     this.files = files;
 
     const readAllowedFile = (name: string): string | undefined => {
-      const normalized = resolve('/', name);
+      const normalized = resolveFromVirtualRoot(name);
       const virtual = files.get(normalized);
       if (virtual !== undefined) {
         return virtual.text;
@@ -287,16 +293,16 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
 
     const host: ts.LanguageServiceHost = {
       getScriptFileNames: () => [...files.keys()],
-      getScriptVersion: name => String(files.get(resolve('/', name))?.version ?? 0),
+      getScriptVersion: name => String(files.get(resolveFromVirtualRoot(name))?.version ?? 0),
       getScriptSnapshot: name => {
         const text = readAllowedFile(name);
         return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
       },
-      getCurrentDirectory: () => '/',
+      getCurrentDirectory: () => VIRTUAL_ROOT,
       getCompilationSettings: () => compilerOptions,
       getDefaultLibFileName: settings => ts.getDefaultLibFilePath(settings),
       fileExists: name => {
-        const normalized = resolve('/', name);
+        const normalized = resolveFromVirtualRoot(name);
         return (
           files.has(normalized) ||
           (isAllowedExistingPath(normalized, allowedDirs) && ts.sys.fileExists(normalized))
@@ -304,7 +310,7 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
       },
       readFile: readAllowedFile,
       readDirectory: (path, extensions, exclude, include, depth) => {
-        const normalized = resolve('/', path);
+        const normalized = resolveFromVirtualRoot(path);
         if (!isAllowedExistingPath(normalized, allowedDirs)) {
           return [];
         }
@@ -313,8 +319,8 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
           .filter(entry => isAllowedExistingPath(entry, allowedDirs));
       },
       directoryExists: name => {
-        const normalized = resolve('/', name);
-        if (normalized === '/' || normalized === '/react-app') {
+        const normalized = resolveFromVirtualRoot(name);
+        if (normalized === VIRTUAL_ROOT || normalized === VIRTUAL_DIR) {
           return true;
         }
         if (isUnderDir(normalized, allowedDirs.resolved)) {
@@ -328,7 +334,7 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
         );
       },
       getDirectories: name => {
-        const normalized = resolve('/', name);
+        const normalized = resolveFromVirtualRoot(name);
         if (!isAllowedExistingPath(normalized, allowedDirs)) {
           return [];
         }

@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, win32} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {
@@ -34,6 +34,7 @@ import {
 import {AgentFunction} from '@a2ui/web_core/catalog';
 import {basicCatalog} from '@a2ui/web_core/catalogs/basic/v1';
 import type {AgentToRendererMessage} from '@a2ui/web_core/v1_0';
+import type ts from 'typescript';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 
 import {
@@ -448,6 +449,64 @@ describe('ReactAppCompiler', () => {
     const js = transpile('export default function App() { return <span>hi</span>; }\n');
     expect(js).toContain('from "react/jsx-runtime"');
     expect(js).not.toContain('<span>');
+  });
+
+  it('aligns virtual root, files, and directory checks under Windows drive-letter resolution', async () => {
+    const inlineTypings = 'declare module "a2ui" { export const ok: boolean; }\n';
+    let currentDrive = 'C:\\';
+    let capturedHost: ts.LanguageServiceHost | undefined;
+    const {default: actualTs} = await import('typescript');
+    vi.resetModules();
+    try {
+      vi.doMock('typescript', () => ({
+        default: {
+          ...actualTs,
+          createLanguageService: (host: ts.LanguageServiceHost) => {
+            capturedHost = host;
+            return {dispose() {}} as unknown as ts.LanguageService;
+          },
+        },
+      }));
+      vi.doMock('node:path', async importOriginal => {
+        const actual = await importOriginal<typeof import('node:path')>();
+        return {
+          ...actual,
+          resolve: (...segments: string[]) => win32.resolve(currentDrive, ...segments),
+          sep: win32.sep,
+        };
+      });
+
+      const {ReactAppCompiler: WinReactAppCompiler} = await import('./compiler.js');
+      // Changing the active drive after module load must not drift virtual lookups off C:\.
+      currentDrive = 'D:\\';
+      const winCompiler = new WinReactAppCompiler({typings: inlineTypings});
+      try {
+        expect(capturedHost).toBeDefined();
+        expect(capturedHost!.getCurrentDirectory()).toBe('C:\\');
+        expect(capturedHost!.getCompilationSettings().baseUrl).toBe('C:\\');
+        expect(capturedHost!.getScriptFileNames()).toEqual([
+          'C:\\react-app\\a2ui.d.ts',
+          'C:\\react-app\\compat.d.ts',
+          'C:\\react-app\\a2ui-bindings.d.ts',
+          'C:\\react-app\\App.tsx',
+        ]);
+        expect(capturedHost!.fileExists?.('C:/react-app/App.tsx')).toBe(true);
+        expect(capturedHost!.fileExists?.('/react-app/App.tsx')).toBe(true);
+        expect(capturedHost!.getScriptVersion('C:/react-app/a2ui.d.ts')).toBe('1');
+        expect(capturedHost!.readFile?.('C:/react-app/a2ui.d.ts')).toBe(inlineTypings);
+        expect(capturedHost!.directoryExists?.('C:/')).toBe(true);
+        expect(capturedHost!.directoryExists?.('/')).toBe(true);
+        expect(capturedHost!.directoryExists?.('C:/react-app')).toBe(true);
+        expect(capturedHost!.directoryExists?.('/react-app')).toBe(true);
+        expect(capturedHost!.directoryExists?.('C:/other')).toBe(false);
+      } finally {
+        winCompiler.dispose();
+      }
+    } finally {
+      vi.doUnmock('node:path');
+      vi.doUnmock('typescript');
+      vi.resetModules();
+    }
   });
 });
 
