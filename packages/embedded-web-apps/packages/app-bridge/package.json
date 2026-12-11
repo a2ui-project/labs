@@ -1,0 +1,50 @@
+{
+  "name": "@a2ui-labs/app-bridge",
+  "version": "0.1.0",
+  "description": "Framework-agnostic host and client JSON-RPC 2.0 bridge for A2UI embedded web apps.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/host/index.js",
+  "types": "./dist/host/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/host/index.d.ts",
+      "default": "./dist/host/index.js"
+    },
+    "./host": {
+      "types": "./dist/host/index.d.ts",
+      "default": "./dist/host/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "default": "./dist/client/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.test.json --noEmit && vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "@a2ui/sandbox": "^0.1.0"
+  },
+  "peerDependencies": {
+    "@a2ui/web_core": "^0.17.0"
+  },
+  "devDependencies": {
+    "@a2ui/web_core": "^0.17.0",
+    "eslint": "^9.20.0",
+    "prettier": "3.8.4",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.5",
+    "zod": "^3.25.76"
+  }
+}
