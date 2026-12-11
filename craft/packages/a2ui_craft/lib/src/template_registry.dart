@@ -12,9 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
+
 import 'dependencies.dart';
 import 'evaluator.dart';
 import 'functions.dart';
+import 'limits.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
 import 'media_context.dart';
@@ -45,8 +48,24 @@ const Set<String> introspectionFunctionNames = <String>{
 /// Every query reflects the current registrations: each change drops what
 /// was derived from the previous ones.
 class TemplateRegistry {
-  /// Creates an empty registry that reports [appVersion] to templates.
-  TemplateRegistry({String appVersion = ''}) : _appVersion = appVersion;
+  /// Creates an empty registry that reports [appVersion] to templates and
+  /// checks libraries and expansions against [limits] (by default
+  /// [CraftLimits.defaults]). A listener that throws is reported to
+  /// [onListenerError], by default to the current zone's uncaught error
+  /// handler.
+  TemplateRegistry({
+    String appVersion = '',
+    CraftLimits? limits,
+    this.onListenerError,
+  }) : _appVersion = appVersion,
+       limits = limits ?? CraftLimits.defaults;
+
+  /// Receives what a listener throws (see [addListener]).
+  final void Function(Object error, StackTrace stackTrace)? onListenerError;
+
+  /// The limits of the libraries registered here, and of evaluations and
+  /// expansions over them (see the `craft_limits` blueprint).
+  final CraftLimits limits;
 
   final Map<LibraryName, WidgetLibrary> _libraries =
       <LibraryName, WidgetLibrary>{};
@@ -67,21 +86,41 @@ class TemplateRegistry {
   /// The string that `appVersion()` gives.
   String get appVersion => _appVersion;
   set appVersion(String value) {
+    if (value == _appVersion) return;
     _appVersion = value;
     _invalidate();
   }
+
+  final List<void Function()> _listeners = <void Function()>[];
+
+  /// Calls [listener] after each change of the registrations: a library or
+  /// host functions registered (also again, unchanged) or removed, and a new
+  /// [appVersion]. A rejected registration and a removal of nothing change
+  /// nothing. Runtimes over this registry are told with
+  /// `CraftRuntime.refresh`; `CraftView` does that while it shows one.
+  ///
+  /// A listener removed while listeners are being called is not called any
+  /// more, one added is first called for the next change. What a listener
+  /// throws goes to [onListenerError]: the change stays applied, and the
+  /// other listeners are called.
+  void addListener(void Function() listener) => _listeners.add(listener);
+
+  /// Stops calling [listener].
+  void removeListener(void Function() listener) => _listeners.remove(listener);
 
   /// Registers the template library [library] as [name], replacing any
   /// library of that name, with its declared [dependencies].
   ///
   /// The registry keeps a copy of [dependencies] as they are now. Throws an
   /// [ArgumentError], leaving the registry unchanged, when they do not fit
-  /// [library] (see [LibraryDependencies.checkedCopy]).
+  /// [library] (see [LibraryDependencies.checkedCopy]), and a
+  /// [CraftLimitException] when [library] exceeds [limits].
   void setTemplateLibrary(
     LibraryName name,
     RemoteWidgetLibrary library, {
     LibraryDependencies dependencies = const LibraryDependencies(),
   }) {
+    checkLibraryLimits(library, limits);
     final LibraryDependencies copy = dependencies.checkedCopy(name, library);
     _libraries[name] = library;
     _dependencies[name] = copy;
@@ -164,10 +203,30 @@ class TemplateRegistry {
     _invalidate();
   }
 
+  int _revision = 0;
+
+  /// How many times the registrations changed (see [addListener]): a runtime
+  /// compares it to tell whether what it derived from them may have changed.
+  int get revision => _revision;
+
   void _invalidate() {
+    _revision += 1;
     resolver.invalidate();
     _functionTables.clear();
     _availability = null;
+    for (final void Function() listener in List<void Function()>.of(
+      _listeners,
+    )) {
+      if (!_listeners.contains(listener)) continue;
+      try {
+        listener();
+      } on Object catch (error, stackTrace) {
+        (onListenerError ?? Zone.current.handleUncaughtError)(
+          error,
+          stackTrace,
+        );
+      }
+    }
   }
 
   // --- Functions and evaluation ---------------------------------------------
@@ -218,7 +277,12 @@ class TemplateRegistry {
     Object? state,
     MediaContext? media,
   }) =>
-      Evaluator(resolver, functionsFor(library), symbols: readSymbol).evaluate(
+      Evaluator(
+        resolver,
+        functionsFor(library),
+        symbols: readSymbol,
+        limits: limits,
+      ).evaluate(
         value,
         library: library,
         declaration: declaration,

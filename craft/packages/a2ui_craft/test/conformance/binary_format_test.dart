@@ -109,9 +109,11 @@ void _runDecoderCase(ConformanceTestCase c, String kind) {
       ),
     );
   } else if (expected['source'] case final String source) {
-    expect(_decode(kind, bytes), _parse(kind, source));
+    expect(_decode(kind, bytes), canonicalEquals(_parse(kind, source)));
   } else {
-    expect(<String, Object?>{kind: _decode(kind, bytes)}, expected);
+    expect(<String, Object?>{
+      kind: _decode(kind, bytes),
+    }, canonicalEquals(expected));
   }
 }
 
@@ -143,7 +145,7 @@ void _runEncoderCase(ConformanceTestCase c, String kind) {
     final Map<String, Object?> decoded => decoded[kind],
     _ => _parse(kind, source),
   };
-  expect(_decode(kind, bytes), decoded, reason: 'round trip');
+  expect(_decode(kind, bytes), canonicalEquals(decoded), reason: 'round trip');
   final Uint8List reencoded = switch (kind) {
     'library' => encodeLibraryBlob(decodeLibraryBlob(bytes)),
     _ => encodeDataBlob(decodeDataBlob(bytes)),

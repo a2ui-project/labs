@@ -190,7 +190,11 @@ void _checkArgs(ConformanceTestCase c) {
         p.key: _prop(p.value),
     },
   );
-  expect(canonicalExpansionValue(args.args), expected['args'], reason: 'args');
+  expect(
+    canonicalExpansionValue(args.args),
+    canonicalEquals(expected['args']),
+    reason: 'args',
+  );
   expect(
     args.widgets,
     expected['widgets'] ?? <String, Object?>{},
@@ -204,7 +208,11 @@ void _checkArgs(ConformanceTestCase c) {
   );
   final Expansion expansion = runtime.expand();
   if (expected.containsKey('tree')) {
-    expect(expansion.toJson()['root'], expected['tree'], reason: 'tree');
+    expect(
+      expansion.toJson()['root'],
+      canonicalEquals(expected['tree']),
+      reason: 'tree',
+    );
   }
   expect(expansion.errors, isEmpty, reason: 'errors');
   final List<Object?> steps = c['steps'] as List<Object?>? ?? <Object?>[];

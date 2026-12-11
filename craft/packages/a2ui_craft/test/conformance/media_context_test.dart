@@ -17,6 +17,7 @@
 // the case format.
 
 import 'package:a2ui_craft/a2ui_craft.dart';
+import 'package:a2ui_craft/model.dart';
 import 'package:test/test.dart';
 
 import 'conformance_harness.dart';
@@ -124,5 +125,5 @@ void _value(ConformanceTestCase c) {
     return;
   }
   expect(expected.keys, <String>['value'], reason: 'expect has one key');
-  expect(evaluate(), expected['value']);
+  expect(evaluate(), canonicalEquals(expected['value']));
 }

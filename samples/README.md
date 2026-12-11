@@ -17,5 +17,6 @@ Each sample is organized in its own sub-folder with a dedicated `README.md` cont
 
 ## Available Samples
 
+- [`compose-big-bento`](./compose-big-bento/): Android app for the Jetpack Compose A2UI renderer, with a Gemini model as the agent.
 - [`flutter-starter`](./flutter-starter/): Starter project for building A2UI client applications with Flutter.
 - [`typescript-starter`](./typescript-starter/): Starter project for building A2UI client applications with TypeScript and Node.js.

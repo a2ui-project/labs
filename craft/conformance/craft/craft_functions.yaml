@@ -65,7 +65,8 @@
 #
 # `expect` is one of:
 #   value (evaluate): the canonical JSON form (see craft_text_format) of the
-#     result; the absent value is {$: missing};
+#     result; the absent value is {$: missing}; doubles must also have the
+#     same sign ({$: double, value: -0.0} is not {$: double, value: 0.0});
 #   error (evaluate): the kind of evaluation error: unknownFunction,
 #     invalidArgument or functionFailed;
 #   classify (classify): what the call denotes (requirements 2 and 3):
@@ -996,16 +997,25 @@
   expression: "[length(value: \"h\\u00e9llo\"), length(value: \"\\uD83D\\uDE00\"), length(value: \"\")]"
   expect:
     value: [{$: "int", value: 5}, {$: "int", value: 2}, {$: "int", value: 0}]
+- name: length_counts_list_elements
+  action: evaluate
+  features: [F-CRAFT-FUNC-11]
+  description: "length of a list is its number of elements, absent elements included."
+  expression: '[length(value: [1, absent, "x"]), length(value: []), length(value: data.l)]'
+  data: "{ l: [[1, 2], [3]] }"
+  expect:
+    value: [{$: "int", value: 3}, {$: "int", value: 0}, {$: "int", value: 2}]
 - name: strings_with_absent_or_wrong_kinds_are_absent
   action: evaluate
   features: [F-CRAFT-FUNC-11]
-  description: "trim and length of a missing, absent or non-string value are absent."
+  description: "trim of a missing, absent or non-string value is absent, and so is length of a value that is neither a string nor a list."
   expressions:
     - "trim(value: 1)"
     - "trim()"
     - "length(value: data.n)"
     - "length(value: absent)"
-    - 'length(value: ["a"])'
+    - "length(value: { a: 1 })"
+    - "length(value: true)"
   data: "{ n: 5 }"
   expect:
     value: {$: "missing"}
@@ -1100,3 +1110,708 @@
     - "orElse()"
   expect:
     value: {$: "missing"}
+
+# splitting_joining_and_replacing
+
+- name: split_on_a_separator
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "split gives the parts between the occurrences of the separator, found from left to right without overlapping; an empty value gives one empty part."
+  expression: '[split(value: "a,b,,c", separator: ","), split(value: "", separator: ","), split(value: "abc", separator: ","), split(value: ",a,", separator: ","), split(value: "aaa", separator: "aa"), split(value: "x--y", separator: "--")]'
+  expect:
+    value: [["a", "b", "", "c"], [""], ["abc"], ["", "a", ""], ["", "a"], ["x", "y"]]
+- name: split_into_code_points
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "An empty separator splits into code points: a surrogate pair is one part, a lone surrogate another, and an empty value gives no part."
+  expression: '[split(value: "a\uD83D\uDE00b", separator: ""), split(value: "", separator: ""), length(value: split(value: "\uD800x\uDE00", separator: ""))]'
+  expect:
+    value: [["a", "\U0001F600", "b"], [], {$: "int", value: 3}]
+- name: split_with_absent_or_wrong_kinds_is_absent
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "split is absent when an argument is absent or not a string."
+  expressions:
+    - 'split(value: "a,b")'
+    - 'split(separator: ",")'
+    - 'split(value: absent, separator: ",")'
+    - 'split(value: 1, separator: ",")'
+    - 'split(value: "a", separator: [","])'
+  expect:
+    value: {$: "missing"}
+- name: join_with_a_separator
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "join puts the separator between the elements; an empty list gives the empty string."
+  expression: '[join(list: ["a", "b", "c"], separator: ", "), join(list: [], separator: "-"), join(list: ["x"], separator: "-"), join(list: ["a", "b", "c"], separator: "")]'
+  expect:
+    value: ["a, b, c", "", "x", "abc"]
+- name: join_shows_elements_as_concat_does
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "join shows numbers and booleans as concat does, and absent, list and map elements as the empty string."
+  expression: 'join(list: [1, 2.5, true, absent, [1], { a: 1 }, "s", -3], separator: "|")'
+  expect:
+    value: "1|2.5|true||||s|-3"
+- name: join_with_absent_or_wrong_kinds_is_absent
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "join is absent when an argument is absent or of the wrong kind."
+  expressions:
+    - 'join(list: ["a"])'
+    - 'join(separator: ",")'
+    - 'join(list: "a", separator: ",")'
+    - 'join(list: ["a"], separator: 1)'
+  expect:
+    value: {$: "missing"}
+- name: replace_every_occurrence
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "replace replaces every occurrence, found from left to right without overlapping, and takes the replacement literally."
+  expression: '[replace(value: "a.b.c", search: ".", replacement: "-"), replace(value: "aaa", search: "aa", replacement: "b"), replace(value: "abc", search: "x", replacement: "y"), replace(value: "abc", search: "b", replacement: ""), replace(value: "ab", search: "a", replacement: "$&$1")]'
+  expect:
+    value: ["a-b-c", "ba", "abc", "ac", "$&$1b"]
+- name: replace_an_empty_search
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "An empty search inserts the replacement before every code point and at the end."
+  expression: '[replace(value: "ab", search: "", replacement: "-"), replace(value: "", search: "", replacement: "-"), replace(value: "a\uD83D\uDE00", search: "", replacement: "-")]'
+  expect:
+    value: ["-a-b-", "-", "-a-\U0001F600-"]
+- name: replace_with_absent_or_wrong_kinds_is_absent
+  action: evaluate
+  features: [F-CRAFT-FUNC-14]
+  description: "replace is absent when an argument is absent or not a string."
+  expressions:
+    - 'replace(value: "a", search: "a")'
+    - 'replace(search: "a", replacement: "b")'
+    - 'replace(value: "a", replacement: "b")'
+    - 'replace(value: 1, search: "1", replacement: "2")'
+  expect:
+    value: {$: "missing"}
+
+# regex_dialect
+
+- name: regex_accepts_the_dialect
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "Each pattern is in the dialect and matches its value: literals, ., classes and ranges with - as a member, every escape, groups, alternatives, every quantifier, lazy quantifiers, assertions, and a quantified atom that cannot match the empty string."
+  expressions:
+    - 'regex(value: "a", pattern: "a")'
+    - 'regex(value: "ab", pattern: "a|b")'
+    - 'regex(value: "b", pattern: "a|b")'
+    - 'regex(value: "x.y", pattern: "x\\.y")'
+    - 'regex(value: "a1", pattern: "^\\w\\d$")'
+    - 'regex(value: "b", pattern: "[a-c]")'
+    - 'regex(value: "b", pattern: "[^a]")'
+    - 'regex(value: "-", pattern: "[-a]")'
+    - 'regex(value: "-", pattern: "[a-]")'
+    - 'regex(value: "-", pattern: "[\\d-]")'
+    - 'regex(value: "5", pattern: "[\\d-]")'
+    - 'regex(value: "-", pattern: "[a\\-z]")'
+    - 'regex(value: "\t\n\u000b\u000c\r", pattern: "^\\t\\n\\v\\f\\r$")'
+    - 'regex(value: "\u0000", pattern: "\\0")'
+    - 'regex(value: "A", pattern: "\\x41")'
+    - 'regex(value: "A", pattern: "\\u0041")'
+    - 'regex(value: "\uD83D\uDE00", pattern: "^\\u{1F600}$")'
+    - 'regex(value: "\uD83D\uDE00", pattern: "^\\u{01F600}$")'
+    - 'regex(value: "\uDBFF\uDFFF", pattern: "^\\u{10FFFF}$")'
+    - 'regex(value: "a/b", pattern: "a\\/b")'
+    - 'regex(value: "^$\\.*+?()[]{}|/", pattern: "^\\^\\$\\\\\\.\\*\\+\\?\\(\\)\\[\\]\\{\\}\\|\\/$")'
+    - 'regex(value: "abab", pattern: "^(?:ab)+$")'
+    - 'regex(value: "aa", pattern: "^a{2}$")'
+    - 'regex(value: "aaa", pattern: "^a{2,}$")'
+    - 'regex(value: "aa", pattern: "^a{1,3}$")'
+    - 'regex(value: "aa", pattern: "^a{2,3}$")'
+    - 'regex(value: "a", pattern: "a+?")'
+    - 'regex(value: "a", pattern: "a??")'
+    - 'regex(value: "a", pattern: "a*?")'
+    - 'regex(value: "aa", pattern: "a{1,2}?")'
+    - 'regex(value: "", pattern: "(?:)")'
+    - 'regex(value: "", pattern: "a|")'
+    - 'regex(value: "", pattern: "^$")'
+    - 'regex(value: "a b", pattern: "a\\b \\bb")'
+    - 'regex(value: "ab", pattern: "a\\Bb")'
+    - 'regex(value: "aa", pattern: "(a+)*")'
+    - 'regex(value: "a", pattern: "(?:a|b)+")'
+    - 'regex(value: "a", pattern: "a{0}a")'
+    - 'regex(value: "\n", pattern: "[^]")'
+    - 'regex(value: "a", pattern: "[\\s\\S]")'
+    - 'regex(value: "a{", pattern: "a\\{")'
+    - 'regex(value: "b", pattern: "[a-b]")'
+    - 'regex(value: "-", pattern: "[\\-]")'
+  expect:
+    value: true
+- name: regex_rejects_what_is_not_in_the_dialect
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "Each pattern fails with invalidArgument: quantified atoms that can match the empty string, backreferences, lookaround, named groups, flags, property and control escapes, other escapes, unbalanced or misplaced syntax characters, malformed and out-of-order quantifiers and ranges, \\b in a class, surrogates written in any form, and malformed escapes. regex_accepts_the_dialect has a control for each kind."
+  expressions:
+    - 'regex(value: "a", pattern: "(a*)*")'
+    - 'regex(value: "a", pattern: "(a|)+")'
+    - 'regex(value: "a", pattern: "(?:)?")'
+    - 'regex(value: "a", pattern: "(\\b)*")'
+    - 'regex(value: "a", pattern: "(a?){2}")'
+    - 'regex(value: "a", pattern: "(?:^)+")'
+    - 'regex(value: "a", pattern: "\\1")'
+    - 'regex(value: "a", pattern: "(a)\\1")'
+    - 'regex(value: "a", pattern: "\\k<a>")'
+    - 'regex(value: "a", pattern: "(?=a)")'
+    - 'regex(value: "a", pattern: "(?!a)")'
+    - 'regex(value: "a", pattern: "(?<=a)")'
+    - 'regex(value: "a", pattern: "(?<!a)")'
+    - 'regex(value: "a", pattern: "(?<n>a)")'
+    - 'regex(value: "a", pattern: "(?i)a")'
+    - 'regex(value: "a", pattern: "\\p{L}")'
+    - 'regex(value: "a", pattern: "\\P{L}")'
+    - 'regex(value: "a", pattern: "\\cA")'
+    - 'regex(value: "a", pattern: "\\a")'
+    - 'regex(value: "a", pattern: "\\e")'
+    - 'regex(value: "a", pattern: "\\-")'
+    - 'regex(value: "a", pattern: "\\_")'
+    - 'regex(value: "a", pattern: ")")'
+    - 'regex(value: "a", pattern: "a)")'
+    - 'regex(value: "a", pattern: "]")'
+    - 'regex(value: "a", pattern: "{")'
+    - 'regex(value: "a", pattern: "}")'
+    - 'regex(value: "a", pattern: "a{")'
+    - 'regex(value: "a", pattern: "a{1")'
+    - 'regex(value: "a", pattern: "a{,2}")'
+    - 'regex(value: "a", pattern: "a{3,2}")'
+    - 'regex(value: "a", pattern: "a{1,2")'
+    - 'regex(value: "a", pattern: "*a")'
+    - 'regex(value: "a", pattern: "a|*")'
+    - 'regex(value: "a", pattern: "^*")'
+    - 'regex(value: "a", pattern: "\\b+")'
+    - 'regex(value: "a", pattern: "a**")'
+    - 'regex(value: "a", pattern: "a???")'
+    - 'regex(value: "a", pattern: "(")'
+    - 'regex(value: "a", pattern: "(a")'
+    - 'regex(value: "a", pattern: "[a")'
+    - 'regex(value: "a", pattern: "[b-a]")'
+    - 'regex(value: "a", pattern: "[\\d-z]")'
+    - 'regex(value: "a", pattern: "[a-\\d]")'
+    - 'regex(value: "a", pattern: "[\\b]")'
+    - 'regex(value: "a", pattern: "[\\B]")'
+    - 'regex(value: "a", pattern: "\\uD83D\\uDE00")'
+    - 'regex(value: "a", pattern: "\\uD800")'
+    - 'regex(value: "a", pattern: "\\u{D800}")'
+    - 'regex(value: "a", pattern: "\\u{110000}")'
+    - 'regex(value: "a", pattern: "\\u{}")'
+    - 'regex(value: "a", pattern: "\\x4")'
+    - 'regex(value: "a", pattern: "\\u12")'
+    - 'regex(value: "a", pattern: "\\00")'
+    - 'regex(value: "a", pattern: "\\01")'
+    - 'regex(value: "a", pattern: "\\")'
+    - 'regex(value: "a", pattern: "\uD800")'
+    - 'regex(value: "a", pattern: "[\uDE00]")'
+  expect:
+    error: invalidArgument
+- name: regex_empty_classes
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "[] matches nothing and [^] any code point, line terminators included."
+  expression: '[regex(value: "a", pattern: "[]"), regex(value: "\u2028", pattern: "[^]"), regex(value: "\uD800", pattern: "^[^]$")]'
+  expect:
+    value: [false, true, true]
+- name: regex_pattern_length
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "A pattern of 256 code points is accepted, even when they are 512 UTF-16 code units."
+  expressions:
+    - 'regex(value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", pattern: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")'
+    - 'regex(value: "\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00", pattern: "\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00")'
+  expect:
+    value: true
+- name: regex_pattern_too_long
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "Control case for regex_pattern_length: 257 code points are rejected."
+  expressions:
+    - 'regex(value: "a", pattern: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")'
+    - 'regex(value: "a", pattern: "\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00")'
+  expect:
+    error: invalidArgument
+- name: regex_pattern_size
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "Each pattern has size 1,000 and is accepted: a quantified atom is its size times the upper bound (n + 1 for {n,} and +, 1 for * and ?, and 1 for a bound of 0) plus 1, a group its content plus 1, alternatives their sum plus one per |, an assertion 1."
+  expressions:
+    - 'regex(value: "a", pattern: "b{999}")'
+    - 'regex(value: "a", pattern: "c{0,998}b")'
+    - 'regex(value: "a", pattern: "b{998,}")'
+    - 'regex(value: "a", pattern: "x(?:a|b){249}yz")'
+    - 'regex(value: "a", pattern: "^b{997}$")'
+    - 'regex(value: "a", pattern: "(?:b{497})+[bc]")'
+    - 'regex(value: "a", pattern: "(?:b{996})*b")'
+    - 'regex(value: "a", pattern: "(?:b{996})?b")'
+    - 'regex(value: "a", pattern: "(?:b{996}){0}b")'
+  expect:
+    value: false
+- name: regex_pattern_too_large
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "Control case for regex_pattern_size: each pattern has size 1,001 and is rejected, and so are patterns far larger, whose sizes (about 9.2 × 10^18 and 10^25) are beyond 64-bit arithmetic."
+  expressions:
+    - 'regex(value: "a", pattern: "(?:(?:(?:a{55109}){55109}){55109}){55109}")'
+    - 'regex(value: "a", pattern: "(?:(?:(?:(?:(?:a{99999}){99999}){99999}){99999}){99999})+")'
+    - 'regex(value: "a", pattern: "b{1000}")'
+    - 'regex(value: "a", pattern: "c{0,999}b")'
+    - 'regex(value: "a", pattern: "b{999,}")'
+    - 'regex(value: "a", pattern: "x(?:a|b){249}yzw")'
+    - 'regex(value: "a", pattern: "^b{998}$")'
+    - 'regex(value: "a", pattern: "(?:b{498})+")'
+    - 'regex(value: "a", pattern: "(?:b{997})*b")'
+    - 'regex(value: "a", pattern: "(?:b{997})?b")'
+    - 'regex(value: "a", pattern: "(?:b{997}){0}b")'
+  expect:
+    error: invalidArgument
+- name: regex_character_sets
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "., \\d, \\w and \\s match their ASCII or listed code points, and their complements every other code point."
+  expression: '[regexFind(value: "\n\r\u2028\u2029x", pattern: "."), regexFind(value: "\uD83D\uDE00", pattern: "^.$"), regexFind(value: "\u0667a7", pattern: "\\d"), regexFind(value: "\u00e9-_", pattern: "\\w"), regexFind(value: "\u0085\u180e\u200b\u3000", pattern: "\\s"), regexFind(value: "\u0085", pattern: "\\S"), regexFind(value: "\u00e9", pattern: "\\W"), regexFind(value: "1x", pattern: "\\D")]'
+  expect:
+    value: ["x", "\U0001F600", "7", "_", "\u3000", "\u0085", "\u00e9", "x"]
+- name: regex_whitespace
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "\\s matches each listed character, and \\S none of them."
+  expressions:
+    - '[regex(value: "\u0009", pattern: "^\\s$"), regex(value: "\u0009", pattern: "\\S")]'
+    - '[regex(value: "\u000a", pattern: "^\\s$"), regex(value: "\u000a", pattern: "\\S")]'
+    - '[regex(value: "\u000b", pattern: "^\\s$"), regex(value: "\u000b", pattern: "\\S")]'
+    - '[regex(value: "\u000c", pattern: "^\\s$"), regex(value: "\u000c", pattern: "\\S")]'
+    - '[regex(value: "\u000d", pattern: "^\\s$"), regex(value: "\u000d", pattern: "\\S")]'
+    - '[regex(value: "\u0020", pattern: "^\\s$"), regex(value: "\u0020", pattern: "\\S")]'
+    - '[regex(value: "\u00a0", pattern: "^\\s$"), regex(value: "\u00a0", pattern: "\\S")]'
+    - '[regex(value: "\u1680", pattern: "^\\s$"), regex(value: "\u1680", pattern: "\\S")]'
+    - '[regex(value: "\u2000", pattern: "^\\s$"), regex(value: "\u2000", pattern: "\\S")]'
+    - '[regex(value: "\u2001", pattern: "^\\s$"), regex(value: "\u2001", pattern: "\\S")]'
+    - '[regex(value: "\u2002", pattern: "^\\s$"), regex(value: "\u2002", pattern: "\\S")]'
+    - '[regex(value: "\u2003", pattern: "^\\s$"), regex(value: "\u2003", pattern: "\\S")]'
+    - '[regex(value: "\u2004", pattern: "^\\s$"), regex(value: "\u2004", pattern: "\\S")]'
+    - '[regex(value: "\u2005", pattern: "^\\s$"), regex(value: "\u2005", pattern: "\\S")]'
+    - '[regex(value: "\u2006", pattern: "^\\s$"), regex(value: "\u2006", pattern: "\\S")]'
+    - '[regex(value: "\u2007", pattern: "^\\s$"), regex(value: "\u2007", pattern: "\\S")]'
+    - '[regex(value: "\u2008", pattern: "^\\s$"), regex(value: "\u2008", pattern: "\\S")]'
+    - '[regex(value: "\u2009", pattern: "^\\s$"), regex(value: "\u2009", pattern: "\\S")]'
+    - '[regex(value: "\u200a", pattern: "^\\s$"), regex(value: "\u200a", pattern: "\\S")]'
+    - '[regex(value: "\u2028", pattern: "^\\s$"), regex(value: "\u2028", pattern: "\\S")]'
+    - '[regex(value: "\u2029", pattern: "^\\s$"), regex(value: "\u2029", pattern: "\\S")]'
+    - '[regex(value: "\u202f", pattern: "^\\s$"), regex(value: "\u202f", pattern: "\\S")]'
+    - '[regex(value: "\u205f", pattern: "^\\s$"), regex(value: "\u205f", pattern: "\\S")]'
+    - '[regex(value: "\u3000", pattern: "^\\s$"), regex(value: "\u3000", pattern: "\\S")]'
+    - '[regex(value: "\ufeff", pattern: "^\\s$"), regex(value: "\ufeff", pattern: "\\S")]'
+  expect:
+    value: [true, false]
+- name: regex_negated_sets_match_lone_surrogates
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "A lone surrogate is a code point that \\D, \\W, \\S, . and negated classes match."
+  expression: '[regex(value: "\uD800", pattern: "^\\D$"), regex(value: "\uDC00", pattern: "^\\W$"), regex(value: "\uD800", pattern: "^\\S$"), regex(value: "\uD800", pattern: "^.$"), regex(value: "\uDBFF", pattern: "^[^a]$")]'
+  expect:
+    value: [true, true, true, true, true]
+- name: regex_is_case_sensitive_and_single_line
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "Matching is case-sensitive; ^ and $ match only at the ends of the value, not at line breaks."
+  expression: '[regex(value: "A", pattern: "a"), regex(value: "a\nb", pattern: "^b"), regex(value: "a\n", pattern: "a$"), regex(value: "a\n", pattern: "a\\n$"), regex(value: "a\nb", pattern: "^a\\nb$")]'
+  expect:
+    value: [false, false, false, true, true]
+- name: regex_word_boundaries_are_ascii
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "\\b and \\B use \\w, which is ASCII only."
+  expression: '[regexFind(value: "\u00e91", pattern: "\\b1"), regexFind(value: "ab", pattern: "\\Bb"), regexFind(value: "\u00e9b", pattern: "\\Bb")]'
+  expect:
+    value: ["1", "b", {$: "missing"}]
+- name: regex_leftmost_match_first
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "A search finds the match that starts first, and among those, the one backtracking finds first: alternatives from left to right, greedy quantifiers longest, lazy ones shortest."
+  expression: '[regexFind(value: "ba", pattern: "a|b"), regexFind(value: "abc", pattern: "a|ab"), regexFind(value: "abc", pattern: "ab|a"), regexFind(value: "aaa", pattern: "a+"), regexFind(value: "aaa", pattern: "a+?"), regexFind(value: "<a><b>", pattern: "<.+>"), regexFind(value: "<a><b>", pattern: "<.+?>"), regexFind(value: "xaay", pattern: "a*?y"), regexFind(value: "abc", pattern: "x*"), regexFind(value: "xyz", pattern: "y")]'
+  expect:
+    value: ["b", "a", "ab", "aaa", "a", "<a><b>", "<a>", "aay", "", "y"]
+- name: regex_capture_groups
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "Groups are numbered by their ( from the left; a group holds what it matched in the last iteration, or nothing when it did not take part; backtracking into an earlier group changes what it holds."
+  expression: '[regexCapture(value: "2026-12-02", pattern: "^(\\d{4})-(\\d{2})-(\\d{2})$"), regexCapture(value: "b", pattern: "(a)?b"), regexCapture(value: "abc", pattern: "(\\w)+"), regexCapture(value: "abc", pattern: "(a|ab)(c|bcd)"), regexCapture(value: "ab", pattern: "(a(b))")]'
+  expect:
+    value: [["2026", "12", "02"], [{$: "missing"}], ["c"], ["ab", "c"], ["ab", "b"]]
+- name: regex_groups_are_cleared_at_each_iteration
+  action: evaluate
+  features: [F-CRAFT-FUNC-15]
+  description: "At the start of every iteration of a quantified atom, the groups inside it are cleared, as in ECMAScript; an automaton that kept them would give a for the first."
+  expression: '[regexCapture(value: "ab", pattern: "(?:(a)|b)+"), regexCapture(value: "ba", pattern: "(?:(a)|(b))+"), regexCapture(value: "ab", pattern: "((a)|b)+")]'
+  expect:
+    value: [[{$: "missing"}], ["a", {$: "missing"}], ["b", {$: "missing"}]]
+
+# regex_functions
+
+- name: regex_searches
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "regex is whether a match exists anywhere in the value."
+  expression: '[regex(value: "x1y", pattern: "\\d"), regex(value: "xy", pattern: "\\d"), regex(value: "", pattern: ""), regex(value: "abc", pattern: "^abc$")]'
+  expect:
+    value: [true, false, true, true]
+- name: regex_find
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "regexFind is the part that the first match covers, the empty string for an empty match, and absent when there is none."
+  expression: '[regexFind(value: "ab123c45", pattern: "\\d+"), regexFind(value: "abc", pattern: "x*"), regexFind(value: "abc", pattern: "x")]'
+  expect:
+    value: ["123", "", {$: "missing"}]
+- name: regex_capture
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "regexCapture is the list of the groups of the first match, empty without groups, and absent when there is no match."
+  expression: '[regexCapture(value: "say k: v", pattern: "(\\w+): (\\w+)"), regexCapture(value: "abc", pattern: "b"), regexCapture(value: "abc", pattern: "(x)")]'
+  expect:
+    value: [["k", "v"], [], {$: "missing"}]
+- name: regex_replace
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "regexReplace replaces every match, taking the replacement literally."
+  expression: '[regexReplace(value: "a1b22c", pattern: "\\d+", replacement: "-"), regexReplace(value: "x  \t x", pattern: "\\s+", replacement: " "), regexReplace(value: "ab", pattern: "(a)", replacement: "$&$1"), regexReplace(value: "abc", pattern: "x", replacement: "-")]'
+  expect:
+    value: ["a-b-c", "x x", "$&$1b", "abc"]
+- name: regex_replace_empty_matches
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "After an empty match the next search starts one code point further (a surrogate pair is one), as in ECMAScript's global replace; after a non-empty match, where it ends."
+  expression: '[regexReplace(value: "abc", pattern: "b*", replacement: "-"), regexReplace(value: "aaa", pattern: "a*", replacement: "-"), regexReplace(value: "", pattern: "x*", replacement: "-"), regexReplace(value: "\uD83D\uDE00", pattern: "", replacement: "-"), regexReplace(value: "\uD83D\uDE00a", pattern: "", replacement: "-"), regexReplace(value: "\uD83D\uDE00aa", pattern: "a", replacement: "-")]'
+  expect:
+    value: ["-a--c-", "--", "-", "-\U0001F600-", "-\U0001F600-a-", "\U0001F600--"]
+- name: regex_replace_assertions_see_the_whole_value
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "A later search starts after the previous match, but ^, \\b and \\B still see the code points before it."
+  expression: '[regexReplace(value: "aa", pattern: "^a", replacement: "x"), regexReplace(value: "aaa", pattern: "\\ba", replacement: "x"), regexReplace(value: "aaa", pattern: "\\Ba", replacement: "x")]'
+  expect:
+    value: ["xa", "xaa", "axx"]
+- name: regex_matches_never_split_surrogate_pairs
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "Matches start and end between code points: \\B matches after the pair, never between its units."
+  expression: '[regexReplace(value: "b\uD83D\uDE00", pattern: "\\B", replacement: "-"), regexReplace(value: "\uD83D\uDE00", pattern: "\\B", replacement: "-")]'
+  expect:
+    value: ["b\U0001F600-", "-\U0001F600-"]
+- name: regex_functions_with_absent_or_wrong_kinds_are_absent
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "With a pattern in the dialect, a regex function is absent when an argument is absent or not a string."
+  expressions:
+    - 'regex(value: "a")'
+    - 'regex(pattern: "a")'
+    - 'regex(value: 1, pattern: "1")'
+    - 'regex(value: "a", pattern: ["a"])'
+    - 'regexFind(value: absent, pattern: "a")'
+    - 'regexCapture(pattern: "(a)")'
+    - 'regexReplace(value: "a", pattern: "a")'
+    - 'regexReplace(value: "a", replacement: "b")'
+    - 'regexReplace(value: "a", pattern: "a", replacement: 1)'
+  expect:
+    value: {$: "missing"}
+- name: an_invalid_pattern_fails_even_when_the_value_is_absent
+  action: evaluate
+  features: [F-CRAFT-FUNC-16]
+  description: "A present pattern that is not in the dialect fails with invalidArgument even when another argument is absent; regex_functions_with_absent_or_wrong_kinds_are_absent is the control."
+  expressions:
+    - 'regex(pattern: "(")'
+    - 'regexFind(value: absent, pattern: "(?=a)")'
+    - 'regexCapture(pattern: "\\1")'
+    - 'regexReplace(pattern: "a**", replacement: "b")'
+    - 'regexReplace(value: "a", pattern: "(a*)*", replacement: "b")'
+  expect:
+    error: invalidArgument
+
+# numbers_from_strings
+
+- name: to_int
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "toInt reads an integer decimal: an optional sign, then ASCII digits, leading zeros allowed."
+  expression: '[toInt(value: "42"), toInt(value: "-7"), toInt(value: "+7"), toInt(value: "007"), toInt(value: "-0"), toInt(value: "0"), toInt(value: "0001000000")]'
+  expect:
+    value:
+      [
+        {$: "int", value: 42},
+        {$: "int", value: -7},
+        {$: "int", value: 7},
+        {$: "int", value: 7},
+        {$: "int", value: 0},
+        {$: "int", value: 0},
+        {$: "int", value: 1000000},
+      ]
+- name: to_int_at_the_64_bit_limits
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "toInt reads integers up to the limits of the 64-bit range exactly. (On JavaScript, where integers are exact only to 2^53, the results and the expected values are the same nearest doubles.)"
+  expression: '[toInt(value: "9223372036854775807"), toInt(value: "-9223372036854775808"), toInt(value: "9007199254740993")]'
+  expect:
+    value:
+      [
+        {$: "int", value: 9223372036854775807},
+        {$: "int", value: -9223372036854775808},
+        {$: "int", value: 9007199254740993},
+      ]
+- name: to_int_rejects_other_text
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "toInt is absent for whitespace, a point or an exponent, a lone or doubled sign, separators, hexadecimal, non-ASCII digits, values outside the 64-bit range (checked exactly, also on JavaScript) and anything else."
+  expressions:
+    - 'toInt(value: " 1")'
+    - 'toInt(value: "1 ")'
+    - 'toInt(value: "1.0")'
+    - 'toInt(value: "1e3")'
+    - 'toInt(value: "1.")'
+    - 'toInt(value: ".5")'
+    - 'toInt(value: "")'
+    - 'toInt(value: "+")'
+    - 'toInt(value: "-")'
+    - 'toInt(value: "+-1")'
+    - 'toInt(value: "0x10")'
+    - 'toInt(value: "1_000")'
+    - 'toInt(value: "1,000")'
+    - 'toInt(value: "\u0661")'
+    - 'toInt(value: "\uFF11")'
+    - 'toInt(value: "9223372036854775808")'
+    - 'toInt(value: "-9223372036854775809")'
+    - 'toInt(value: "99999999999999999999999")'
+    - 'toInt(value: "Infinity")'
+    - 'toInt(value: "NaN")'
+    - "toInt()"
+    - "toInt(value: 1)"
+  expect:
+    value: {$: "missing"}
+- name: to_number_integers
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "An integer decimal within the 64-bit range gives an integer."
+  expression: '[toNumber(value: "42"), toNumber(value: "-7"), toNumber(value: "-0"), toNumber(value: "+007")]'
+  expect:
+    value:
+      [{$: "int", value: 42}, {$: "int", value: -7}, {$: "int", value: 0}, {$: "int", value: 7}]
+- name: to_number_doubles
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "Other decimals give the nearest double."
+  expression: '[toNumber(value: "1.5"), toNumber(value: ".5"), toNumber(value: "1E-2"), toNumber(value: "-2.5e-3"), toNumber(value: "0.1"), toNumber(value: "0.30000000000000004"), toNumber(value: "+125e-9")]'
+  expect:
+    value:
+      [
+        {$: "double", value: 1.5},
+        {$: "double", value: 0.5},
+        {$: "double", value: 0.01},
+        {$: "double", value: -0.0025},
+        {$: "double", value: 0.1},
+        {$: "double", value: 0.30000000000000004},
+        {$: "double", value: 1.25e-07},
+      ]
+- name: to_number_whole_doubles
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "A decimal with a point or an exponent gives a double even when it is whole, and so does an integer decimal outside the 64-bit range; a negative value that rounds to zero gives negative zero (skipped on JavaScript, where whole doubles are integers)."
+  expression: '[toNumber(value: "1e3"), toNumber(value: "5."), toNumber(value: "1.0"), toNumber(value: "9223372036854775808"), toNumber(value: "-0.0"), toNumber(value: "1e-400"), toNumber(value: "-1e-400")]'
+  expect:
+    value:
+      [
+        {$: "double", value: 1000.0},
+        {$: "double", value: 5.0},
+        {$: "double", value: 1.0},
+        {$: "double", value: 9223372036854775808.0},
+        {$: "double", value: -0.0},
+        {$: "double", value: 0.0},
+        {$: "double", value: -0.0},
+      ]
+- name: to_number_rounds_exactly
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "Rounding is exact for decimals of any length: half of the smallest positive double rounds up to it, a decimal just above halfway between 1 and the next double (959 digits) rounds up, and the exact value of the double 0.1 gives 0.1."
+  expression: '[toNumber(value: "2.4703282292062328e-324"), toNumber(value: "1.000000000000000111022302462515654042363166809082031250000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"), toNumber(value: "0.1000000000000000055511151231257827021181583404541015625")]'
+  expect:
+    value:
+      [
+        {$: "double", value: 5e-324},
+        {$: "double", value: 1.0000000000000002},
+        {$: "double", value: 0.1},
+      ]
+- name: to_number_rounds_ties_to_even
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "Halfway cases round to the double with an even last bit: halfway above 1.5 rounds down to 1.5, halfway above the next double rounds up to 1.5000000000000004."
+  expression: '[toNumber(value: "1.50000000000000011102230246251565404236316680908203125"), toNumber(value: "1.50000000000000033306690738754696212708950042724609375")]'
+  expect:
+    value: [{$: "double", value: 1.5}, {$: "double", value: 1.5000000000000004}]
+- name: to_number_rounding_at_whole_values
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "Exactly halfway between 1 and the next double rounds to 1, just below half of the smallest positive double rounds to 0, and just below the halfway point above the largest finite double rounds to it; compared with equals, so that it also runs on JavaScript, where whole doubles are integers."
+  expression: '[equals(a: toNumber(value: "1.00000000000000011102230246251565404236316680908203125"), b: 1), equals(a: toNumber(value: "2.4703282292062327e-324"), b: 0), equals(a: toNumber(value: "1.7976931348623158e308"), b: 1.7976931348623157e308), equals(a: toNumber(value: "1.0000000000000002220446049250313080847263336181640625"), b: 1)]'
+  expect:
+    value: [true, true, true, false]
+- name: to_number_negative_zero
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "A decimal that starts with - and whose nearest double is zero (written as zero, far below the smallest double, or just below half of it) gives negative zero, and one without - positive zero; doubles are compared with their sign (skipped on JavaScript, where whole doubles are integers)."
+  expression: '[toNumber(value: "-0.0"), toNumber(value: "-1e-400"), toNumber(value: "-.0e7"), toNumber(value: "-2e-324"), toNumber(value: "0.0"), toNumber(value: "+1e-400")]'
+  expect:
+    value:
+      [
+        {$: "double", value: -0.0},
+        {$: "double", value: -0.0},
+        {$: "double", value: -0.0},
+        {$: "double", value: -0.0},
+        {$: "double", value: 0.0},
+        {$: "double", value: 0.0},
+      ]
+- name: to_number_rejects_other_text
+  action: evaluate
+  features: [F-CRAFT-FUNC-17]
+  description: "toNumber is absent for text that is not a decimal and for a decimal whose nearest double is infinite."
+  expressions:
+    - 'toNumber(value: " 1")'
+    - 'toNumber(value: "1 ")'
+    - 'toNumber(value: "1e")'
+    - 'toNumber(value: "e1")'
+    - 'toNumber(value: ".")'
+    - 'toNumber(value: "+.e1")'
+    - 'toNumber(value: "1.2.3")'
+    - 'toNumber(value: "1e+")'
+    - 'toNumber(value: "1e1.5")'
+    - 'toNumber(value: "--1")'
+    - 'toNumber(value: "Infinity")'
+    - 'toNumber(value: "-Infinity")'
+    - 'toNumber(value: "NaN")'
+    - 'toNumber(value: "0x1")'
+    - 'toNumber(value: "1_0")'
+    - 'toNumber(value: "1,5")'
+    - 'toNumber(value: "")'
+    - 'toNumber(value: "\u0661")'
+    - 'toNumber(value: "1e309")'
+    - 'toNumber(value: "-1e309")'
+    - 'toNumber(value: "1.7976931348623159e308")'
+    - "toNumber()"
+    - "toNumber(value: 1)"
+  expect:
+    value: {$: "missing"}
+
+# dates
+
+- name: date_to_days
+  action: evaluate
+  features: [F-CRAFT-FUNC-18]
+  description: "dateToDays gives the days since 1970-01-01 in the proleptic Gregorian calendar, years 0000 to 9999."
+  expression: '[dateToDays(value: "1970-01-01"), dateToDays(value: "1969-12-31"), dateToDays(value: "2000-02-29"), dateToDays(value: "2024-02-29"), dateToDays(value: "1900-03-01"), dateToDays(value: "1600-02-29"), dateToDays(value: "0000-01-01"), dateToDays(value: "0000-02-29"), dateToDays(value: "9999-12-31"), dateToDays(value: "2026-12-02")]'
+  expect:
+    value:
+      [
+        {$: "int", value: 0},
+        {$: "int", value: -1},
+        {$: "int", value: 11016},
+        {$: "int", value: 19782},
+        {$: "int", value: -25508},
+        {$: "int", value: -135081},
+        {$: "int", value: -719528},
+        {$: "int", value: -719469},
+        {$: "int", value: 2932896},
+        {$: "int", value: 20789},
+      ]
+- name: date_rejects_other_text
+  action: evaluate
+  features: [F-CRAFT-FUNC-18]
+  description: "dateToDays is absent for days that do not exist (a 29 February outside leap years, a 31st of a 30-day month), other widths, separators, signs, times, whitespace and non-ASCII digits; date_to_days is the control."
+  expressions:
+    - 'dateToDays(value: "2026-02-29")'
+    - 'dateToDays(value: "1900-02-29")'
+    - 'dateToDays(value: "2100-02-29")'
+    - 'dateToDays(value: "2026-04-31")'
+    - 'dateToDays(value: "2026-06-31")'
+    - 'dateToDays(value: "2026-01-32")'
+    - 'dateToDays(value: "2026-13-01")'
+    - 'dateToDays(value: "2026-00-10")'
+    - 'dateToDays(value: "2026-01-00")'
+    - 'dateToDays(value: "2026-1-01")'
+    - 'dateToDays(value: "2026-01-1")'
+    - 'dateToDays(value: "26-01-01")'
+    - 'dateToDays(value: " 2026-01-01")'
+    - 'dateToDays(value: "2026-01-01 ")'
+    - 'dateToDays(value: "2026-01-01T00:00")'
+    - 'dateToDays(value: "2026/01/01")'
+    - 'dateToDays(value: "2026.01.01")'
+    - 'dateToDays(value: "+2026-01-01")'
+    - 'dateToDays(value: "-0001-01-01")'
+    - 'dateToDays(value: "10000-01-01")'
+    - 'dateToDays(value: "\uFF12026-01-01")'
+    - 'dateToDays(value: "2026-\u0661\u0662-01")'
+    - 'dateToDays(value: "")'
+    - "dateToDays()"
+    - "dateToDays(value: 20260101)"
+  expect:
+    value: {$: "missing"}
+- name: days_to_date
+  action: evaluate
+  features: [F-CRAFT-FUNC-18]
+  description: "daysToDate gives the date of a whole day number, also of a whole double."
+  expression: "[daysToDate(value: 0), daysToDate(value: -1), daysToDate(value: 19782), daysToDate(value: -719528), daysToDate(value: -719469), daysToDate(value: 2932896), daysToDate(value: 19782.0)]"
+  expect:
+    value:
+      [
+        "1970-01-01",
+        "1969-12-31",
+        "2024-02-29",
+        "0000-01-01",
+        "0000-02-29",
+        "9999-12-31",
+        "2024-02-29",
+      ]
+- name: days_to_date_outside_the_range_is_absent
+  action: evaluate
+  features: [F-CRAFT-FUNC-18]
+  description: "daysToDate is absent outside 0000-01-01 to 9999-12-31, for a fractional or infinite double, and for an absent or non-number value; days_to_date is the control."
+  expressions:
+    - "daysToDate(value: -719529)"
+    - "daysToDate(value: 2932897)"
+    - "daysToDate(value: 1.5)"
+    - "daysToDate(value: -0.5)"
+    - "daysToDate(value: 1e400)"
+    - "daysToDate()"
+    - 'daysToDate(value: "0")'
+  expect:
+    value: {$: "missing"}
+- name: days_between
+  action: evaluate
+  features: [F-CRAFT-FUNC-18]
+  description: "daysBetween is the day number of to minus that of from."
+  expression: '[daysBetween(from: "2026-01-01", to: "2026-12-02"), daysBetween(from: "2026-12-02", to: "2026-01-01"), daysBetween(from: "2026-12-02", to: "2026-12-02"), daysBetween(from: "2024-01-01", to: "2025-01-01"), daysBetween(from: "0000-01-01", to: "9999-12-31")]'
+  expect:
+    value:
+      [
+        {$: "int", value: 335},
+        {$: "int", value: -335},
+        {$: "int", value: 0},
+        {$: "int", value: 366},
+        {$: "int", value: 3652424},
+      ]
+- name: days_between_needs_two_dates
+  action: evaluate
+  features: [F-CRAFT-FUNC-18]
+  description: "daysBetween is absent when either argument is not a date or is absent."
+  expressions:
+    - 'daysBetween(from: "2026-02-29", to: "2026-03-01")'
+    - 'daysBetween(from: "2026-03-01", to: "2026-3-1")'
+    - 'daysBetween(to: "2026-03-01")'
+    - 'daysBetween(from: "2026-03-01")'
+    - 'daysBetween(from: 1, to: "2026-03-01")'
+  expect:
+    value: {$: "missing"}
+- name: dates_compare_by_day_numbers
+  action: evaluate
+  features: [F-CRAFT-FUNC-18]
+  description: "Dates compare through their day numbers."
+  expression: '[lessThan(a: dateToDays(value: "2025-12-31"), b: dateToDays(value: "2026-01-01")), greaterThan(a: dateToDays(value: "0999-01-01"), b: dateToDays(value: "1000-01-01"))]'
+  expect:
+    value: [true, false]

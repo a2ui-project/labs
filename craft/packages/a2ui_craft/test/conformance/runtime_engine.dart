@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The expand_template action, shared by the suites of craft_runtime and
-// craft_media_context.
+// The expand_template action, shared by the suites of craft_runtime,
+// craft_media_context and craft_limits.
 
 import 'dart:convert';
 
@@ -48,14 +48,25 @@ final ConformanceAction expandTemplateAction = ConformanceAction(const <String>{
   'steps',
   'media',
   'size',
+  'limits',
 }, (ConformanceTestCase c) => RuntimeEngine(c).run(c));
+
+/// The limits that [c] sets in `limits` (see `craft_limits.yaml`), or null
+/// for the engine's defaults.
+CraftLimits? caseLimits(ConformanceTestCase c) => switch (c['limits']) {
+  final Map<String, Object?> json => CraftLimits.fromJson(json),
+  _ => null,
+};
 
 /// One registry and runtime set up by a case in the format of
 /// `craft_runtime.yaml`, extended with the media inputs and steps of
 /// `craft_media_context.yaml` (both headers document them).
 class RuntimeEngine {
-  /// Sets up the registry and runtime of [c].
-  RuntimeEngine(ConformanceTestCase c) {
+  /// Sets up the registry and runtime of [c], under the case's `limits`
+  /// (see `craft_limits.yaml`); the runtime reuses unchanged subtrees unless
+  /// [incremental] is false.
+  RuntimeEngine(ConformanceTestCase c, {bool incremental = true})
+    : registry = TemplateRegistry(limits: caseLimits(c)) {
     for (final MapEntry<String, Object?> p in _entries(
       c['primitives'] ?? _defaultPrimitives,
     )) {
@@ -74,7 +85,7 @@ class RuntimeEngine {
         ),
       },
     );
-    _register(c['libraries']);
+    register(c['libraries']);
     final Map<String, Object?> root =
         c['root'] as Map<String, Object?>? ?? const <String, Object?>{};
     runtime = CraftRuntime(
@@ -84,6 +95,7 @@ class RuntimeEngine {
       args: _args(c['args'], c['host_handlers'], c['host_widgets']),
       data: c['data_json'] ?? _data(c['data']),
       media: mediaInput(c['media'], c['size']),
+      incremental: incremental,
     );
     runtime.addListener(() => _notified = true);
   }
@@ -99,18 +111,20 @@ class RuntimeEngine {
     }
   }
 
-  final TemplateRegistry registry = TemplateRegistry();
+  final TemplateRegistry registry;
   late final CraftRuntime runtime;
   Expansion? _current;
   Expansion? _previous;
   final Map<String, Expansion> _builds = <String, Expansion>{};
   bool _notified = false;
 
-  void _register(Object? libraries) {
+  /// Registers the template libraries of [libraries], a map from library
+  /// names to sources, as a case's `libraries` and `register` give them.
+  void register(Object? libraries) {
     for (final MapEntry<String, Object?> l in _entries(libraries)) {
       registry.setTemplateLibrary(
         _library(l.key),
-        parseLibraryFile(l.value! as String),
+        parseLibraryFile(l.value! as String, sourceIdentifier: l.key),
       );
     }
   }
@@ -132,7 +146,7 @@ class RuntimeEngine {
       );
       expect(
         <Object?>[for (final HostEvent e in result.events) _event(e)],
-        expected['events'] ?? <Object?>[],
+        canonicalEquals(expected['events'] ?? <Object?>[]),
         reason: '$label: events',
       );
       expect(
@@ -172,7 +186,7 @@ class RuntimeEngine {
         step['host_widgets'],
       );
     } else if (step.containsKey('register')) {
-      _register(step['register']);
+      register(step['register']);
       runtime.refresh();
     } else if (step.containsKey('media') || step.containsKey('size')) {
       runtime.media = mediaInput(step['media'], step['size']);
@@ -196,18 +210,49 @@ class RuntimeEngine {
   void check(Expansion expansion, Map<String, Object?> expected, String label) {
     final Map<String, Object?> actual = expansion.toJson();
     if (expected.containsKey('tree')) {
-      expect(actual['root'], expected['tree'], reason: '$label: tree');
+      expect(
+        actual['root'],
+        canonicalEquals(expected['tree']),
+        reason: '$label: tree',
+      );
     }
     expect(
       actual['states'],
-      expected['states'] ?? <Object?>[],
+      canonicalEquals(expected['states'] ?? <Object?>[]),
       reason: '$label: states',
     );
-    expect(
-      actual['errors'],
-      expected['errors'] ?? <Object?>[],
-      reason: '$label: errors',
-    );
+    final List<Object?> errors = expected['errors'] as List<Object?>? ?? [];
+    expect(actual['errors'], <Object?>[
+      for (final Object? e in errors)
+        <String, Object?>{
+          for (final MapEntry<String, Object?> entry
+              in (e! as Map<String, Object?>).entries)
+            if (entry.key == 'at' || entry.key == 'kind')
+              entry.key: entry.value,
+        },
+    ], reason: '$label: errors');
+    for (int i = 0; i < errors.length; i += 1) {
+      final Map<String, Object?> error = errors[i]! as Map<String, Object?>;
+      assertKnownKeys(error, _errorKeys, '$label: errors.$i');
+      final ExpansionError actualError = expansion.errors[i];
+      if (error.containsKey('template')) {
+        expect(
+          switch (actualError.template) {
+            final FullyQualifiedWidgetName t => widgetNameString(t),
+            null => null,
+          },
+          error['template'],
+          reason: '$label: errors.$i: template',
+        );
+      }
+      if (error.containsKey('line')) {
+        expect(
+          actualError.source?.start.line,
+          error['line'],
+          reason: '$label: errors.$i: line',
+        );
+      }
+    }
   }
 
   /// The node or value at [path] of the last root expansion, continuing into
@@ -232,6 +277,8 @@ class RuntimeEngine {
 }
 
 const Set<String> _expansionKeys = <String>{'tree', 'states', 'errors'};
+
+const Set<String> _errorKeys = <String>{'at', 'kind', 'template', 'line'};
 
 const Set<String> _stepKeys = <String>{
   'fire',
@@ -269,6 +316,17 @@ Object? _event(HostEvent event) => switch (event) {
     'args': canonicalValue(event.arguments),
   },
 };
+
+/// The root's arguments that a case's `args`, `host_handlers` and
+/// `host_widgets` give.
+Map<String, Object?> caseArgs(
+  Object? source,
+  Object? handlers,
+  Object? widgets,
+) => _args(source, handlers, widgets);
+
+/// The value of a data file written in a case, or null for none.
+Object? caseData(Object? source) => _data(source);
 
 Map<String, Object?> _args(Object? source, Object? handlers, Object? widgets) =>
     <String, Object?>{

@@ -29,25 +29,40 @@ import 'package:material_ui/material_ui.dart';
 const String _catalogId = 'https://example.com/templates/catalog.json';
 const LibraryName _main = LibraryName(<String>['main']);
 
+/// The primitives built, by name, since the test cleared it.
+final Map<String, int> _builds = <String, int>{};
+
+PrimitiveWidgetBuilder _counted(String name, PrimitiveWidgetBuilder builder) =>
+    (BuildContext context, PrimitiveArguments args) {
+      _builds[name] = (_builds[name] ?? 0) + 1;
+      return builder(context, args);
+    };
+
 /// Test-only primitives, with the argument kinds the schemas are derived
-/// from.
+/// from; they count their builds in [_builds].
 final PrimitiveWidgetLibrary _core = PrimitiveWidgetLibrary(
   <String, PrimitiveWidget>{
     'Column': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: args.children('children'),
+      _counted(
+        'Column',
+        (BuildContext context, PrimitiveArguments args) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: args.children('children'),
+        ),
       ),
       meta: const <String, Object?>{
         'args': <String, Object?>{'children': 'widgets'},
       },
     ),
     'Text': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) =>
-          Text(switch (args['text']) {
-            Missing() => '',
-            final Object value => '$value',
-          }),
+      _counted(
+        'Text',
+        (BuildContext context, PrimitiveArguments args) =>
+            Text(switch (args['text']) {
+              Missing() => '',
+              final Object value => '$value',
+            }),
+      ),
       meta: const <String, Object?>{
         'args': <String, Object?>{'text': 'string'},
       },
@@ -67,9 +82,12 @@ final PrimitiveWidgetLibrary _core = PrimitiveWidgetLibrary(
       },
     ),
     'Field': PrimitiveWidget(
-      (BuildContext context, PrimitiveArguments args) => _Field(
-        value: args.value<String>('value') ?? '',
-        onChanged: args.valueHandler('onChanged'),
+      _counted(
+        'Field',
+        (BuildContext context, PrimitiveArguments args) => _Field(
+          value: args.value<String>('value') ?? '',
+          onChanged: args.valueHandler('onChanged'),
+        ),
       ),
       meta: const <String, Object?>{
         'args': <String, Object?>{'value': 'string', 'onChanged': 'handler'},
@@ -139,13 +157,26 @@ const String _templates = '''
     Button(key: "save", child: Text(text: "save"), onPressed: [args.onSave, event "saved" { title: args.title }]),
   ]);
 
+  export widget Form = Column(children: [
+    Line(label: "A", value: args.a, set: args.setA),
+    Line(label: "B", value: args.b, set: args.setB),
+    Line(label: "C", value: args.c, set: args.setC),
+  ]);
+
+  widget Line = Column(children: [Text(text: args.label), Field(value: args.value, onChanged: args.set)]);
+
   export widget Broken = Column(children: [Nope()]);
+
+  export widget Media = Text(text: concat(a: "width ", b: media.width));
 
   export widget StoreMap = maps::Map();
 ''';
 
 class _Harness {
-  _Harness() {
+  _Harness({
+    MediaSource media = MediaSource.layout,
+    Widget Function(BuildContext context, ErrorNode node)? errorBuilder,
+  }) {
     registry
       ..setPrimitiveLibrary(coreLibrary, _core)
       ..setTemplateLibrary(
@@ -167,6 +198,8 @@ class _Harness {
       primitives: <LibraryName, PrimitiveWidgetLibrary>{coreLibrary: _core},
       functions: basicCatalog().functions.values.toList(),
       onError: (String id, Object error) => templateErrors.add((id, error)),
+      media: media,
+      errorBuilder: errorBuilder,
     );
     processor = MessageProcessor<ComponentImplementation>(
       catalogs: <CatalogImplementation>[catalog, basicCatalog()],
@@ -201,6 +234,7 @@ class _Harness {
     WidgetTester tester,
     List<Map<String, Object?>> components, {
     Map<String, Object?>? data,
+    Widget Function(Widget surface)? wrap,
   }) async {
     addTearDown(processor.model.dispose);
     send('createSurface', <String, Object?>{
@@ -210,7 +244,9 @@ class _Harness {
     send('updateComponents', <String, Object?>{'components': components});
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: A2uiSurface(surface: surface)),
+        home: Scaffold(
+          body: (wrap ?? (Widget s) => s)(A2uiSurface(surface: surface)),
+        ),
       ),
     );
   }
@@ -228,7 +264,9 @@ void main() {
       'NameField',
       'Counter',
       'Card',
+      'Form',
       'Broken',
+      'Media',
     ]);
     expect(
       h.catalog.components['Card']!.schema.value,
@@ -313,6 +351,52 @@ void main() {
     expect(find.text('more'), findsNothing);
   });
 
+  testWidgets('a value beyond the limits shows the placeholder and reports '
+      'the error, until a valid value comes back', (WidgetTester tester) async {
+    final _Harness h = _Harness();
+    await h.pump(
+      tester,
+      <Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'root',
+          'component': 'Counter',
+          'title': _bind('/title'),
+        },
+      ],
+      data: <String, Object?>{'title': 'Clicks'},
+    );
+    await tester.tap(find.byKey(const ValueKey<String?>('inc')));
+    await tester.pump();
+    expect(find.text('Clicks: 1'), findsOneWidget);
+
+    // About 70 KB, beyond the default maxStringBytes (64 KiB).
+    h.send('updateDataModel', <String, Object?>{
+      'path': '/title',
+      'value': 'x' * 70000,
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Clicks'), findsNothing);
+    expect(find.byType(ErrorWidget), findsOneWidget, reason: 'the placeholder');
+    expect(h.templateErrors, hasLength(1));
+    final (String id, Object error) = h.templateErrors.single;
+    expect(id, 'root');
+    expect(
+      (error as ExpansionError).node.kind,
+      ExpansionErrorKind.stringTooLong,
+    );
+
+    h.send('updateDataModel', <String, Object?>{
+      'path': '/title',
+      'value': 'Taps',
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Taps: 1'), findsOneWidget, reason: 'state is kept');
+    expect(h.errors, isEmpty);
+  });
+
   testWidgets('a two-way binding writes to the data model', (
     WidgetTester tester,
   ) async {
@@ -353,6 +437,35 @@ void main() {
     expect(h.surface.dataModel.get('/user/name'), 'Bo');
     await tester.pump();
     expect(find.text('Bo'), findsNWidgets(2), reason: 'the echo follows');
+    expect(h.errors, isEmpty);
+  });
+
+  testWidgets('a keystroke in a bound field rebuilds only that field', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness();
+    await h.pump(
+      tester,
+      <Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'root',
+          'component': 'Form',
+          'a': _bind('/f/a'),
+          'b': _bind('/f/b'),
+          'c': _bind('/f/c'),
+        },
+      ],
+      data: <String, Object?>{
+        'f': <String, Object?>{'a': 'x', 'b': 'y', 'c': 'z'},
+      },
+    );
+    _builds.clear();
+    await tester.enterText(find.byType(TextField).at(1), 'yo');
+    await tester.pump();
+    await tester.pump();
+    expect(h.surface.dataModel.get('/f/b'), 'yo');
+    // The form's column and the line typed into.
+    expect(_builds, <String, int>{'Column': 2, 'Text': 1, 'Field': 1});
     expect(h.errors, isEmpty);
   });
 
@@ -488,5 +601,129 @@ void main() {
     expect(h.templateErrors, hasLength(1));
     expect(h.templateErrors.single.$1, 'root');
     expect(h.templateErrors.single.$2, isA<ExpansionError>());
+  });
+
+  testWidgets('template components size themselves inside intrinsic widgets', (
+    WidgetTester tester,
+  ) async {
+    for (final MediaSource media in MediaSource.values) {
+      for (final bool width in <bool>[true, false]) {
+        final _Harness h = _Harness(media: media);
+        await h.pump(
+          tester,
+          <Map<String, Object?>>[
+            <String, Object?>{
+              'id': 'root',
+              'component': 'Counter',
+              'title': 'Clicks',
+            },
+          ],
+          wrap: (Widget surface) => Align(
+            alignment: Alignment.topLeft,
+            child: width
+                ? IntrinsicWidth(child: surface)
+                : IntrinsicHeight(child: surface),
+          ),
+        );
+        final String reason = '${media.name} ${width ? 'width' : 'height'}';
+        expect(tester.takeException(), isNull, reason: reason);
+        expect(find.text('Clicks: 0'), findsOneWidget, reason: reason);
+        final Size text = tester.getSize(find.text('Clicks: 0'));
+        final Size box = tester.getSize(
+          find.byType(width ? IntrinsicWidth : IntrinsicHeight),
+        );
+        expect(text.width, greaterThan(0), reason: reason);
+        if (width) {
+          expect(box.width, greaterThanOrEqualTo(text.width), reason: reason);
+          expect(box.width, lessThan(400), reason: '$reason: not the window');
+        } else {
+          expect(
+            box.height,
+            greaterThanOrEqualTo(2 * text.height),
+            reason: '$reason: the text and the button, not 0 px',
+          );
+          expect(box.height, lessThan(200), reason: '$reason: not the window');
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  });
+
+  testWidgets('a library registered again renders at once with fresh state', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness();
+    await h.pump(tester, <Map<String, Object?>>[
+      <String, Object?>{'id': 'root', 'component': 'Counter', 'title': 'x'},
+    ]);
+    await tester.tap(find.byKey(const ValueKey<String?>('inc')));
+    await tester.pump();
+    expect(find.text('x: 1'), findsOneWidget);
+
+    h.registry.setTemplateLibrary(
+      _main,
+      parseLibraryFile(_templates.replaceFirst('a: ": "', 'a: " = "')),
+    );
+    await tester.pump();
+    expect(find.text('x = 0'), findsOneWidget);
+  });
+
+  testWidgets('the first tap after a registration counts', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness();
+    await h.pump(tester, <Map<String, Object?>>[
+      <String, Object?>{'id': 'root', 'component': 'Counter', 'title': 'x'},
+    ]);
+    await tester.tap(find.byKey(const ValueKey<String?>('inc')));
+    await tester.pump();
+    h.registry.setTemplateLibrary(_main, parseLibraryFile(_templates));
+    await tester.pump();
+    expect(find.text('x: 0'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey<String?>('inc')));
+    await tester.pump();
+    expect(find.text('x: 1'), findsOneWidget);
+  });
+
+  testWidgets('a host builds the placeholder of a failed widget', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness(
+      errorBuilder: (BuildContext context, ErrorNode node) =>
+          Text('failed: ${node.kind.name}'),
+    );
+    await h.pump(tester, <Map<String, Object?>>[
+      <String, Object?>{'id': 'root', 'component': 'Broken'},
+    ]);
+    expect(find.text('failed: unknownFunction'), findsOneWidget);
+    expect(find.byType(ErrorWidget), findsNothing);
+  });
+
+  testWidgets('the catalog renders with its media source', (
+    WidgetTester tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(800, 600)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final (MediaSource media, String text) in <(MediaSource, String)>[
+      (MediaSource.layout, 'width compact'),
+      (MediaSource.window, 'width medium'),
+      (MediaSource.host, 'width '),
+    ]) {
+      final _Harness h = _Harness(media: media);
+      await h.pump(
+        tester,
+        <Map<String, Object?>>[
+          <String, Object?>{'id': 'root', 'component': 'Media'},
+        ],
+        wrap: (Widget surface) => Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(width: 300, height: 300, child: surface),
+        ),
+      );
+      expect(find.text(text), findsOneWidget, reason: media.name);
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 }

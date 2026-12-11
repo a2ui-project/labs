@@ -17,6 +17,7 @@
 // the case format, the primitive libraries and the test host functions.
 
 import 'package:a2ui_craft/a2ui_craft.dart';
+import 'package:a2ui_craft/model.dart';
 import 'package:test/test.dart';
 
 import 'conformance_harness.dart';
@@ -173,7 +174,7 @@ void _run(ConformanceTestCase c, {required bool classify}) {
     return;
   }
   expect(expected.keys, <String>['value'], reason: 'expect has one key');
-  expect(evaluate(), expected['value']);
+  expect(evaluate(), canonicalEquals(expected['value']));
 }
 
 Object _kind(CallKind kind) => switch (kind) {

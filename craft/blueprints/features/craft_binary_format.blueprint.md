@@ -12,7 +12,7 @@ date_added: 2026-11-20
 
 This document specifies the Craft binary format byte by byte: how a library or a data value is encoded as a blob, how a decoder reads one, and how it fails. It is meant to be enough to write an independent encoder and decoder. A host can author templates in the text format and ship them in this format.
 
-The format extends the RFW 2.0.0 binary format. It adds its own signatures with a version header, declaration flags (which carry `export`, see `craft_libraries_and_names`), tags for theme, media and symbol references (see `craft_text_format`), and ranges of tags reserved for future versions and for extensions that old decoders can skip. RFW blobs still decode.
+The format extends the RFW 2.0.0 binary format. It adds its own signatures with a version header, declaration flags (which carry `export`, see `craft_libraries_and_names`), tags for theme, media, symbol and event argument references (see `craft_text_format`), and ranges of tags reserved for future versions and for extensions that old decoders can skip. RFW blobs still decode.
 
 ---
 
@@ -82,8 +82,9 @@ A **value** MUST be a tag followed by the tag's payload. Where a value is allowe
 | `14` | `theme` reference (`themeRef`)               | a part list                                                                                                   |
 | `15` | `media` reference (`mediaRef`)               | a part list                                                                                                   |
 | `16` | symbol reference (`symbolRef`)               | the symbol (a string, qualified symbols included), then a part list                                           |
+| `17` | event argument reference (`eventRef`)        | a part list                                                                                                   |
 
-Tags `00`–`16` except `06` are the **core tags**. Tags `00`–`13` are RFW 2.0.0's, with the same payloads; `14`–`16` are Craft's.
+Tags `00`–`17` except `06` are the **core tags**. Tags `00`–`13` are RFW 2.0.0's, with the same payloads; `14`–`17` are Craft's.
 
 - Tag `10` MUST be accepted only as a switch case key, where it marks the default case and has no payload. Anywhere else it MUST be rejected with `unexpectedTag`.
 - A decoder MUST NOT validate a loop index; it is any int64.
@@ -105,9 +106,9 @@ The 256 tag values MUST be divided into ranges:
 
 | Tags      | Range            | In a blob of version 1 or higher             |
 | --------- | ---------------- | -------------------------------------------- |
-| `00`–`16` | core tags        | as in requirement 5 (`06` is never assigned) |
+| `00`–`17` | core tags        | as in requirement 5 (`06` is never assigned) |
 | `06`      | unassigned       | `unknownTag`                                 |
-| `17`–`7F` | future core tags | `unknownTag`                                 |
+| `18`–`7F` | future core tags | `unknownTag`                                 |
 | `80`–`EF` | extension tags   | skipped where a value is allowed             |
 | `F0`–`FF` | reserved         | `unknownTag`, never valid                    |
 
@@ -121,7 +122,7 @@ The 256 tag values MUST be divided into ranges:
 A blob with an RFW signature is version 0.
 
 - A version 0 blob MUST be decoded like a version 1 blob, except that library declarations have no flags field (and so are never exported) and extension tags are rejected.
-- A version 0 blob MAY use the Craft core tags `14`–`16`, which RFW 2.0.0 rejects: Craft encoders wrote them under the RFW signature before the version header existed.
+- A version 0 blob MAY use the Craft core tags `14`–`17`, which RFW 2.0.0 rejects: Craft encoders wrote `14`–`16` under the RFW signature before the version header existed.
 - A blob with an RFW signature that RFW 2.0.0 decodes MUST decode to the same library or value, with two differences from RFW 2.0.0's decoder: a repeated map key or switch case MUST be rejected with `duplicateKey` (requirements 4 and 5), where RFW keeps the later value; and a leading byte order mark MUST stay in its string (requirement 1), where RFW drops it.
 
 ### **9. Encoders**
@@ -139,7 +140,7 @@ An encoder MUST reject a library or value that holds a string with an unpaired s
 
 A decoder reads a blob from front to back and MUST stop at the first error, reporting its **kind** and the **offset** below. Once it has read the whole version header, or an RFW signature (version 0), it MUST also report the blob's version, and for `unknownTag` and `unexpectedTag` the tag. For `invalidHeader` and `unsupportedVersion` the reported version is the header's version field as read, even when it is invalid (0 for a header whose version is 0).
 
-This requirement, like the others, holds for blobs nested within the engine's limits; how a decoder treats deeper nesting is defined by the `craft_limits` feature (see the module blueprint).
+A blob beyond the engine's limits (its size, nesting depth, node count, string length or number of declarations) MUST fail with the error kind `limitExceeded` at the offset that the `craft_limits` feature specifies, also when it is otherwise valid.
 
 | Kind                 | When                                                                                       | Offset                                   |
 | -------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------- |
@@ -209,9 +210,9 @@ Compared with RFW 2.0.0:
 
 - **Signatures and versions.** RFW blobs have no version, so a decoder cannot tell a newer blob from a corrupt one. Craft blobs carry a version and the minimum version a decoder needs. A decoder reads anything whose minimum reader version it supports and rejects the rest up front with `unsupportedVersion`.
 - **Declaration flags.** The flags field carries `export`; new flags can be added without a new minimum reader version, because decoders ignore unknown bits.
-- **Craft tags.** `14`–`16` encode the references that `craft_text_format` adds.
+- **Craft tags.** `14`–`17` encode the references that `craft_text_format` adds.
 - **Extensions.** A later version can add a node kind in the extension range. Old decoders skip it as missing, so a template that uses it still loads and degrades where it is used, instead of failing as a whole.
-- **Errors.** Each error has a kind and an offset, which conformance cases pin (for blobs nested within the engine's limits, see `craft_limits`). Every length is checked before anything is allocated, and repeated keys are rejected instead of silently replacing earlier ones.
+- **Errors.** Each error has a kind and an offset, which conformance cases pin; `craft_limits` adds the kind `limitExceeded`. Every length is checked before anything is allocated, and repeated keys are rejected instead of silently replacing earlier ones.
 
 ---
 
@@ -235,6 +236,7 @@ The shared cases are in `conformance/craft/craft_binary_format.yaml`. Each case 
 - **Data values and data blobs**: a data file encoded; a widget call in a data blob is rejected; skipped extension values are left out of data maps and lists; an extension value as the root is rejected; an initial state leaves out a skipped extension value, and one whose entries are all skipped is empty.
 - **Tag ranges and extensions**: extension values at both ends of the range are skipped, as an argument (`80`) and as a list element (`EF`); a switch case keyed by an extension value is removed; the first and last future core tags and reserved tags are rejected; an extension value as a reference part and as a builder body is rejected.
 - **RFW blobs**: a library and a data value with the RFW signature; an extension tag in a version 0 blob is rejected; the minimal and all-nodes libraries as Craft wrote them under the RFW signature, including Craft tags, decode to their sources.
+- **Event argument references**: a library with one encodes with tag `17`; tag `17` decodes in a Craft blob (with a string and an integer part) and in an RFW blob; tag `17` in a data blob is rejected.
 - **Encoders**: a string with an unpaired surrogate is rejected; the minimal and the all-nodes library encode to their exact blobs; every encoder case of the other requirements pins exact bytes too.
 - **Errors**: a blob shorter than a signature; a truncated header; a string and a double that run past the end; trailing bytes after a library and after a data value; a negative length; a count beyond the end; invalid UTF-8; an extension payload beyond the end.
 - **Round trip**: an empty initial state decodes as none; every other encoder case round-trips.
@@ -245,7 +247,7 @@ In addition, the engine's tests include RFW 2.0.0's binary tests, adapted to run
 
 ## **Implementation Steps**
 
-1. Fork RFW's binary encoder and decoder and add the theme, media and symbol reference tags.
+1. Fork RFW's binary encoder and decoder and add the theme, media, symbol and event argument reference tags.
 2. Write and read the Craft signatures, the version header and the declaration flags; decode RFW signatures as version 0.
 3. Classify tags by range: skip extension values where values are allowed, and reject the rest.
 4. Report every error with its kind and offset; check lengths before allocating; reject repeated keys.

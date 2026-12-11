@@ -183,6 +183,50 @@ void main() {
     expect(find.text('2'), findsOneWidget);
   });
 
+  testWidgets('a field stores what is typed in local state', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness('''
+      import core;
+      widget root { q: "" } = Column(children: [
+        Text(text: concat(a: "q=", b: state.q)),
+        Field(onChanged: set state.q = event.value),
+      ]);
+    ''');
+    await tester.pumpWidget(h.view());
+    tester.widget<_Field>(find.byType(_Field)).onChanged!('abc');
+    await tester.pump();
+    expect(find.text('q=abc'), findsOneWidget);
+    expect(h.errors, isEmpty);
+  });
+
+  testWidgets('changes in one frame add up when the setter reads event', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness('''
+      import core;
+      widget root { n: 0, m: 0 } = Column(children: [
+        Text(text: concat(a: "n=", b: state.n)),
+        Text(text: concat(a: "m=", b: state.m)),
+        Field(onChanged: set state.n = add(a: state.n, b: event.value)),
+        Button(key: "inc", onPressed: set state.m = add(a: state.m, b: 1), child: Text(text: "+")),
+      ]);
+    ''');
+    await tester.pumpWidget(h.view());
+    final ValueChanged<Object?> onChanged = tester
+        .widget<_Field>(find.byType(_Field))
+        .onChanged!;
+    for (int i = 0; i < 3; i += 1) {
+      onChanged(1);
+      await tester.tap(find.byKey(const ValueKey<String>('inc')));
+    }
+    await tester.pump();
+    expect(find.text('n=3'), findsOneWidget);
+    // A setter that does not read event keeps the value computed when it
+    // was expanded, so taps before the next frame set it once.
+    expect(find.text('m=1'), findsOneWidget);
+  });
+
   testWidgets('events and host handlers go to the host', (
     WidgetTester tester,
   ) async {
@@ -423,6 +467,50 @@ void main() {
     expect(find.text('b2#${before + 1}'), findsOneWidget);
   });
 
+  testWidgets('a registration renders again, until the view is gone', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness('import core; widget root = Text(text: "v1");');
+    await tester.pumpWidget(h.view());
+    expect(find.text('v1'), findsOneWidget);
+    h.registry.setTemplateLibrary(
+      _main,
+      parseLibraryFile('import core; widget root = Text(text: "v2");'),
+    );
+    await tester.pump();
+    expect(find.text('v2'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    int notified = 0;
+    h.runtime.addListener(() => notified += 1);
+    h.registry.setTemplateLibrary(
+      _main,
+      parseLibraryFile('import core; widget root = Text(text: "v3");'),
+    );
+    expect(notified, 0, reason: 'the view no longer refreshes the runtime');
+  });
+
+  testWidgets('errors of an expansion replaced in the same frame are dropped', (
+    WidgetTester tester,
+  ) async {
+    final _Harness h = _Harness('''
+      import core;
+      widget root = switch media.width { "compact": Text(text: "phone") };
+    ''');
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(size: Size(1300, 1000)),
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(width: 400, height: 800, child: h.view()),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('phone'), findsOneWidget);
+    expect(h.errors, isEmpty, reason: 'the expansion for the window failed');
+  });
+
   testWidgets('errors are not reported once the view is gone', (
     WidgetTester tester,
   ) async {
@@ -522,5 +610,53 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('b')));
     await tester.pump();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a problem a primitive reports goes to onError once', (
+    WidgetTester tester,
+  ) async {
+    final PrimitiveWidgetLibrary reporting =
+        PrimitiveWidgetLibrary(<String, PrimitiveWidget>{
+          'Picky': PrimitiveWidget((
+            BuildContext context,
+            PrimitiveArguments args,
+          ) {
+            args.reportError('bad ${args['n']}');
+            return const SizedBox();
+          }),
+        });
+    final _Harness h = _Harness(
+      '''
+      import core;
+      widget root = Picky(n: data.n);
+    ''',
+      data: <String, Object?>{'n': 1},
+    );
+    h.registry.setPrimitiveLibrary(coreLibrary, reporting);
+    await tester.pumpWidget(
+      h.view(
+        libraries: <LibraryName, PrimitiveWidgetLibrary>{
+          coreLibrary: reporting,
+        },
+      ),
+    );
+    await tester.pump();
+    await tester.pumpWidget(
+      h.view(
+        libraries: <LibraryName, PrimitiveWidgetLibrary>{
+          coreLibrary: reporting,
+        },
+      ),
+    );
+    await tester.pump();
+    expect(h.errors, hasLength(1));
+    final PrimitiveArgumentError error =
+        h.errors.single as PrimitiveArgumentError;
+    expect(error.message, 'bad 1');
+    expect(error.node.path, isEmpty);
+    expect(
+      error.toString(),
+      'PrimitiveArgumentError(core::Picky at the root: bad 1)',
+    );
   });
 }

@@ -5,6 +5,7 @@
 // This file must not import `dart:ui`, directly or indirectly, as it is
 // intended to function even in pure Dart server or CLI environments.
 
+import '../limits.dart';
 import 'model.dart';
 
 /// Parse a Remote Flutter Widgets text data file.
@@ -166,8 +167,13 @@ import 'model.dart';
 ///  * [parseLibraryFile], which uses a superset of this format to decode
 ///    Remote Flutter Widgets text library files.
 ///  * [decodeDataBlob], which decodes the binary variant of this format.
-DynamicMap parseDataFile(String file) {
-  final parser = _Parser(_tokenize(file), null);
+///
+/// Throws a [ParserException] when the file is malformed or exceeds [limits]
+/// (by default [CraftLimits.defaults]; see the `craft_limits` blueprint).
+DynamicMap parseDataFile(String file, {CraftLimits? limits}) {
+  final CraftLimits checked = limits ?? CraftLimits.defaults;
+  _checkSourceSize(file, checked);
+  final parser = _Parser(_tokenize(file), null, checked);
   return parser.readDataFile();
 }
 
@@ -625,9 +631,79 @@ DynamicMap parseDataFile(String file) {
 ///  * [parseDataFile], which uses a subset of this format to decode
 ///    Remote Flutter Widgets text data files.
 ///  * [decodeLibraryBlob], which decodes the binary variant of this format.
-RemoteWidgetLibrary parseLibraryFile(String file, {Object? sourceIdentifier}) {
-  final parser = _Parser(_tokenize(file), sourceIdentifier);
+///
+/// Throws a [ParserException] when the file is malformed or exceeds [limits]
+/// (by default [CraftLimits.defaults]; see the `craft_limits` blueprint).
+RemoteWidgetLibrary parseLibraryFile(
+  String file, {
+  Object? sourceIdentifier,
+  CraftLimits? limits,
+}) {
+  final CraftLimits checked = limits ?? CraftLimits.defaults;
+  _checkSourceSize(file, checked);
+  final parser = _Parser(
+    _tokenize(file),
+    sourceIdentifier,
+    checked,
+    lineStarts: sourceIdentifier == null ? null : _lineStarts(file),
+  );
   return parser.readLibraryFile();
+}
+
+/// Rejects [file] when its UTF-8 form is longer than `maxSourceBytes`, at the
+/// line and column of the first character that does not fit.
+void _checkSourceSize(String file, CraftLimits limits) {
+  // A UTF-16 code unit never takes less than one byte in UTF-8.
+  if (file.length <= limits.maxSourceBytes &&
+      utf8Length(file) <= limits.maxSourceBytes) {
+    return;
+  }
+  var bytes = 0;
+  var line = 1;
+  var column = 0;
+  var previous = -1;
+  (int, int) position = (1, 0);
+  for (final int rune in file.runes) {
+    // The LF of a CR LF line break is at the position of its CR.
+    if (rune != 0x0A || previous != 0x0D) {
+      column += 1;
+      position = (line, column);
+      if (rune == 0x0A || rune == 0x0D) {
+        line += 1;
+        column = 0;
+      }
+    }
+    previous = rune;
+    bytes += rune < 0x80
+        ? 1
+        : rune < 0x800
+        ? 2
+        : rune < 0x10000
+        ? 3
+        : 4;
+    if (bytes > limits.maxSourceBytes) break;
+  }
+  throw ParserException(
+    'The source is longer than ${limits.maxSourceBytes} bytes',
+    position.$1,
+    position.$2,
+    limit: CraftLimit.maxSourceBytes,
+  );
+}
+
+/// The offset of the first character of each line of [file], in the
+/// characters (Unicode code points) that the tokenizer reads; CR LF, CR and LF
+/// each end a line.
+List<int> _lineStarts(String file) {
+  final List<int> characters = file.runes.toList();
+  final List<int> starts = <int>[0];
+  for (int i = 0; i < characters.length; i += 1) {
+    final int c = characters[i];
+    if (c == 0x0A || (c == 0x0D && characters.elementAtOrNull(i + 1) != 0x0A)) {
+      starts.add(i + 1);
+    }
+  }
+  return starts;
 }
 
 const Set<String> _reservedWords = <String>{
@@ -776,7 +852,7 @@ class ParserException implements Exception {
   ///
   /// The arguments must not be null. See [message] for details on
   /// the expected syntax of the error description.
-  const ParserException(this.message, this.line, this.column);
+  const ParserException(this.message, this.line, this.column, {this.limit});
 
   factory ParserException._fromToken(String message, _Token token) {
     return ParserException(message, token.line, token.column);
@@ -811,6 +887,10 @@ class ParserException implements Exception {
   /// This is measured in Unicode code points (runes), like the tokenizer, so a
   /// character outside the Basic Multilingual Plane counts as one column.
   final int column;
+
+  /// The limit that the source exceeds (see the `craft_limits` blueprint), or
+  /// null when it is malformed.
+  final CraftLimit? limit;
 
   @override
   String toString() => '$message at line $line column $column.';
@@ -876,10 +956,12 @@ Iterable<_Token> _tokenize(String file) sync* {
       current = -1;
     } else {
       current = characters[index];
-      if (current == 0x0A) {
+      if (current == 0x0D ||
+          (current == 0x0A && (index == 0 || characters[index - 1] != 0x0D))) {
+        // CR LF is one line break; its LF does not start another line.
         line += 1;
         column = 0;
-      } else {
+      } else if (current != 0x0A) {
         column += 1;
       }
     }
@@ -891,6 +973,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, start, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             start = index;
           case 0x28: // U+0028 LEFT PARENTHESIS character (()
@@ -1037,6 +1120,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(0, line, column, start, index - 1);
             buffer.clear();
@@ -1101,6 +1185,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
@@ -1174,6 +1259,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
@@ -1246,6 +1332,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
@@ -1351,6 +1438,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _DoubleToken(
               double.parse(String.fromCharCodes(buffer)),
@@ -1481,6 +1569,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _DoubleToken(
               double.parse(String.fromCharCodes(buffer)),
@@ -1585,6 +1674,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 16),
@@ -1655,6 +1745,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _SymbolToken(0x2E, line, column, start, index - 1);
             start = index;
@@ -1805,6 +1896,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, index - 1, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IdentifierToken(
               String.fromCharCodes(buffer),
@@ -1929,6 +2021,7 @@ Iterable<_Token> _tokenize(String file) sync* {
               column,
             );
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
             throw ParserException(
               'Unexpected end of line inside string',
               line,
@@ -2162,6 +2255,7 @@ Iterable<_Token> _tokenize(String file) sync* {
               column,
             );
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
             throw ParserException(
               'Unexpected end of line inside string',
               line,
@@ -2392,6 +2486,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, start, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             start = index;
             mode = _TokenizerMode.main;
@@ -2444,6 +2539,8 @@ Iterable<_Token> _tokenize(String file) sync* {
             yield _EofToken(line, column, start, index);
             return;
           case 0x0A: // U+000A LINE FEED (LF)
+          case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            start = index;
             mode = _TokenizerMode.main;
           default:
             // ignored, comment
@@ -2474,6 +2571,7 @@ Iterable<_Token> _tokenize(String file) sync* {
               column,
             );
           case 0x2F: // U+002F SOLIDUS character (/)
+            start = index;
             mode = _TokenizerMode.main;
           default:
             // ignored, comment
@@ -2490,8 +2588,65 @@ Iterable<_Token> _tokenize(String file) sync* {
 ///
 /// Test library files can be parsed by using [readLibraryFile].
 class _Parser {
-  _Parser(Iterable<_Token> source, this.sourceIdentifier)
-    : _source = _mergeQualifiers(source).iterator..moveNext();
+  _Parser(
+    Iterable<_Token> source,
+    this.sourceIdentifier,
+    this._limits, {
+    List<int>? lineStarts,
+  }) : _lineStarts = lineStarts,
+       _source = _mergeQualifiers(source).iterator..moveNext();
+
+  /// See [_lineStarts]; null when source locations are not tracked.
+  final List<int>? _lineStarts;
+
+  final CraftLimits _limits;
+
+  /// The depth of the node being read, which the `craft_limits` blueprint
+  /// defines on the library that parsing produces.
+  int _depth = 0;
+
+  /// The deepest node read since the start of the current `let` binding.
+  int _deepest = 0;
+
+  /// The nodes of the declaration or data file being read.
+  int _nodes = 0;
+
+  /// The depth and node count of each `let` binding's value.
+  final Map<String, (int, int)> _letShapes = <String, (int, int)>{};
+
+  Never _limitError(CraftLimit limit, String message, _Token token) =>
+      throw ParserException(message, token.line, token.column, limit: limit);
+
+  /// Counts [nodes] new nodes, the deepest at [depth], starting at [token].
+  void _account(_Token token, {required int depth, int nodes = 1}) {
+    if (depth > _limits.maxDepth) {
+      _limitError(
+        CraftLimit.maxDepth,
+        'Nested deeper than ${_limits.maxDepth}',
+        token,
+      );
+    }
+    _nodes += nodes;
+    if (_nodes > _limits.maxNodes) {
+      _limitError(
+        CraftLimit.maxNodes,
+        'More than ${_limits.maxNodes} nodes',
+        token,
+      );
+    }
+    if (depth > _deepest) {
+      _deepest = depth;
+    }
+  }
+
+  /// Reads one node with [read], one level deeper than the current one.
+  T _nested<T>(T Function() read, {_Token? token}) {
+    _depth += 1;
+    _account(token ?? _source.current, depth: _depth);
+    final T result = read();
+    _depth -= 1;
+    return result;
+  }
 
   /// Merges two adjacent `:` tokens into one `::` token, so the parser can
   /// tell `core::Button` from a `key: value` separator without lookahead.
@@ -2540,16 +2695,35 @@ class _Parser {
 
   SourceLocation? _getSourceLocation() {
     if (sourceIdentifier != null) {
-      return SourceLocation(sourceIdentifier!, _source.current.start);
+      return _location(_source.current.start);
     }
     return null;
   }
 
+  /// The location at [offset], with its line and column.
+  SourceLocation _location(int offset) {
+    final List<int> starts = _lineStarts!;
+    int low = 0;
+    int high = starts.length - 1;
+    while (low < high) {
+      final int middle = (low + high + 1) ~/ 2;
+      if (starts[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return SourceLocation(
+      sourceIdentifier!,
+      offset,
+      line: low + 1,
+      column: offset - starts[low] + 1,
+    );
+  }
+
   T _withSourceRange<T extends BlobNode>(T node, SourceLocation? start) {
     if (sourceIdentifier != null && start != null) {
-      node.associateSource(
-        SourceRange(start, SourceLocation(sourceIdentifier!, _previousEnd)),
-      );
+      node.associateSource(SourceRange(start, _location(_previousEnd)));
     }
     return node;
   }
@@ -2670,6 +2844,20 @@ class _Parser {
 
   final List<String> _loopIdentifiers = <String>[];
 
+  /// Whether a handler's payload is being read: a setter's value or the
+  /// arguments of `call` or `event`, where `event.<parts>` may be read.
+  bool _inPayload = false;
+
+  T _payload<T>(T Function() read) {
+    final bool outer = _inPayload;
+    _inPayload = true;
+    try {
+      return read();
+    } finally {
+      _inPayload = outer;
+    }
+  }
+
   /// The `let` bindings of the declaration being read, by name.
   final Map<String, Object> _letValues = <String, Object>{};
 
@@ -2681,41 +2869,7 @@ class _Parser {
     _expectSymbol(_SymbolToken.openBracket);
     while (!_foundSymbol(_SymbolToken.closeBracket)) {
       if (extended && _foundSymbol(_SymbolToken.tripleDot)) {
-        final SourceLocation? start = _getSourceLocation();
-        _advance();
-        if (_foundIdentifier('if')) {
-          _advance();
-          results.add(
-            _withSourceRange(
-              _readConditionalElement(widgetBuilderScope),
-              start,
-            ),
-          );
-          if (_foundSymbol(_SymbolToken.comma)) {
-            _advance();
-          } else if (!_foundSymbol(_SymbolToken.closeBracket)) {
-            throw ParserException._expected('comma', _source.current);
-          }
-          continue;
-        }
-        _expectIdentifier('for');
-        final _Token loopIdentifierToken = _source.current;
-        final String loopIdentifier = _readIdentifier();
-        _checkIsNotReservedWord(loopIdentifier, loopIdentifierToken);
-        _expectIdentifier('in');
-        final Object collection = _readValue(
-          widgetBuilderScope: widgetBuilderScope,
-          extended: true,
-        );
-        _expectSymbol(_SymbolToken.colon);
-        _loopIdentifiers.add(loopIdentifier);
-        final Object template = _readValue(
-          widgetBuilderScope: widgetBuilderScope,
-          extended: extended,
-        );
-        assert(_loopIdentifiers.last == loopIdentifier);
-        _loopIdentifiers.removeLast();
-        results.add(_withSourceRange(Loop(collection, template), start));
+        results.add(_readSpread(widgetBuilderScope));
       } else {
         final Object value = _readValue(
           widgetBuilderScope: widgetBuilderScope,
@@ -2733,23 +2887,65 @@ class _Parser {
     return results;
   }
 
+  /// Reads a `...for` or `...if` element, at the current depth plus one.
+  Loop _readSpread(List<String> widgetBuilderScope) {
+    final SourceLocation? start = _getSourceLocation();
+    final _Token dots = _source.current;
+    _expectSymbol(_SymbolToken.tripleDot);
+    if (_foundIdentifier('if')) {
+      _advance();
+      // The loop, its switch, the key `true`, `[true]`, `true` and `[]`.
+      _account(dots, depth: _depth + 4, nodes: 6);
+      return _withSourceRange(
+        _readConditionalElement(widgetBuilderScope),
+        start,
+      );
+    }
+    _expectIdentifier('for');
+    _depth += 1;
+    _account(dots, depth: _depth);
+    final _Token loopIdentifierToken = _source.current;
+    final String loopIdentifier = _readIdentifier();
+    _checkIsNotReservedWord(loopIdentifier, loopIdentifierToken);
+    _expectIdentifier('in');
+    final Object collection = _readValue(
+      widgetBuilderScope: widgetBuilderScope,
+      extended: true,
+    );
+    _expectSymbol(_SymbolToken.colon);
+    _loopIdentifiers.add(loopIdentifier);
+    final Object template = _readElement(widgetBuilderScope);
+    assert(_loopIdentifiers.last == loopIdentifier);
+    _loopIdentifiers.removeLast();
+    _depth -= 1;
+    return _withSourceRange(Loop(collection, template), start);
+  }
+
+  /// Reads the element of a `...for` or `...if`, the output of its loop at
+  /// the current depth: a value, or a nested `...for` or `...if`.
+  Object _readElement(List<String> widgetBuilderScope) =>
+      _foundSymbol(_SymbolToken.tripleDot)
+      ? _readSpread(widgetBuilderScope)
+      : _readValue(widgetBuilderScope: widgetBuilderScope, extended: true);
+
   /// Reads `cond: element` after `...if` as the loop
   /// `...for _ in switch cond { true: [true], default: [] }: element`, whose
   /// unnamed loop variable counts like any other in loop references.
   Loop _readConditionalElement(List<String> widgetBuilderScope) {
     final SourceLocation? conditionStart = _getSourceLocation();
+    // The condition is the input of the switch, the input of the loop.
+    _depth += 2;
     final Object condition = _readValue(
       widgetBuilderScope: widgetBuilderScope,
       extended: true,
     );
+    _depth -= 1;
     _expectSymbol(_SymbolToken.colon);
     // Not an identifier, so no reference can name it.
     const String hiddenLoopVariable = ' if';
     _loopIdentifiers.add(hiddenLoopVariable);
-    final Object element = _readValue(
-      widgetBuilderScope: widgetBuilderScope,
-      extended: true,
-    );
+    final Object element = _readElement(widgetBuilderScope);
+    _depth -= 1;
     _loopIdentifiers.removeLast();
     final Switch input = _withSourceRange(
       Switch(condition, <Object?, Object>{
@@ -2837,6 +3033,30 @@ class _Parser {
     bool nullOk = false,
     List<String> widgetBuilderScope = const <String>[],
   }) {
+    if (nullOk && _foundIdentifier('null')) {
+      // A null map value is dropped, so it is no node. `null.x` is rejected as
+      // in a list.
+      final _Token nullToken = _source.current;
+      _advance();
+      if (extended && _foundSymbol(_SymbolToken.dot)) {
+        throw ParserException._fromToken(
+          'null cannot be used as a symbol name',
+          nullToken,
+        );
+      }
+      return missing;
+    }
+    return _nested(
+      () =>
+          _readNode(extended: extended, widgetBuilderScope: widgetBuilderScope),
+    );
+  }
+
+  /// Reads the value that starts at the current token, counted as a node.
+  Object _readNode({
+    required bool extended,
+    List<String> widgetBuilderScope = const <String>[],
+  }) {
     if (_source.current is _SymbolToken) {
       switch ((_source.current as _SymbolToken).symbol) {
         case _SymbolToken.openBracket:
@@ -2863,7 +3083,14 @@ class _Parser {
       _advance();
       return result;
     } else if (_source.current is _StringToken) {
-      final Object result = (_source.current as _StringToken).value;
+      final String result = (_source.current as _StringToken).value;
+      if (utf8Length(result) > _limits.maxStringBytes) {
+        _limitError(
+          CraftLimit.maxStringBytes,
+          'A string longer than ${_limits.maxStringBytes} bytes',
+          _source.current,
+        );
+      }
       _advance();
       return result;
     } else if (_source.current is _IdentifierToken) {
@@ -2875,18 +3102,6 @@ class _Parser {
       if (identifier == 'false') {
         _advance();
         return false;
-      }
-      if (identifier == 'null' && nullOk) {
-        final _Token nullToken = _source.current;
-        _advance();
-        // `null.x` is rejected as in a list, not read as a dropped entry.
-        if (extended && _foundSymbol(_SymbolToken.dot)) {
-          throw ParserException._fromToken(
-            'null cannot be used as a symbol name',
-            nullToken,
-          );
-        }
-        return missing;
       }
       if (!extended) {
         throw ParserException._unexpected(_source.current);
@@ -2909,9 +3124,13 @@ class _Parser {
           widgetBuilderScope: widgetBuilderScope,
           extended: true,
         );
-        final DynamicMap arguments = _readMap(
-          widgetBuilderScope: widgetBuilderScope,
-          extended: true,
+        final DynamicMap arguments = _payload(
+          () => _nested(
+            () => _readMap(
+              widgetBuilderScope: widgetBuilderScope,
+              extended: true,
+            ),
+          ),
         );
         return _withSourceRange(
           ConstructorCall('call', <String, Object?>{
@@ -2923,11 +3142,29 @@ class _Parser {
       }
       if (identifier == 'event') {
         final SourceLocation? start = _getSourceLocation();
+        final _Token eventToken = _source.current;
         _advance();
+        if (_foundSymbol(_SymbolToken.dot)) {
+          if (!_inPayload) {
+            throw ParserException._fromToken(
+              'event.<parts> can only be read in the value of a setter or '
+              'the arguments of call or event, which are evaluated when the '
+              'handler fires',
+              eventToken,
+            );
+          }
+          return _withSourceRange(EventArgReference(_readParts()), start);
+        }
+        final String name = _readString();
         return _withSourceRange(
           EventHandler(
-            _readString(),
-            _readMap(widgetBuilderScope: widgetBuilderScope, extended: true),
+            name,
+            _payload(
+              () => _readMap(
+                widgetBuilderScope: widgetBuilderScope,
+                extended: true,
+              ),
+            ),
           ),
           start,
         );
@@ -2972,15 +3209,24 @@ class _Parser {
           innerStart,
         );
         _expectSymbol(_SymbolToken.equals);
-        final Object value = _readValue(
-          widgetBuilderScope: widgetBuilderScope,
-          extended: true,
+        final Object value = _payload(
+          () => _readValue(
+            widgetBuilderScope: widgetBuilderScope,
+            extended: true,
+          ),
         );
         return _withSourceRange(SetStateHandler(stateReference, value), start);
       }
       if (widgetBuilderScope.contains(identifier)) {
         final SourceLocation? start = _getSourceLocation();
         _advance();
+        if (!_foundSymbol(_SymbolToken.dot)) {
+          throw ParserException._fromToken(
+            'The builder argument $identifier must be read with parts, as in '
+            '$identifier.name; unlike a loop variable it cannot be used whole',
+            _source.current,
+          );
+        }
         return _withSourceRange(
           WidgetBuilderArgReference(identifier, _readParts()),
           start,
@@ -3027,6 +3273,7 @@ class _Parser {
           return _withSourceRange(SymbolReference(name, _readParts()), start);
         }
       }
+      _checkIsNotMisplacedLet(name, identifierToken);
       _expectSymbol(_SymbolToken.openParen);
       final DynamicMap arguments = _readMapBody(
         extended: true,
@@ -3121,7 +3368,9 @@ class _Parser {
     final SourceLocation? start = first == null
         ? _getSourceLocation()
         : firstLocation;
+    final _Token nameToken = first ?? _source.current;
     final String name = _readQualifiedName(first: first);
+    _checkIsNotMisplacedLet(name, nameToken);
     _expectSymbol(_SymbolToken.openParen);
     final DynamicMap arguments = _readMapBody(
       extended: true,
@@ -3139,9 +3388,10 @@ class _Parser {
     }
     _expectIdentifier('widget');
     final String name = _readIdentifier();
+    _nodes = 0;
     DynamicMap? initialState;
     if (_foundSymbol(_SymbolToken.openBrace)) {
-      initialState = _readMap(extended: false);
+      initialState = _nested(() => _readMap(extended: false));
     }
     _expectSymbol(_SymbolToken.equals);
     final BlobNode root;
@@ -3149,13 +3399,15 @@ class _Parser {
       root = call;
     } else if (_foundIdentifier('switch')) {
       final SourceLocation? switchStart = _getSourceLocation();
-      _advance();
-      root = _readSwitch(switchStart);
+      root = _nested(() {
+        _advance();
+        return _readSwitch(switchStart);
+      });
     } else if (_source.current case _IdentifierToken(
       :final String value,
     ) when _letValues.containsKey(value)) {
       final _Token useToken = _source.current;
-      final Object bound = _readLetUse();
+      final Object bound = _nested(_readLetUse);
       if (bound is! ConstructorCall && bound is! Switch) {
         throw ParserException._fromToken(
           'The root of a widget declaration must be a widget call or a switch',
@@ -3164,10 +3416,11 @@ class _Parser {
       }
       root = bound as BlobNode;
     } else {
-      root = _readConstructorCall();
+      root = _nested(_readConstructorCall);
     }
     _expectSymbol(_SymbolToken.semicolon);
     _letValues.clear();
+    _letShapes.clear();
     return _withSourceRange(
       WidgetDeclaration(name, initialState, root, exported: exported),
       start,
@@ -3183,11 +3436,27 @@ class _Parser {
       final SourceLocation? letLocation = _getSourceLocation();
       _advance();
       if (_source.current is! _IdentifierToken) {
-        return _readConstructorCall(first: let, firstLocation: letLocation);
+        return _nested(
+          () => _readConstructorCall(first: let, firstLocation: letLocation),
+          token: let,
+        );
       }
       _readLetBindings();
     }
     return null;
+  }
+
+  /// Rejects `let` followed by a name where it cannot start bindings (after
+  /// the bindings of a declaration, or inside a value), which would otherwise
+  /// fail as a call named `let` without "(".
+  void _checkIsNotMisplacedLet(String name, _Token token) {
+    if (name == 'let' && _source.current is _IdentifierToken) {
+      throw ParserException._fromToken(
+        'let can only start the body of a widget declaration, once, with its '
+        'bindings separated by commas: let a = 1, b = 2 in ...',
+        token,
+      );
+    }
   }
 
   /// Reads `a = <value>, b = <value> in` after `let` at the start of a
@@ -3210,14 +3479,26 @@ class _Parser {
         );
       }
       _expectSymbol(_SymbolToken.equals);
+      // A binding is checked as a value of its own where it is written; its
+      // nodes count in the declaration where it is used, once per use.
+      final int nodesBefore = _nodes;
+      _nodes = 0;
+      _deepest = 0;
       _letValues[name] = _readValue(extended: true);
+      _letShapes[name] = (_deepest, _nodes);
+      _nodes = nodesBefore;
     } while (_maybeReadSymbol(_SymbolToken.comma));
     _expectIdentifier('in');
   }
 
-  /// Reads a use of a `let` binding, which stands for the bound value itself.
+  /// Reads a use of a `let` binding, which stands for the bound value itself,
+  /// in place of the node that the caller has counted for the use.
   Object _readLetUse() {
-    final Object value = _letValues[_readIdentifier()]!;
+    final _Token token = _source.current;
+    final String name = _readIdentifier();
+    final (int depth, int nodes) = _letShapes[name]!;
+    _account(token, depth: _depth + depth - 1, nodes: nodes - 1);
+    final Object value = _letValues[name]!;
     if (_foundSymbol(_SymbolToken.dot) ||
         _foundSymbol(_SymbolToken.openParen) ||
         _foundSymbol(_SymbolToken.doubleColon)) {
@@ -3230,7 +3511,16 @@ class _Parser {
   }
 
   Iterable<WidgetDeclaration> _readWidgetDeclarations() sync* {
+    var count = 0;
     while (_foundIdentifier('widget') || _foundIdentifier('export')) {
+      count += 1;
+      if (count > _limits.maxDeclarations) {
+        _limitError(
+          CraftLimit.maxDeclarations,
+          'More than ${_limits.maxDeclarations} declarations',
+          _source.current,
+        );
+      }
       yield _readWidgetDeclaration();
     }
   }
@@ -3253,7 +3543,7 @@ class _Parser {
   }
 
   DynamicMap readDataFile() {
-    final DynamicMap result = _readMap(extended: false);
+    final DynamicMap result = _nested(() => _readMap(extended: false));
     _expectEof('end of file');
     return result;
   }

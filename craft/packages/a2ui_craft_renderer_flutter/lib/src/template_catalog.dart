@@ -23,7 +23,8 @@ import 'package:flutter/widgets.dart';
 import 'package:json_schema_builder/json_schema_builder.dart';
 
 /// Receives an error of the template component [componentId]: an
-/// `ExpansionError`, a `FireError` or a `MissingPrimitiveWidget`.
+/// `ExpansionError`, a `FireError`, a `MissingPrimitiveWidget` or a
+/// `PrimitiveArgumentError`.
 typedef TemplateErrorCallback = void Function(String componentId, Object error);
 
 /// An A2UI v1.0 catalog [id] whose components are the components that
@@ -32,9 +33,17 @@ typedef TemplateErrorCallback = void Function(String componentId, Object error);
 /// templates.
 ///
 /// Each component expands its template with the Flutter widgets of
-/// [primitives]. [functions] are what dynamic values and `@checks` on these
-/// components may call; the catalog is made from the registrations as they
-/// are now.
+/// [primitives], in a [CraftView] that takes its media context from [media]
+/// and builds the placeholder of a failed widget with [errorBuilder] (by
+/// default a small error box). [functions] are what dynamic values and
+/// `@checks` on these components may call.
+///
+/// The catalog's components and schemas are made from the registrations as
+/// they are now. Components on screen follow later registrations: when
+/// [registry] notifies a change, they render again, and a template whose
+/// library was registered again starts from its initial state. This holds
+/// while a component's property interface is unchanged: a property that a
+/// later registration adds reaches the template once the catalog is made again.
 CatalogImplementation templateCatalog({
   required String id,
   required TemplateRegistry registry,
@@ -42,6 +51,8 @@ CatalogImplementation templateCatalog({
   required Map<LibraryName, PrimitiveWidgetLibrary> primitives,
   List<FunctionImplementation> functions = const <FunctionImplementation>[],
   TemplateErrorCallback? onError,
+  MediaSource media = MediaSource.layout,
+  Widget Function(BuildContext context, ErrorNode node)? errorBuilder,
 }) => CatalogImplementation(
   id: id,
   protocolVersion: A2uiProtocolVersion.v1_0,
@@ -75,6 +86,8 @@ CatalogImplementation templateCatalog({
                 c.value,
                 primitives,
                 onError,
+                media,
+                errorBuilder,
               ),
               node: node,
               props: props,
@@ -93,6 +106,8 @@ class _Template {
     this.interface,
     this.primitives,
     this.onError,
+    this.media,
+    this.errorBuilder,
   );
 
   final TemplateRegistry registry;
@@ -101,16 +116,19 @@ class _Template {
   final TemplateInterface interface;
   final Map<LibraryName, PrimitiveWidgetLibrary> primitives;
   final TemplateErrorCallback? onError;
+  final MediaSource media;
+  final Widget Function(BuildContext context, ErrorNode node)? errorBuilder;
 
   /// The arguments that [props] give (requirement 5).
-  TemplateArgs args(ComponentProps props) => TemplateArgs.from(interface, {
-    for (final String name in interface.properties.keys)
-      if (_prop(props[name]) case final A2uiProp prop) name: prop,
-    if (interface.checkable) ...<String, Object?>{
-      'isValid': props['isValid'],
-      'validationErrors': props['validationErrors'],
-    },
-  });
+  TemplateArgs args(ComponentProps props) =>
+      TemplateArgs.from(interface, limits: registry.limits, {
+        for (final String name in interface.properties.keys)
+          if (_prop(props[name]) case final A2uiProp prop) name: prop,
+        if (interface.checkable) ...<String, Object?>{
+          'isValid': props['isValid'],
+          'validationErrors': props['validationErrors'],
+        },
+      });
 
   static A2uiProp? _prop(Object? value) => switch (value) {
     final WritableBinding<Object?> b => BoundValue(
@@ -173,8 +191,11 @@ class _TemplateComponentState extends State<_TemplateComponent> {
     if (changed) _runtime.args = next.args;
   }
 
-  static String _key(TemplateArgs args) =>
-      jsonEncode(canonicalExpansionValue(args.args));
+  static String _key(TemplateArgs args) => switch (args.beyondLimits) {
+    // The arguments may be too deep to encode; the runtime stops on them.
+    final CraftLimitException failure => 'beyond ${failure.limit.name}',
+    null => jsonEncode(canonicalExpansionValue(args.args)),
+  };
 
   void _onEvent(HostEvent event) {
     for (final A2uiEffect effect in _args.effects(event)) {
@@ -199,6 +220,8 @@ class _TemplateComponentState extends State<_TemplateComponent> {
     runtime: _runtime,
     libraries: widget.template.primitives,
     onEvent: _onEvent,
+    media: widget.template.media,
+    errorBuilder: widget.template.errorBuilder,
     onError: switch (widget.template.onError) {
       final TemplateErrorCallback onError => (Object error) => onError(
         widget.node.componentId,
@@ -206,11 +229,14 @@ class _TemplateComponentState extends State<_TemplateComponent> {
       ),
       null => null,
     },
-    hostWidgetBuilder: (BuildContext context, HostWidgetNode node) =>
-        switch (_args.widgets[node.id]) {
-          final ComponentNode<ComponentImplementation> child =>
-            widget.buildChild(child),
-          _ => const SizedBox.shrink(),
-        },
+    hostWidgetBuilder: _buildHostWidget,
   );
+
+  Widget _buildHostWidget(BuildContext context, HostWidgetNode node) =>
+      switch (_args.widgets[node.id]) {
+        final ComponentNode<ComponentImplementation> child => widget.buildChild(
+          child,
+        ),
+        _ => const SizedBox.shrink(),
+      };
 }

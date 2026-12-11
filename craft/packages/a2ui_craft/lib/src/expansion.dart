@@ -48,6 +48,19 @@ enum ExpansionErrorKind {
 
   /// A `set state` with no stateful template around it.
   noState,
+
+  /// Evaluation or expansion went deeper than `maxDepth`, a value is nested
+  /// deeper, or the host's input is (see the `craft_limits` blueprint).
+  depthExceeded,
+
+  /// A value holds a string longer than `maxStringBytes`.
+  stringTooLong,
+
+  /// The expansion took more than `maxSteps` evaluation steps.
+  stepsExceeded,
+
+  /// The expansion has more than `maxNodes` nodes.
+  nodesExceeded,
 }
 
 /// A primitive in an expansion: its fully qualified [name] and its arguments,
@@ -69,7 +82,7 @@ final class WidgetNode {
 /// The placeholder for a widget whose expansion failed.
 final class ErrorNode {
   /// Creates a placeholder at [path].
-  ErrorNode(this.kind, this.message, this.path);
+  ErrorNode(this.kind, this.message, this.path, {this.template, this.source});
 
   /// The kind of failure.
   final ExpansionErrorKind kind;
@@ -79,6 +92,14 @@ final class ErrorNode {
 
   /// Where the node is.
   final ExpansionPath path;
+
+  /// The declaration whose body holds the node that failed, or null when no
+  /// node failed (see the `craft_runtime` blueprint, requirement 12).
+  final FullyQualifiedWidgetName? template;
+
+  /// Where the node that failed is written, when its library was parsed with
+  /// a source identifier; its start has the line and column.
+  final SourceRange? source;
 }
 
 /// A [HostWidget] placed in an expansion; the adapter renders the host's
@@ -144,6 +165,18 @@ sealed class HandlerValue {
   const HandlerValue();
 }
 
+/// A handler's payload that reads `event.<parts>`: it is evaluated when the
+/// handler fires, with the event's arguments (see the `craft_runtime`
+/// blueprint, requirement 14).
+final class FireTimeValue {
+  /// Creates a payload; [closure] is opaque to everything but the runtime
+  /// that created it.
+  const FireTimeValue(this.closure);
+
+  /// The payload and the scope it was written in.
+  final Object closure;
+}
+
 /// `event N {...}`: emits the event [name] to the host.
 final class EventValue extends HandlerValue {
   /// Creates an event handler.
@@ -152,8 +185,9 @@ final class EventValue extends HandlerValue {
   /// The event's name.
   final String name;
 
-  /// The event's own arguments.
-  final Map<String, Object> arguments;
+  /// The event's own arguments: a map of values, or a [FireTimeValue] that
+  /// gives one.
+  final Object arguments;
 }
 
 /// `set state.p = v`: sets the state of [owner] at [parts] to [value].
@@ -167,7 +201,8 @@ final class SetStateValue extends HandlerValue {
   /// The path into the state.
   final List<Object> parts;
 
-  /// The value, computed when the handler was expanded.
+  /// The value, computed when the handler was expanded, or a
+  /// [FireTimeValue].
   final Object value;
 }
 
@@ -179,8 +214,9 @@ final class HandlerCallValue extends HandlerValue {
   /// The handler applied.
   final Object handler;
 
-  /// The arguments, which win over the event's.
-  final Map<String, Object> arguments;
+  /// The arguments, which win over the event's: a map of values, or a
+  /// [FireTimeValue] that gives one.
+  final Object arguments;
 }
 
 /// A handler that the host passes in a template's arguments, identified by
@@ -245,15 +281,45 @@ final class ExpansionError {
   /// Where the placeholder is.
   ExpansionPath get path => node.path;
 
+  /// See [ErrorNode.template].
+  FullyQualifiedWidgetName? get template => node.template;
+
+  /// See [ErrorNode.source].
+  SourceRange? get source => node.source;
+
+  /// The template and position of the failure, as in
+  /// `main::Card, line 3 column 5 of main.craft`, or null when unknown.
+  String? get location {
+    final FullyQualifiedWidgetName? template = this.template;
+    if (template == null) return null;
+    final SourceLocation? start = source?.start;
+    return switch (start) {
+      SourceLocation(:final int line, :final int column) =>
+        '${widgetNameString(template)}, line $line column $column of '
+            '${start.source}',
+      _ => widgetNameString(template),
+    };
+  }
+
   @override
-  String toString() =>
-      'ExpansionError(${kind.name} at ${path.join('.')}): ${node.message}';
+  String toString() {
+    final String? location = this.location;
+    final String at = path.isEmpty ? 'the root' : path.join('.');
+    return 'ExpansionError(${kind.name} at $at'
+        '${location == null ? '' : ' in $location'}): ${node.message}';
+  }
 }
 
 /// The result of expanding a template, or a builder's output.
 final class Expansion {
-  /// Creates an expansion.
-  const Expansion(this.root, this.states, this.errors);
+  /// Creates an expansion that counted [steps] and [nodes].
+  const Expansion(
+    this.root,
+    this.states,
+    this.errors, {
+    this.steps = 0,
+    this.nodes = 0,
+  });
 
   /// The root node: a [WidgetNode], a [HostWidgetNode] or an [ErrorNode].
   final Object root;
@@ -263,6 +329,12 @@ final class Expansion {
 
   /// The errors, one per [ErrorNode], in document order.
   final List<ExpansionError> errors;
+
+  /// The evaluation steps and the nodes that the expansion counted against
+  /// its budget, up to the limit that stopped it if one did (see the
+  /// `craft_limits` blueprint, requirement 8).
+  final int steps;
+  final int nodes;
 
   /// The canonical JSON form (see the `craft_runtime` blueprint, requirement
   /// 2).
@@ -302,7 +374,7 @@ Object? canonicalExpansionValue(Object value) => switch (value) {
   EventValue() => <String, Object?>{
     r'$': 'event',
     'name': value.name,
-    'args': canonicalValue(value.arguments),
+    'args': _canonicalPayload(value.arguments),
   },
   SetStateValue() => <String, Object?>{
     r'$': 'setState',
@@ -311,12 +383,12 @@ Object? canonicalExpansionValue(Object value) => switch (value) {
       'widget': widgetNameString(value.owner.widget),
     },
     'parts': value.parts,
-    'value': canonicalValue(value.value),
+    'value': _canonicalPayload(value.value),
   },
   HandlerCallValue() => <String, Object?>{
     r'$': 'call',
     'handler': canonicalExpansionValue(value.handler),
-    'args': canonicalValue(value.arguments),
+    'args': _canonicalPayload(value.arguments),
   },
   HostHandler() => <String, Object?>{r'$': 'hostHandler', 'id': value.id},
   List<Object>() => <Object?>[
@@ -328,3 +400,7 @@ Object? canonicalExpansionValue(Object value) => switch (value) {
   },
   _ => canonicalValue(value),
 };
+
+Object? _canonicalPayload(Object payload) => payload is FireTimeValue
+    ? const <String, Object?>{r'$': 'fireTime'}
+    : canonicalValue(payload);

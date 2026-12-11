@@ -14,7 +14,17 @@ Craft's language and binary format started as a fork of
 ## Status
 
 Experimental. The language, formats and APIs will change. Flutter comes first;
-web follows.
+web follows. [`docs/status.md`](docs/status.md) lists what the developer
+preview has and its known limitations.
+
+## Getting started
+
+- [`docs/getting-started.md`](docs/getting-started.md): add Craft to a Flutter
+  app, write a first template and render it on an A2UI surface.
+- [`docs/language.md`](docs/language.md): the template language, for authors.
+- [`examples/flutter_app/`](examples/flutter_app/): an app with a flight
+  status card, a settings page and a form with cross-field rules, driven by a
+  scripted agent, with end-to-end tests.
 
 ## Layout
 
@@ -22,9 +32,11 @@ This directory is being populated in a series of pull requests:
 
 | Path               | Contents                                                                         |
 | ------------------ | -------------------------------------------------------------------------------- |
-| `blueprints/`      | What the engine must do, one blueprint per feature, in A2UI's blueprint format   |
+| `blueprints/`      | What Craft must do, one blueprint per feature, in A2UI's blueprint format        |
 | `conformance/`     | Shared test cases for each feature, which every engine implementation must pass  |
-| `packages/`        | The Craft engine, building blocks, Flutter adapter and A2UI integration          |
+| `docs/`            | Guides for app developers and template authors                                   |
+| `examples/`        | Example apps that use Craft, with end-to-end tests                               |
+| `packages/`        | The engine, its Flutter adapter, A2UI integration and Flutter building blocks    |
 | `third_party/rfw/` | Remote Flutter Widgets 2.0.0, unmodified, as the starting point                  |
 | `tool/`            | Scripts, such as `diff_rfw.sh`, which shows how the engine's fork of RFW differs |
 

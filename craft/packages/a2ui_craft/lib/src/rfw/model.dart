@@ -34,8 +34,8 @@ class SourceLocation implements Comparable<SourceLocation> {
   /// Create a [SourceLocation] object.
   ///
   /// The [source] and [offset] properties are initialized from the
-  /// given arguments.
-  const SourceLocation(this.source, this.offset);
+  /// given arguments, and so are [line] and [column] when known.
+  const SourceLocation(this.source, this.offset, {this.line, this.column});
 
   /// An object that identifies the file or other origin of the source.
   ///
@@ -45,6 +45,15 @@ class SourceLocation implements Comparable<SourceLocation> {
 
   /// The offset of the given source location, in UTF-16 code units.
   final int offset;
+
+  /// The 1-based line of the location, as the `craft_text_format` blueprint
+  /// counts lines (requirement 6), or null when unknown. Derived from
+  /// [offset], so it takes no part in comparisons or equality.
+  final int? line;
+
+  /// The 1-based column of the location in its [line], counting Unicode
+  /// code points, or null when unknown.
+  final int? column;
 
   @override
   int compareTo(SourceLocation other) {
@@ -589,6 +598,20 @@ class MediaReference extends Reference {
 
   @override
   String toString() => 'media.${parts.join(".")}';
+}
+
+/// Reference to the arguments of the event that fires a handler:
+/// `event.value` has the parts `["value"]`. It is read only in a handler's
+/// payload, which is then evaluated when the handler fires (see the
+/// `craft_runtime` blueprint).
+class EventArgReference extends Reference {
+  /// Wraps the given [parts] as an [EventArgReference].
+  ///
+  /// The [parts] must not be mutated after the object is created.
+  const EventArgReference(super.parts);
+
+  @override
+  String toString() => 'event.${parts.join(".")}';
 }
 
 /// Reference to the static metadata that the host registered for a named
