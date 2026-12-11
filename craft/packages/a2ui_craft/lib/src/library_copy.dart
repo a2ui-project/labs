@@ -29,6 +29,10 @@ import 'rfw/model.dart';
 RemoteWidgetLibrary frozenLibraryCopy(RemoteWidgetLibrary library) =>
     _Copier().library(library);
 
+/// A copy of [name] whose parts can't be changed.
+LibraryName frozenLibraryName(LibraryName name) =>
+    LibraryName(List<String>.unmodifiable(name.parts));
+
 class _Copier {
   final Map<Object, Object> _copies = Map<Object, Object>.identity();
 
@@ -36,7 +40,7 @@ class _Copier {
       RemoteWidgetLibrary(
         List<Import>.unmodifiable(<Import>[
           for (final Import import in library.imports)
-            Import(import.name)..propagateSource(import),
+            _import(import)..propagateSource(import),
         ]),
         List<WidgetDeclaration>.unmodifiable(<WidgetDeclaration>[
           for (final WidgetDeclaration d in library.widgets)
@@ -48,6 +52,8 @@ class _Copier {
             )..propagateSource(d),
         ]),
       );
+
+  Import _import(Import import) => Import(frozenLibraryName(import.name));
 
   /// The copy of [original], made by [copy] the first time.
   T _once<T extends Object>(T original, T Function() copy) =>
@@ -121,7 +127,7 @@ class _Copier {
         _node(node.stateReference),
         _value(node.value)!,
       ),
-      Import() => Import(node.name),
+      Import() => _import(node),
       _ => throw ArgumentError.value(node, 'node', 'is not a library node'),
     };
     return copy..propagateSource(node);

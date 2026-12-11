@@ -124,6 +124,7 @@ class TemplateRegistry {
     LibraryDependencies dependencies = const LibraryDependencies(),
   }) {
     checkLibraryLimits(library, limits);
+    name = frozenLibraryName(name);
     final LibraryDependencies copy = dependencies.checkedCopy(name, library);
     _libraries[name] = frozenLibraryCopy(library);
     _dependencies[name] = copy;
@@ -134,7 +135,8 @@ class TemplateRegistry {
   /// The template library registered as [name]: a new copy of the
   /// registry's, which can't be changed either, so that not even
   /// [BlobNode.associateSource] on its nodes moves the positions the registry
-  /// reports; null when no template library is registered as [name].
+  /// reports; null when no template library is registered as [name]. Each
+  /// call copies the whole library.
   RemoteWidgetLibrary? templateLibrary(LibraryName name) =>
       switch (_libraries[name]) {
         final RemoteWidgetLibrary library => frozenLibraryCopy(library),
@@ -156,6 +158,7 @@ class TemplateRegistry {
   /// metadata is not a value (see [toValue]).
   void setPrimitiveLibrary(LibraryName name, PrimitiveLibrary library) {
     final _PrimitiveSnapshot snapshot = _PrimitiveSnapshot.of(library);
+    name = frozenLibraryName(name);
     _libraries[name] = snapshot;
     _dependencies.remove(name);
     _bumpGeneration(name);
