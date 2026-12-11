@@ -2,6 +2,8 @@
 
 Typeahead is a standalone [A2UI](https://a2ui.org/) v1.0 sample that assembles an interactive meeting card at typing speed using small decision models. As you type or speak, a FastAPI backend asks structured questions through `a2ui-agent-experimental`. It then streams incremental A2UI wire messages to a Lit web client.
 
+![Typeahead demo showing incremental meeting card assembly, server-side agenda validation, plain-text abstention, and A2UI Express fallback](assets/demo.gif)
+
 A live trace panel beside the card displays every decision the model makes, its calibrated probability, and the batch latency. The demo starts with a clearly labeled keyword-rule stand-in (`RuleStandIn`) for keyless local runs. You can swap in a real decision model with one environment variable.
 
 ## Architecture
@@ -152,3 +154,14 @@ DECISION_BACKEND=jev uv run python scripts/benchmark.py --repeats 3
 DECISION_BACKEND=jev EXTRACTOR_BACKEND=gliner2 uv run python scripts/benchmark.py --repeats 2
 uv run python scripts/report_latency.py
 ```
+
+## Regenerating the demo GIF
+
+With the server running on `http://127.0.0.1:8010` and `ffmpeg` on `PATH`, re-record [`assets/demo.gif`](assets/demo.gif) using [`scripts/record_demo.py`](scripts/record_demo.py):
+
+```bash
+uv run --no-project --with 'playwright>=1.50,<2' playwright install chromium
+uv run scripts/record_demo.py
+```
+
+By default, the script records incremental meeting card assembly, off-topic and on-topic agenda validation, plain-text abstention, and catalog pruning. When `GEMINI_API_KEY` is configured on the server (`/api/health` reports `fallbackAvailable: true`), it also waits for the live A2UI Express fallback card. Pass `--mp4 demo.mp4` to keep the H.264 video encode, `--fallback skip` to omit the fallback beat, or `--channel chrome` to reuse a local Chrome installation.
