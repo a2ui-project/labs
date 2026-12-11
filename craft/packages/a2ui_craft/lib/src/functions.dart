@@ -137,10 +137,6 @@ class FunctionRegistry {
 bool isNumber(Object? value) =>
     value is int || (value is double && !value.isNaN);
 
-/// Converts [value] into a value of the language, recursively: null becomes
-/// [missing], lists and maps are copied. Throws a [FormatException] if
-/// [value] contains anything else than booleans, numbers, strings, lists,
-/// maps whose keys are all strings, null and [missing].
 /// [map], whose keys are strings, as a value map ([NameMap]) of [convert] of
 /// each value.
 Map<String, Object> stringKeyedValue(
@@ -155,6 +151,10 @@ Map<String, Object> stringKeyedValue(
   return result;
 }
 
+/// Converts [value] into a value of the language, recursively: null becomes
+/// [missing], lists and maps are copied. Throws a [FormatException] if
+/// [value] contains anything else than booleans, numbers, strings, lists,
+/// maps whose keys are all strings, null and [missing].
 Object toValue(Object? value) => switch (value) {
   null || Missing() => missing,
   bool() || int() || double() || String() => value,
@@ -190,13 +190,15 @@ bool valueEquals(Object a, Object b) {
       isStringKeyed(a) &&
       isStringKeyed(b)) {
     if (a.length != b.length) return false;
-    for (final MapEntry<Object?, Object?> entry in a.entries) {
-      if (!b.containsKey(entry.key) ||
-          !valueEquals(entry.value ?? missing, b[entry.key] ?? missing)) {
-        return false;
-      }
-    }
-    return true;
+    return everyWithHash(
+      a,
+      (Object? key, Object? value, int hash) =>
+          containsWithHash(b, key, hash) &&
+          valueEquals(
+            value ?? missing,
+            lookupWithHash<Object?>(b, key, hash) ?? missing,
+          ),
+    );
   }
   return (a is bool || a is String || a is Missing) && a == b;
 }

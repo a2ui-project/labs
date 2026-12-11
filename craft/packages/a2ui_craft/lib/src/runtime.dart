@@ -391,7 +391,11 @@ class CraftRuntime {
       root = pass.guard(path, () {
         final Object output = pass.eval(
           closure.node.widget,
-          closure.env.withBuilderArgument(closure.node.argumentName, value),
+          closure.env.withBuilderArgument(
+            closure.node.argumentName,
+            _builderArgumentHash(closure.node, closure.node.argumentName),
+            value,
+          ),
         );
         return pass.deeper(
           () => switch (output) {
@@ -464,6 +468,13 @@ class CraftRuntime {
 
   /// The key each instance is kept under in [_instances].
   final Expando<PathKey> _instanceKeys = Expando<PathKey>();
+
+  /// The [nameHash] of [name], the builder argument that [node] declares or
+  /// reads, hashed once for this runtime rather than at each read.
+  int _builderArgumentHash(BlobNode node, String name) =>
+      _builderArgumentHashes[node] ??= nameHash(name);
+
+  final Expando<int> _builderArgumentHashes = Expando<int>();
 
   StateInstance _instance(
     PathKey key,
@@ -1010,9 +1021,11 @@ class Env {
 
   Env withLoop(Object item) => _copy(loops: <Object>[...loops, item]);
 
-  Env withBuilderArgument(String name, Object value) => _copy(
+  /// With the builder argument [name], whose [nameHash] is [hash], set to
+  /// [value].
+  Env withBuilderArgument(String name, int hash, Object value) => _copy(
     builderArguments: NameMap<String, Object>.of(builderArguments)
-      ..[name] = value,
+      ..putWithHash(name, hash, value),
   );
 }
 
@@ -1469,7 +1482,11 @@ class Pass {
               'loop${node.loop} has no enclosing loop.',
             ),
     WidgetBuilderArgReference() => readPath(
-      env.builderArguments[node.argumentName] ??
+      lookupWithHash(
+            env.builderArguments,
+            node.argumentName,
+            runtime._builderArgumentHash(node, node.argumentName),
+          ) ??
           (throw Failure(
             ExpansionErrorKind.invalidValue,
             '${truncated(node.argumentName)} is not the argument of an '
@@ -1551,15 +1568,14 @@ class Pass {
     for (final Reference r in references) {
       switch (r) {
         case ArgsReference():
-          for (final MapEntry<String, Argument> argument
-              in env.arguments.entries) {
-            if (r.parts.isNotEmpty && r.parts.first != argument.key) continue;
+          eachWithHash(env.arguments, (String key, Argument a, int hash) {
+            if (r.parts.isNotEmpty && r.parts.first != key) return;
             try {
-              readArgument(env.arguments, argument.key, argument.value);
+              readArgument(env.arguments, key, hash, a);
             } on Failure {
               // Kept by the argument, and thrown again when a firing reads it.
             }
-          }
+          });
         case DataReference():
           observeData(r.parts);
         case MediaReference():
@@ -1624,14 +1640,20 @@ class Pass {
     if (parts.isEmpty) {
       final NameMap<String, Object> all = NameMap<String, Object>();
       eachWithHash(env.arguments, (String key, Argument a, int hash) {
-        all.putWithHash(key, hash, readArgument(env.arguments, key, a));
+        all.putWithHash(key, hash, readArgument(env.arguments, key, hash, a));
       });
       return all;
     }
     final Object name = parts.first;
-    final Argument? argument = env.arguments[name];
-    if (argument == null || name is! String) return missing;
-    return readPath(readArgument(env.arguments, name, argument), parts, 1);
+    if (name is! String) return missing;
+    final int hash = partHashes(parts)[0];
+    final Argument? argument = lookupWithHash(env.arguments, name, hash);
+    if (argument == null) return missing;
+    return readPath(
+      readArgument(env.arguments, name, hash, argument),
+      parts,
+      1,
+    );
   }
 
   /// The value at [parts] (from [from] on) under [root]; it stops at the

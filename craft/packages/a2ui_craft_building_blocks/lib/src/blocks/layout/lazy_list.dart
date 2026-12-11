@@ -63,7 +63,8 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
               scrollDirection: direction,
               itemCount: items.length,
               findChildIndexCallback: (Key key) => switch (key) {
-                _ItemKey(:final Object id) => indexes[id],
+                _ItemKey(:final Object id, :final int hash) =>
+                  indexes.getWithHash(id, hash),
                 _ => null,
               },
               itemBuilder: (BuildContext context, int index) => Padding(

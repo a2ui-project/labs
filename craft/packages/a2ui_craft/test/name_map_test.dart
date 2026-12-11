@@ -84,4 +84,23 @@ void main() {
     expect(map[1], 2);
     expect(map[null], 3);
   });
+
+  test('hashed lookups agree on name maps and plain maps', () {
+    final Map<String, int> plain = <String, int>{'a': 1, 'b': 2};
+    final NameMap<String, int> named = NameMap<String, int>.of(plain);
+    for (final Map<String, int> map in <Map<String, int>>[plain, named]) {
+      expect(containsWithHash(map, 'a', keyHash('a')), isTrue);
+      expect(containsWithHash(map, 'c', keyHash('c')), isFalse);
+      final List<String> seen = <String>[];
+      expect(
+        everyWithHash(map, (String k, int v, int hash) {
+          seen.add(k);
+          return hash == keyHash(k) && v < 2;
+        }),
+        isFalse,
+      );
+      expect(seen, <String>['a', 'b']);
+      expect(everyWithHash(map, (String k, int v, int hash) => v > 0), isTrue);
+    }
+  });
 }

@@ -29,7 +29,7 @@ export 'src/canonical_json.dart';
 export 'src/dependencies.dart';
 export 'src/evaluator.dart' hide checkCallArguments;
 export 'src/expansion.dart';
-export 'src/functions.dart';
+export 'src/functions.dart' hide stringKeyedValue;
 export 'src/limits.dart' hide truncated;
 export 'src/media_context.dart';
 export 'src/name_resolution.dart';

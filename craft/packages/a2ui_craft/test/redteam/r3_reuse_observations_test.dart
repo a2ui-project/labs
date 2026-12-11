@@ -53,4 +53,61 @@ widget Root = Column(children: [...for i in ${itemsOf(20000)}: T(x: data.items)]
     runtime.data = data();
     within(1000, runtime.expand);
   });
+
+  test('reusing frames that observe a map with a long key', () {
+    final String longKey = 'k' * 65000;
+    final CraftRuntime runtime = runtimeOf(
+      '''
+import core;
+widget Item = Column(x: data.m);
+widget Root = Column(children: [...for i in ${itemsOf(15000)}: Item()]);
+''',
+      data: <String, Object>{
+        'm': <String, Object>{longKey: 1},
+      },
+    );
+    expect(runtime.expand().errors, isEmpty);
+    runtime.data = <String, Object>{
+      'm': <String, Object>{longKey: 1},
+    };
+    expect(within(300, runtime.expand).errors, isEmpty);
+  });
+
+  test('reusing frames that read an argument of a long name', () {
+    final String longName = 'n' * 65000;
+    final CraftRuntime runtime = runtimeOf(
+      '''
+import core;
+widget Item = Text(text: args.$longName);
+widget Mid = Column(children: [
+  Text(text: data.x),
+  ...for i in ${itemsOf(15000)}: Item($longName: "ok"),
+]);
+widget Root = Mid();
+''',
+      data: <String, Object>{'x': 'a'},
+    );
+    expect(runtime.expand().errors, isEmpty);
+    runtime.data = <String, Object>{'x': 'b'};
+    expect(within(450, runtime.expand).errors, isEmpty);
+  });
+
+  test('reusing handlers that read a long argument name at fire time', () {
+    final String longName = 'n' * 65000;
+    final CraftRuntime runtime = runtimeOf(
+      '''
+import core;
+widget Item = Button(onPressed: args.h);
+widget Mid = Column(children: [
+  Text(text: data.x),
+  ...for i in ${itemsOf(15000)}: Item(h: event "e" {a: args.$longName, b: event.x}),
+]);
+widget Root = Mid($longName: "ok");
+''',
+      data: <String, Object>{'x': 'a'},
+    );
+    expect(runtime.expand().errors, isEmpty);
+    runtime.data = <String, Object>{'x': 'b'};
+    expect(within(1000, runtime.expand).errors, isEmpty);
+  });
 }

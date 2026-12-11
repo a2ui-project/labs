@@ -308,6 +308,30 @@ void eachWithHash<K, V>(
   }
 }
 
+/// Whether [test] holds for every key of [map], its value and its [keyHash],
+/// stopping at the first that fails and hashing nothing again when [map] is
+/// a [NameMap].
+bool everyWithHash<K, V>(
+  Map<K, V> map,
+  bool Function(K key, V value, int hash) test,
+) {
+  if (map is NameMap<K, V>) {
+    for (int i = 0; i < map._keys.length; i += 1) {
+      if (!test(map._keys[i], map._values[i], map._hashes[i])) return false;
+    }
+    return true;
+  }
+  return map.entries.every(
+    (MapEntry<K, V> e) => test(e.key, e.value, keyHash(e.key)),
+  );
+}
+
+/// Whether [map] has [key], whose [keyHash] is [hash].
+bool containsWithHash(Map<Object?, Object?> map, Object? key, int hash) =>
+    map is NameMap<Object?, Object?>
+    ? map.indexOf(key, hash) >= 0
+    : map.containsKey(key);
+
 /// [map]'s value for [key], whose [keyHash] is [hash].
 V? lookupWithHash<V>(Map<Object?, V> map, Object? key, int hash) =>
     map is NameMap<Object?, V> ? map.getWithHash(key, hash) : map[key];

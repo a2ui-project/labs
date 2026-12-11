@@ -282,9 +282,12 @@ final class Meter {
 
 /// A read of an argument from outside a frame, at a depth.
 class ArgumentRead {
-  ArgumentRead(this.name, this.depth, this.outcome);
+  ArgumentRead(this.name, this.hash, this.depth, this.outcome);
 
   final String name;
+
+  /// The [keyHash] of [name].
+  final int hash;
   final int depth;
 
   /// Its value, or the [Failure] that reading it threw.
@@ -526,12 +529,16 @@ extension Reusing on Pass {
     final int outer = depth;
     try {
       for (final ArgumentRead read in frame.reads) {
-        final Argument? argument = arguments[read.name];
+        final Argument? argument = lookupWithHash(
+          arguments,
+          read.name,
+          read.hash,
+        );
         if (argument == null || !comparisons.take()) return null;
         depth = read.depth;
         Object outcome;
         try {
-          outcome = readArgument(arguments, read.name, argument);
+          outcome = readArgument(arguments, read.name, read.hash, argument);
         } on Failure catch (failure) {
           outcome = failure;
         }
@@ -564,6 +571,7 @@ extension Reusing on Pass {
   Object readArgument(
     Map<String, Argument> arguments,
     String name,
+    int hash,
     Argument argument,
   ) {
     if (frames.isEmpty) return argument.read(this);
@@ -587,7 +595,7 @@ extension Reusing on Pass {
       if (frame.start > outer) continue;
       frame._externalSteps += stepCount - before;
       if (identical(arguments, _outside(frame.thunk))) {
-        frame.addRead(ArgumentRead(name, at, failure ?? value!));
+        frame.addRead(ArgumentRead(name, hash, at, failure ?? value!));
       } else {
         // Only a widget call made outside the frame reads another scope's
         // arguments, and the frame read it in an argument that is never the
@@ -760,8 +768,10 @@ bool _same(Meter m, Object? a, Object? b) {
       return true;
     case Map<String, Object?>():
       if (b is! Map<String, Object?> || !_sameKeys(m, a, b)) return false;
-      for (final MapEntry<String, Object?> e in a.entries) {
-        if (!_same(m, e.value, b[e.key])) return false;
+      // The keys are the same, in the same order: no lookup hashes them.
+      final Iterator<Object?> other = b.values.iterator;
+      for (final Object? value in a.values) {
+        if (!other.moveNext() || !_same(m, value, other.current)) return false;
       }
       return true;
     case HostHandler() || HostWidget():
@@ -810,11 +820,17 @@ bool _sameDeferred(Meter m, Deferred a, Deferred b) {
   for (final Reference reference in a.references) {
     if (!m.take()) return false;
     final bool same = switch (reference) {
-      ArgsReference(:final List<Object> parts) => x.arguments.entries.every(
-        (MapEntry<String, Argument> e) =>
+      ArgsReference(:final List<Object> parts) => everyWithHash(
+        x.arguments,
+        (String key, Argument argument, int hash) =>
             m.take() &&
-            ((parts.isNotEmpty && parts.first != e.key) ||
-                _same(m, e.value.outcome, y.arguments[e.key]!.outcome)),
+            ((parts.isNotEmpty &&
+                    (partHashes(parts)[0] != hash || parts.first != key)) ||
+                _same(
+                  m,
+                  argument.outcome,
+                  lookupWithHash(y.arguments, key, hash)!.outcome,
+                )),
       ),
       DataReference(:final List<Object> parts) => _same(
         m,

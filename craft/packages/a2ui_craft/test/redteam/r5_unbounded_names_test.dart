@@ -103,4 +103,45 @@ widget Root {x: 0} = Button(onPressed: [...for i in ${itemsOf(4000)}: set state.
       expect(error.message.length, lessThan(400));
     }
   });
+
+  test('e. reading a long argument name in a loop hashes it once', () {
+    final CraftRuntime runtime = runtimeOf('''
+import core;
+widget Use = Column(x: [...for i in ${itemsOf(60000)}: args.$longName]);
+widget Root = Use($longName: "ok");
+''');
+    expect(within(1000, runtime.expand).errors, isEmpty);
+  });
+
+  test('f. reading a long builder argument name in a loop hashes it once', () {
+    final CraftRuntime runtime = runtimeOf('''
+import core;
+widget Root = Column(
+  b: ($longName) => Column(x: [...for i in ${itemsOf(60000)}: $longName.x]),
+);
+''');
+    final Expansion e = runtime.expand();
+    expect(e.errors, isEmpty);
+    final BuilderNode builder =
+        (e.root as WidgetNode).arguments['b']! as BuilderNode;
+    expect(
+      within(
+        1000,
+        () => runtime.expandBuilder(builder, 0, <String, Object>{'x': 'ok'}),
+      ).errors,
+      isEmpty,
+    );
+  });
+
+  test('g. comparing maps with distinct long keys hashes neither', () {
+    final String k1 = 'a' * 65000;
+    final String k2 = 'b' * 65000;
+    final CraftRuntime runtime = runtimeOf('''
+import core;
+widget Root {a: {$k1: 1}, b: {$k2: 1}} = Column(children: [
+  ...for i in ${itemsOf(12000)}: Text(text: equals(a: state.a, b: state.b)),
+]);
+''');
+    expect(within(1000, runtime.expand).errors, isEmpty);
+  });
 }

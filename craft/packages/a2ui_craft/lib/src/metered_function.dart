@@ -14,6 +14,7 @@
 
 import 'functions.dart';
 import 'limits.dart';
+import 'name_map.dart';
 import 'rfw/model.dart';
 
 /// What a [MeteredFunction] can use of the evaluation that calls it.
@@ -108,12 +109,13 @@ int equalityUnits(Object? a, Object? b) {
   }
   if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
     int units = 0;
-    for (final MapEntry<Object?, Object?> entry in a.entries) {
-      final Object? key = entry.key;
-      if (key is String && b.containsKey(key)) {
-        units += key.length + equalityUnits(entry.value, b[key]);
+    eachWithHash(a, (Object? key, Object? value, int hash) {
+      if (key is String && containsWithHash(b, key, hash)) {
+        units +=
+            key.length +
+            equalityUnits(value, lookupWithHash<Object?>(b, key, hash));
       }
-    }
+    });
     return units;
   }
   return 0;
