@@ -21,3 +21,4 @@ Each sample is organized in its own sub-folder with a dedicated `README.md` cont
 - [`flutter-starter`](./flutter-starter/): Starter project for building A2UI client applications with Flutter.
 - [`typeahead`](./typeahead/): Typing-speed A2UI v1.0 surface assembly driven by decision models, with live trace, server-side RPC validation, pruned-catalog fallback, and voice input.
 - [`typescript-starter`](./typescript-starter/): Starter project for building A2UI client applications with TypeScript and Node.js.
+- [`campaign-studio-a2ui`](./campaign-studio-a2ui/): Marketing Campaign Studio & Creative Asset Studio multi-agent demo using A2UI v1.0 declarative macros, Google ADK, and Gemini Enterprise.
