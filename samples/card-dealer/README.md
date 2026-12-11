@@ -2,6 +2,8 @@
 
 Card Dealer is a standalone demo for upgrading plain-text chat replies into A2UI v1.0 cards. A decision model selects the card after each reply without changing the agent's prompt.
 
+![Card Dealer demo showing Live Chat card upgrades, abstention fallback to Markdown, and Direct Prose mode](assets/demo.gif)
+
 ## Overview
 
 Many existing chat agents answer only in plain text. After each reply, Card Dealer runs one decision batch through `ProseSurfaceUpgrader`. The batch asks `gate:has_structured_content` and `select:template` to check whether the reply holds a concrete record.
@@ -118,6 +120,17 @@ yarn typecheck
 yarn test
 yarn build
 ```
+
+## Regenerating the demo GIF
+
+With the server running on `http://127.0.0.1:8010` and `ffmpeg` on `PATH`, re-record [assets/demo.gif](assets/demo.gif) using [scripts/record_demo.py](scripts/record_demo.py):
+
+```bash
+uv run --with playwright playwright install chromium ffmpeg
+uv run scripts/record_demo.py
+```
+
+By default, the script records both Live Chat and Direct Prose when Live Chat is enabled. When running offline without an API key, it records Direct Prose alone. Pass `--mp4 demo.mp4` to keep the H.264 video encode, or `--channel chrome` to reuse a local Chrome installation.
 
 ## Terms of service
 
