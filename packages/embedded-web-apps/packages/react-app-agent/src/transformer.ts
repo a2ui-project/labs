@@ -63,12 +63,21 @@ function componentProperties(): ReadonlySet<string> {
   return cachedComponentProperties;
 }
 
-function derivedAllowlists(facts: ReactAppSourceFacts): Record<string, string[] | null> {
+function derivedAllowlists(
+  facts: ReactAppSourceFacts,
+  allowedFunctions?: ReadonlySet<string>,
+): Record<string, string[] | null> {
   return {
     dataPaths: facts.dynamicPaths ? null : [...facts.paths].sort(),
     functions: facts.dynamicFunctions
       ? null
-      : [...facts.calledFunctions].filter(name => !A2UI_MODULE_EXPORT_SET.has(name)).sort(),
+      : [...facts.calledFunctions]
+          .filter(
+            name =>
+              !A2UI_MODULE_EXPORT_SET.has(name) &&
+              (allowedFunctions === undefined || allowedFunctions.has(name)),
+          )
+          .sort(),
     actions: facts.dynamicActions ? null : [...facts.actions].sort(),
   };
 }
@@ -84,6 +93,7 @@ function missingAllowlistProps(component: Readonly<Record<string, unknown>>): st
 function computeAllowlistAdditions(
   component: Readonly<Record<string, unknown>>,
   precomputedFacts?: ReactAppSourceFacts,
+  allowedFunctions?: ReadonlySet<string>,
 ): Record<string, string[]> | undefined {
   const source = component['source'];
   if (typeof source !== 'string') {
@@ -93,7 +103,10 @@ function computeAllowlistAdditions(
   if (missing.length === 0) {
     return undefined;
   }
-  const derived = derivedAllowlists(precomputedFacts ?? reactAppSourceFacts(source));
+  const derived = derivedAllowlists(
+    precomputedFacts ?? reactAppSourceFacts(source),
+    allowedFunctions,
+  );
   // A missing list already means an empty one to the surface.
   const additions: Record<string, string[]> = {};
   for (const prop of missing) {
@@ -203,6 +216,12 @@ export interface ReactAppTransformerOptions {
   readonly compile?: ReactAppCompileFn | ReactAppCompilerLike | undefined;
   /** Declarations of `a2ui:bindings`, forwarded to `compile` when non-empty. */
   readonly bindings?: ReactAppBindings | undefined;
+  /**
+   * Function names an app may call, matching `reactAppPrompt` and `reactAppBindings`.
+   * Omit to authorize every declared function callable by default (not `agentOnly`,
+   * not requiring user activation, not a validation check).
+   */
+  readonly functions?: readonly string[] | undefined;
   /** Defaults to `'error'`. Transpile errors always fail the check. */
   readonly typeErrors?: ReactAppTypeErrorPolicy | undefined;
 }
@@ -258,6 +277,7 @@ export class ReactAppTransformer {
   readonly typeErrors: ReactAppTypeErrorPolicy;
 
   private readonly compileFn: ReactAppCompileFn | undefined;
+  private readonly configuredFunctions: readonly string[] | undefined;
   private readonly surfaceCatalogs = new Map<string, string | null>();
   private declaredFunctionsSet: ReadonlySet<string> | undefined;
   private lastResultValue: ReactAppTransportResult | undefined;
@@ -277,6 +297,7 @@ export class ReactAppTransformer {
     }
     this.onError = onError;
     this.compileFn = normalizeCompileFn(options.compile);
+    this.configuredFunctions = options.functions !== undefined ? [...options.functions] : undefined;
     this.bindings = options.bindings;
     this.typeErrors = typeErrors;
   }
@@ -294,7 +315,8 @@ export class ReactAppTransformer {
   /**
    * Returns `catalogs` with the embedded web app catalog added if missing.
    *
-   * @throws {A2uiCatalogError} If any catalog targets a protocol version before v1.0.
+   * @throws {A2uiCatalogError} If any catalog targets a protocol version before v1.0,
+   *   or if the configured `functions` option names a function no catalog declares.
    */
   transformCatalogs(catalogs: readonly CatalogApi[]): CatalogApi[] {
     for (const catalog of catalogs) {
@@ -310,7 +332,7 @@ export class ReactAppTransformer {
     if (!out.some(catalog => catalog.id === EMBEDDED_WEB_APP_CATALOG_ID)) {
       out.push(reactAppCatalog());
     }
-    this.declaredFunctionsSet = new Set(selectFunctions(out).names);
+    this.declaredFunctionsSet = new Set(selectFunctions(out, this.configuredFunctions).names);
     return out;
   }
 
@@ -444,7 +466,11 @@ export class ReactAppTransformer {
     const source = component['source'];
     const analysis =
       typeof source === 'string' && source.trim() ? analyzeReactAppSource(source) : undefined;
-    const additions = computeAllowlistAdditions(component, analysis?.facts);
+    const additions = computeAllowlistAdditions(
+      component,
+      analysis?.facts,
+      this.declaredFunctionsSet,
+    );
     if (additions !== undefined) {
       Object.assign(component, additions);
       changed = true;

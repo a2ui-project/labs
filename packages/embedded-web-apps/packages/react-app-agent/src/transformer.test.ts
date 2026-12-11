@@ -193,18 +193,62 @@ describe('ReactAppTransformer', () => {
     expect(transformer.declaredFunctions?.has('secretFn')).toBe(false);
     expect(transformer.declaredFunctions?.has('sharedFn')).toBe(true);
     expect(transformer.declaredFunctions?.has('laterOnly')).toBe(true);
-    expect(
-      transformer
-        .check(
-          makeTurn({
-            id: 'app',
-            component: 'EmbeddedWebApp',
-            catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
-            source: makeSource("  callFunction('secretFn', {});"),
-          }),
-        )
-        .map(d => d.code),
-    ).toEqual(['unknown_function', 'unknown_function']);
+    const secretResult = transformer.process(
+      makeTurn({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
+        source: makeSource("  callFunction('secretFn', {});"),
+      }),
+    );
+    expect(secretResult.diagnostics.map(d => d.code)).toEqual([
+      'unknown_function',
+      'missing_allowlist',
+    ]);
+    expect(Object.hasOwn(firstApp(secretResult.messages), 'functions')).toBe(false);
+  });
+
+  it('scopes declaredFunctions and inferred allowlists to the configured functions option', () => {
+    const requested = ['formatNumber', 'email'];
+    const transformer = new ReactAppTransformer({functions: requested});
+    requested.push('formatCurrency');
+
+    transformer.transformCatalogs([basicCatalog]);
+
+    expect([...(transformer.declaredFunctions ?? [])]).toEqual(['email', 'formatNumber']);
+
+    const mk = (body: string) =>
+      makeTurn({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        catalogId: EMBEDDED_WEB_APP_CATALOG_ID,
+        source: makeSource(body),
+      });
+
+    // Explicitly opted-in non-default (validationResult) function is authorized and inferred.
+    const optedIn = transformer.process(mk("  callFunction('email', {value: 'a@b.com'});"));
+    expect(optedIn.diagnostics).toEqual([]);
+    expect(firstApp(optedIn.messages)['functions']).toEqual(['email']);
+
+    // Withheld default-callable function is flagged and never auto-added under passthrough.
+    const withheld = transformer.process(
+      mk("  callFunction('formatNumber', {});\n  callFunction('formatCurrency', {});"),
+    );
+    expect(withheld.diagnostics.map(d => d.code)).toEqual(['unknown_function', 'unlisted_use']);
+    expect(firstApp(withheld.messages)['functions']).toEqual(['formatNumber']);
+
+    // Empty allowlist authorizes nothing.
+    const noneAllowed = new ReactAppTransformer({functions: []});
+    noneAllowed.transformCatalogs([basicCatalog]);
+    expect([...(noneAllowed.declaredFunctions ?? [])]).toEqual([]);
+    const blocked = noneAllowed.process(mk("  callFunction('formatNumber', {});"));
+    expect(blocked.diagnostics.map(d => d.code)).toEqual(['unknown_function', 'missing_allowlist']);
+    expect(Object.hasOwn(firstApp(blocked.messages), 'functions')).toBe(false);
+
+    // Undeclared function names fail fast in transformCatalogs.
+    expect(() =>
+      new ReactAppTransformer({functions: ['nonexistent']}).transformCatalogs([basicCatalog]),
+    ).toThrow(A2uiCatalogError);
   });
 
   it('rejects catalogs targeting protocol versions before v1.0', () => {
