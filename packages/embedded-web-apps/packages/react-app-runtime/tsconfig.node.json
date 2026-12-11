@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  /* Emits the Node entry point and shared source scanner to dist/. */
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/node/**/*.ts", "src/runtime/source_scan.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}
