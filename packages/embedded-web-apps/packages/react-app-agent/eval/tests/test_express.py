@@ -230,8 +230,8 @@ def test_react_app_server_compile_records_metadata() -> None:
                 ),
                 "components": [{
                     "id": "root",
-                    "component": "ReactApp",
-                    "catalogId": "https://a2ui.org/labs/react_app/v1/catalog.json",
+                    "component": "EmbeddedWebApp",
+                    "catalogId": REACT_APP_CATALOG_ID,
                     "source": "export default function App() { return <div />; }",
                 }],
             },
@@ -384,7 +384,7 @@ def test_react_app_server_compile_repair_syncs_judge_output() -> None:
                     "catalogId": REACT_APP_CATALOG_ID,
                     "components": [{
                         "id": "root",
-                        "component": "ReactApp",
+                        "component": "EmbeddedWebApp",
                         "source": broken,
                     }],
                 },

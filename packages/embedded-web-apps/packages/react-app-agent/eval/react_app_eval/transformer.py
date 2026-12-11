@@ -548,7 +548,7 @@ def _check_candidate(
     base: dict[str, Any] = {
         k: v
         for k, v in (
-            component or {"id": title or "app", "component": "ReactApp"}
+            component or {"id": title or "app", "component": REACT_APP_COMPONENT}
         ).items()
         if k != "compiled"
     }

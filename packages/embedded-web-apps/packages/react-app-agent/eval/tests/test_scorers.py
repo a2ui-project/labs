@@ -183,7 +183,7 @@ def test_react_app_scorer_passes_the_loan_example() -> None:
 def test_react_app_scorer_reports_each_failure() -> None:
     messages = copy.deepcopy(_LOAN["messages"])
     for component in messages[2]["updateComponents"]["components"]:
-        if component["component"] == "ReactApp":
+        if component["component"] == "EmbeddedWebApp":
             component["source"] = (
                 'import _ from "lodash";\n'
                 "export default function App() {\n"
@@ -228,7 +228,7 @@ def test_react_app_scorer_reports_each_failure() -> None:
 def test_react_app_scorer_reports_transpile_failure_and_allows_color_picker() -> None:
     messages = copy.deepcopy(_LOAN["messages"])
     for component in messages[2]["updateComponents"]["components"]:
-        if component["component"] == "ReactApp":
+        if component["component"] == "EmbeddedWebApp":
             component["source"] = (
                 'import { Card, useData } from "a2ui";\n'
                 "export default function App() {\n"
@@ -333,7 +333,7 @@ def test_react_app_scorer_does_not_count_unused_bindings_import() -> None:
                 "catalogId": REACT_APP_CATALOG_ID,
                 "components": [{
                     "id": "root",
-                    "component": "ReactApp",
+                    "component": "EmbeddedWebApp",
                     "source": source,
                 }],
             },
@@ -372,7 +372,7 @@ def test_react_app_scorer_skips_non_react_app_and_foreign_catalog_surfaces() -> 
             "catalogId": "https://example.com/custom/catalog.json",
             "components": [{
                 "id": "root",
-                "component": "ReactApp",
+                "component": "EmbeddedWebApp",
                 "source": "export default function App() { return <div />; }",
             }],
         },
@@ -386,7 +386,7 @@ def test_express_scorer_ignores_server_compiled_js_on_react_app() -> None:
         ' const [n, setN] = useData("/counter/value", 0);\n  return <Button'
         ' title={"Click to add\\none"} onClick={() => setN(n + 1)}>{n}</Button>;\n}\n'
     )
-    raw = f'<a2ui>\nroot = ReactApp(source=r"""{source}""")\n</a2ui>'
+    raw = f'<a2ui>\nroot = EmbeddedWebApp(source=r"""{source}""")\n</a2ui>'
     catalog_specs = [
         {"path": "catalogs/basic/v1/catalog.json"},
         {"path": "../src/assets/catalog.json"},

@@ -58,8 +58,8 @@ EVAL_ROOT = Path(__file__).resolve().parent.parent
 AGENT_PACKAGE_ROOT = EVAL_ROOT.parent
 ASSETS_DIR = AGENT_PACKAGE_ROOT / "src" / "assets"
 
-REACT_APP_CATALOG_ID = "https://a2ui.org/labs/react_app/v1/catalog.json"
-REACT_APP_COMPONENT = "ReactApp"
+REACT_APP_CATALOG_ID = "https://a2ui.org/labs/embedded_web_app/v1/catalog.json"
+REACT_APP_COMPONENT = "EmbeddedWebApp"
 
 _PROTOCOL_VERSION = "1.0"
 _TYPINGS_ARRAY_RE = re.compile(

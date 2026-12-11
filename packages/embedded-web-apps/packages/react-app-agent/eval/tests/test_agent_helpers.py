@@ -69,7 +69,7 @@ def test_bundled_assets_load_from_parent_package() -> None:
 
     catalog = react_app_catalog()
     assert catalog.catalog_id == REACT_APP_CATALOG_ID
-    assert "ReactApp" in catalog.to_json()["components"]
+    assert "EmbeddedWebApp" in catalog.to_json()["components"]
 
     examples = react_app_examples()
     assert len(examples) == 2
@@ -102,7 +102,7 @@ def test_react_app_bindings_and_prompt_generation() -> None:
 def test_check_react_app_catches_structural_violations() -> None:
     component = {
         "id": "bad",
-        "component": "ReactApp",
+        "component": "EmbeddedWebApp",
         "height": -10,
         "compiled": "console.log(1)",
         "source": (
@@ -143,7 +143,7 @@ def test_fill_allowlists_and_transformer_process() -> None:
             ),
             "components": [{
                 "id": "root",
-                "component": "ReactApp",
+                "component": "EmbeddedWebApp",
                 "catalogId": REACT_APP_CATALOG_ID,
                 "compiled": "injected()",
                 "source": (
@@ -200,7 +200,9 @@ def test_transformer_raises_on_actionable_errors_but_tolerates_unavailable_compi
         "createSurface": {
             "surfaceId": "s",
             "catalogId": REACT_APP_CATALOG_ID,
-            "components": [{"id": "root", "component": "ReactApp", "source": "x"}],
+            "components": [
+                {"id": "root", "component": "EmbeddedWebApp", "source": "x"}
+            ],
         },
     }])
     with pytest.raises(ReactAppValidationError):
@@ -243,7 +245,7 @@ def test_compile_and_repair_fixes_app_and_updates_slot() -> None:
             "surfaceId": "s",
             "catalogId": REACT_APP_CATALOG_ID,
             "components": [
-                {"id": "root", "component": "ReactApp", "source": broken_source}
+                {"id": "root", "component": "EmbeddedWebApp", "source": broken_source}
             ],
         },
     }])
@@ -281,7 +283,7 @@ def test_transformer_rejects_pre_v1_catalog_and_respects_surface_ownership() -> 
             "catalogId": "https://example.com/other/catalog.json",
             "components": [{
                 "id": "root",
-                "component": "ReactApp",
+                "component": "EmbeddedWebApp",
                 "source": "not valid default export",
             }],
         },
@@ -433,7 +435,7 @@ def test_compile_and_repair_rederives_allowlists_and_withholds_compiled_on_struc
             "surfaceId": "s",
             "catalogId": REACT_APP_CATALOG_ID,
             "components": [
-                {"id": "root", "component": "ReactApp", "source": initial_source}
+                {"id": "root", "component": "EmbeddedWebApp", "source": initial_source}
             ],
         },
     }])
@@ -468,7 +470,7 @@ def test_compile_and_repair_rederives_allowlists_and_withholds_compiled_on_struc
             "surfaceId": "s",
             "catalogId": REACT_APP_CATALOG_ID,
             "components": [
-                {"id": "root", "component": "ReactApp", "source": bad_initial}
+                {"id": "root", "component": "EmbeddedWebApp", "source": bad_initial}
             ],
         },
     }])
