@@ -155,6 +155,14 @@ interface ComponentBinding {
   readonly componentLabel?: string;
 }
 
+interface CachedResource {
+  readonly runtime: LoadedRuntime;
+  readonly source: string;
+  readonly compiled: string | undefined;
+  readonly title: string | undefined;
+  readonly resource: SandboxResource;
+}
+
 /**
  * Per-implementation runtime/error bindings keyed by the `WebComponentImplementation` returned by
  * `createEmbeddedWebAppComponent`. Reading bindings via `resolveCatalogApi()` allows multiple catalogs
@@ -223,6 +231,7 @@ export class EmbeddedWebAppElement extends SandboxedFrameElement<
   private runtimeLoadAttempted = false;
   private loadGeneration = 0;
   private loadedRuntimeBaseUrl: string | undefined = undefined;
+  private cachedResource: CachedResource | null = null;
   private currentAppDocument = '';
   private bridge: AppBridge | null = null;
   private readonly agentErrors = new AgentErrorReporter(error => {
@@ -265,10 +274,14 @@ export class EmbeddedWebAppElement extends SandboxedFrameElement<
     this.runtimeLoadAttempted = false;
     this.runtime = null;
     this.loadedRuntimeBaseUrl = undefined;
+    this.cachedResource = null;
     this.currentAppDocument = '';
   }
 
   protected override updated(changed: PropertyValues) {
+    if (!this.isConnected) {
+      return;
+    }
     if (this.context || this.node) {
       this.ensureRuntimeLoaded();
     }
@@ -283,19 +296,39 @@ export class EmbeddedWebAppElement extends SandboxedFrameElement<
   protected resolveResource(): SandboxResource | null {
     const {source, compiled, title} = this.controller.props;
     if (!this.runtime || typeof source !== 'string' || source.trim() === '') {
+      this.cachedResource = null;
       return null;
+    }
+    const compiledStr = typeof compiled === 'string' ? compiled : undefined;
+    const titleStr = typeof title === 'string' ? title : undefined;
+    if (
+      this.cachedResource &&
+      this.cachedResource.runtime === this.runtime &&
+      this.cachedResource.source === source &&
+      this.cachedResource.compiled === compiledStr &&
+      this.cachedResource.title === titleStr
+    ) {
+      return this.cachedResource.resource;
     }
     const origin = this.runtime.baseUrl.origin;
     const csp = origin && origin !== 'null' ? {resourceDomains: [origin]} : undefined;
-    return {
+    const resource: SandboxResource = {
       html: buildAppDocument(this.runtime, {
         source,
-        ...(typeof compiled === 'string' ? {compiled} : {}),
-        ...(typeof title === 'string' ? {title} : {}),
+        ...(compiledStr !== undefined ? {compiled: compiledStr} : {}),
+        ...(titleStr !== undefined ? {title: titleStr} : {}),
       }),
       sandbox: EMBEDDED_WEB_APP_INNER_SANDBOX,
       ...(csp ? {csp} : {}),
     };
+    this.cachedResource = {
+      runtime: this.runtime,
+      source,
+      compiled: compiledStr,
+      title: titleStr,
+      resource,
+    };
+    return resource;
   }
 
   protected resolveHeight(): number {
@@ -353,9 +386,9 @@ export class EmbeddedWebAppElement extends SandboxedFrameElement<
         ? window.matchMedia('(prefers-color-scheme: dark)')
         : null;
     const onSchemeChange = () => this.refreshTheme();
-    colorScheme?.addEventListener?.('change', onSchemeChange);
+    colorScheme?.addEventListener('change', onSchemeChange);
     return () => {
-      colorScheme?.removeEventListener?.('change', onSchemeChange);
+      colorScheme?.removeEventListener('change', onSchemeChange);
       bridge.dispose();
       if (this.bridge === bridge) {
         this.bridge = null;
@@ -391,6 +424,7 @@ export class EmbeddedWebAppElement extends SandboxedFrameElement<
     }
     const generation = ++this.loadGeneration;
     this.runtime = null;
+    this.cachedResource = null;
     this.runtimeLoadAttempted = true;
     this.loadedRuntimeBaseUrl = targetBaseUrl;
     loadRuntime({

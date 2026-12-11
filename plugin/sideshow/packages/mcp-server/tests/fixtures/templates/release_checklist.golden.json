@@ -1,0 +1,203 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "release_checklist",
+      "sendDataModel": true,
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "root_child"
+        },
+        {
+          "id": "root_child",
+          "component": "Column",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "root_child_children_0",
+            "root_child_children_1",
+            "root_child_children_2",
+            "pkg_table",
+            "root_child_children_4",
+            "root_child_children_5",
+            "root_child_children_6",
+            "root_child_children_7"
+          ]
+        },
+        {
+          "id": "root_child_children_0",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/title"
+          }
+        },
+        {
+          "id": "root_child_children_1",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/subtitle"
+          },
+          "variant": "caption"
+        },
+        {
+          "id": "root_child_children_2",
+          "component": "Stepper",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "steps": {
+            "@path": "/steps"
+          },
+          "current": {
+            "@path": "/current"
+          },
+          "tone": "active"
+        },
+        {
+          "id": "root_child_children_4",
+          "component": "Collapsible",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "title": "Changelog diff preview",
+          "child": "root_child_children_4_child"
+        },
+        {
+          "id": "root_child_children_4_child",
+          "component": "CodeDiff",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "path": {
+            "@path": "/changelogPath"
+          },
+          "unified": {
+            "@path": "/changelogDiff"
+          },
+          "language": "markdown"
+        },
+        {
+          "id": "root_child_children_5",
+          "component": "Divider",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+        },
+        {
+          "id": "root_child_children_6",
+          "component": "CheckBox",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "label": {
+            "@path": "/confirmLabel"
+          },
+          "value": {
+            "@path": "/confirmed"
+          }
+        },
+        {
+          "id": "root_child_children_7",
+          "component": "Row",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "submit_btn"
+          ],
+          "justify": "end",
+          "align": "center"
+        },
+        {
+          "id": "pkg_table",
+          "component": "Table",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "columns": [
+            {
+              "key": "pkg",
+              "label": "Package"
+            },
+            {
+              "key": "version",
+              "label": "Version"
+            },
+            {
+              "key": "status",
+              "label": "Status",
+              "kind": "badge"
+            }
+          ],
+          "rows": {
+            "@path": "/packages"
+          },
+          "dense": true
+        },
+        {
+          "id": "submit_btn",
+          "component": "Button",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "submit_btn_child",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "approve_release",
+              "context": {
+                "confirmed": {
+                  "@path": "/confirmed"
+                }
+              }
+            }
+          },
+          "checks": [
+            {
+              "condition": {
+                "@call": "and",
+                "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                "args": {
+                  "values": [
+                    {
+                      "@path": "/confirmed"
+                    },
+                    true
+                  ]
+                }
+              },
+              "message": "Confirm the dry-run before publishing."
+            }
+          ]
+        },
+        {
+          "id": "submit_btn_child",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/submitLabel"
+          }
+        }
+      ],
+      "dataModel": {
+        "subtitle": "Verify package versions and changelog diff before publishing.",
+        "changelogPath": "CHANGELOG.md",
+        "confirmLabel": "I reviewed the dry-run and changelog diff.",
+        "submitLabel": "Publish Release",
+        "title": "### Release v0.3.0",
+        "steps": [
+          {
+            "label": "Preflight"
+          },
+          {
+            "label": "Dry-run"
+          },
+          {
+            "label": "Publish"
+          }
+        ],
+        "current": 1,
+        "packages": [
+          {
+            "pkg": "@sideshow/renderer",
+            "version": "0.3.0",
+            "status": {
+              "text": "Ready",
+              "tone": "success"
+            }
+          }
+        ],
+        "changelogDiff": "@@ -1 +1,2 @@\n+### 0.3.0\n+- Added CodeDiff",
+        "confirmed": true
+      }
+    }
+  }
+]

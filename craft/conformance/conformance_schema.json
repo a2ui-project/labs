@@ -14,7 +14,26 @@
       "required": ["action"],
       "properties": {
         "action": {
-          "enum": ["parse_library", "parse_data"],
+          "enum": [
+            "parse_library",
+            "parse_data",
+            "resolve_names",
+            "decode_library",
+            "encode_library",
+            "decode_data",
+            "encode_data",
+            "evaluate",
+            "classify",
+            "update_registry",
+            "expand_template",
+            "derive_catalog_schema",
+            "map_props",
+            "media_map",
+            "media_sizes",
+            "evaluate_media",
+            "parse_limits",
+            "check_limits"
+          ],
           "description": "The conformance test action to perform."
         }
       },
@@ -43,6 +62,214 @@
           },
           "then": {
             "$ref": "#/$defs/CraftParseDataTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "resolve_names"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftResolveNamesTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "decode_library"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftDecodeLibraryTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "encode_library"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftEncodeLibraryTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "decode_data"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftDecodeDataTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "encode_data"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftEncodeDataTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "evaluate"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftEvaluateTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "classify"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftClassifyTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "update_registry"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftUpdateRegistryTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "expand_template"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftExpandTemplateTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "derive_catalog_schema"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftDeriveCatalogSchemaTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "map_props"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftMapPropsTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "media_map"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftMediaMapTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "media_sizes"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftMediaSizesTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "evaluate_media"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftEvaluateMediaTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "parse_limits"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftParseLimitsTest"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "check_limits"
+              }
+            },
+            "required": ["action"]
+          },
+          "then": {
+            "$ref": "#/$defs/CraftCheckLimitsTest"
           }
         }
       ]
@@ -137,6 +364,10 @@
           "additionalProperties": false,
           "minProperties": 1,
           "maxProperties": 1
+        },
+        "binary_round_trip": {
+          "const": true,
+          "description": "The parsed library also survives the binary round trip."
         }
       },
       "required": ["expect"],
@@ -148,7 +379,16 @@
         {
           "required": ["sources"]
         }
-      ]
+      ],
+      "dependentSchemas": {
+        "binary_round_trip": {
+          "properties": {
+            "expect": {
+              "required": ["library"]
+            }
+          }
+        }
+      }
     },
     "CraftParseDataTest": {
       "type": "object",
@@ -190,6 +430,1927 @@
         },
         {
           "required": ["sources"]
+        }
+      ]
+    },
+    "CraftPrimitiveNames": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "description": "Primitive libraries: library name -> primitive names."
+    },
+    "CraftResolution": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "library": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": ["template", "primitive"]
+            }
+          },
+          "required": ["library", "name", "kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "enum": ["notFound", "notQualified", "notImported", "notExported"]
+            }
+          },
+          "required": ["error"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "CraftNameQuery": {
+      "type": "object",
+      "required": ["query"],
+      "properties": {
+        "query": {
+          "enum": [
+            "resolve",
+            "resolveImported",
+            "catalogComponent",
+            "functionKey",
+            "visibleFunctions",
+            "visibleNames"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "query": {
+                "const": "resolve"
+              }
+            },
+            "required": ["query"]
+          },
+          "then": {
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "excluding": {
+                "type": "string"
+              },
+              "expect": {
+                "$ref": "#/$defs/CraftResolution"
+              }
+            },
+            "required": ["from", "name", "expect"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "query": {
+                "const": "resolveImported"
+              }
+            },
+            "required": ["query"]
+          },
+          "then": {
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "expect": {
+                "$ref": "#/$defs/CraftResolution"
+              }
+            },
+            "required": ["from", "name", "expect"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "query": {
+                "const": "catalogComponent"
+              }
+            },
+            "required": ["query"]
+          },
+          "then": {
+            "properties": {
+              "catalog": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "expect": {
+                "$ref": "#/$defs/CraftResolution"
+              }
+            },
+            "required": ["catalog", "name", "expect"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "query": {
+                "const": "functionKey"
+              }
+            },
+            "required": ["query"]
+          },
+          "then": {
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "functions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": ["string", "null"]
+                  }
+                },
+                "required": ["key"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["from", "name", "functions", "expect"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "query": {
+                "const": "visibleFunctions"
+              }
+            },
+            "required": ["query"]
+          },
+          "then": {
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "functions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["from", "functions", "expect"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "query": {
+                "const": "visibleNames"
+              }
+            },
+            "required": ["query"]
+          },
+          "then": {
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "expect": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/CraftResolution"
+                }
+              }
+            },
+            "required": ["from", "expect"]
+          }
+        }
+      ],
+      "unevaluatedProperties": false,
+      "description": "A question about names; see craft_libraries_and_names.yaml."
+    },
+    "CraftResolveNamesTest": {
+      "type": "object",
+      "description": "Registers libraries and checks the answers to questions about names.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "resolve_names"
+        },
+        "libraries": {
+          "$ref": "#/$defs/CraftLibrarySources"
+        },
+        "primitives": {
+          "$ref": "#/$defs/CraftPrimitiveNames"
+        },
+        "queries": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/CraftNameQuery"
+          }
+        }
+      },
+      "required": ["queries"],
+      "unevaluatedProperties": false
+    },
+    "CraftHex": {
+      "type": "string",
+      "description": "Bytes as pairs of hex digits separated by whitespace, with # comments to the end of the line."
+    },
+    "CraftBlobError": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*$"
+        },
+        "offset": {
+          "type": ["integer", "null"]
+        },
+        "version": {
+          "type": ["integer", "null"]
+        },
+        "tag": {
+          "type": ["integer", "null"]
+        }
+      },
+      "required": ["kind"],
+      "additionalProperties": false,
+      "description": "A decoding error; an omitted field is null."
+    },
+    "CraftDecodeLibraryTest": {
+      "type": "object",
+      "description": "Decodes hex as a library blob.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "decode_library"
+        },
+        "hex": {
+          "$ref": "#/$defs/CraftHex"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "library": {},
+            "source": {
+              "$ref": "#/$defs/CraftSource"
+            },
+            "error": {
+              "$ref": "#/$defs/CraftBlobError"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "maxProperties": 1
+        }
+      },
+      "required": ["hex", "expect"],
+      "unevaluatedProperties": false
+    },
+    "CraftEncodeLibraryTest": {
+      "type": "object",
+      "description": "Parses source as a library file and encodes it.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "encode_library"
+        },
+        "source": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "expect": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "hex": {
+                  "$ref": "#/$defs/CraftHex"
+                },
+                "decoded": {
+                  "type": "object",
+                  "properties": {
+                    "library": {}
+                  },
+                  "required": ["library"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["hex"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": false,
+                  "maxProperties": 0
+                }
+              },
+              "required": ["error"],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": ["source", "expect"],
+      "unevaluatedProperties": false
+    },
+    "CraftDecodeDataTest": {
+      "type": "object",
+      "description": "Decodes hex as a data blob.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "decode_data"
+        },
+        "hex": {
+          "$ref": "#/$defs/CraftHex"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "data": {},
+            "error": {
+              "$ref": "#/$defs/CraftBlobError"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "maxProperties": 1
+        }
+      },
+      "required": ["hex", "expect"],
+      "unevaluatedProperties": false
+    },
+    "CraftEncodeDataTest": {
+      "type": "object",
+      "description": "Parses source as a data file and encodes it.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "encode_data"
+        },
+        "source": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "expect": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "hex": {
+                  "$ref": "#/$defs/CraftHex"
+                },
+                "decoded": {
+                  "type": "object",
+                  "properties": {
+                    "data": {}
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              },
+              "required": ["hex"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": false,
+                  "maxProperties": 0
+                }
+              },
+              "required": ["error"],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": ["source", "expect"],
+      "unevaluatedProperties": false
+    },
+    "CraftEvaluateTest": {
+      "type": "object",
+      "description": "Evaluates one value of a template library.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "evaluate"
+        },
+        "expression": {
+          "type": "string"
+        },
+        "expressions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "core": {
+          "type": "boolean"
+        },
+        "imports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "library_name": {
+          "type": "string"
+        },
+        "declaration": {
+          "type": "string"
+        },
+        "evaluate": {
+          "const": "root"
+        },
+        "primitives": {
+          "$ref": "#/$defs/CraftPrimitiveNames"
+        },
+        "args": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "data": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "state": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "value": {},
+            "error": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "maxProperties": 1
+        }
+      },
+      "required": ["expect"],
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "required": ["expression"]
+        },
+        {
+          "required": ["expressions"]
+        },
+        {
+          "required": ["source"]
+        }
+      ]
+    },
+    "CraftClassifyTest": {
+      "type": "object",
+      "description": "Classifies a call of a template library without evaluating it.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "classify"
+        },
+        "expression": {
+          "type": "string"
+        },
+        "expressions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "core": {
+          "type": "boolean"
+        },
+        "imports": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "library_name": {
+          "type": "string"
+        },
+        "declaration": {
+          "type": "string"
+        },
+        "evaluate": {
+          "const": "root"
+        },
+        "primitives": {
+          "$ref": "#/$defs/CraftPrimitiveNames"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "classify": {
+              "oneOf": [
+                {
+                  "enum": ["absent", "handler", "unknown"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "widget": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["widget"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "function": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["function"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["classify"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["expect"],
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "required": ["expression"]
+        },
+        {
+          "required": ["expressions"]
+        },
+        {
+          "required": ["source"]
+        }
+      ]
+    },
+    "CraftHostRequirement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "widget": {
+              "type": "string"
+            },
+            "arg": {
+              "type": "string"
+            }
+          },
+          "required": ["widget"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "function": {
+              "type": "string"
+            },
+            "arg": {
+              "type": "string"
+            }
+          },
+          "required": ["function"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "CraftRegistryQuery": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "evaluate": {
+              "type": "string"
+            },
+            "declaration": {
+              "type": "string"
+            },
+            "expect": {
+              "type": "object",
+              "properties": {
+                "value": {},
+                "error": {
+                  "type": "string",
+                  "pattern": "^[a-z][A-Za-z0-9]*$"
+                },
+                "classify": {}
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "maxProperties": 1
+            }
+          },
+          "required": ["evaluate", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "availability": {
+              "type": "string"
+            },
+            "expect": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "unmet": {
+                      "type": "array"
+                    },
+                    "components": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "available": {
+                            "type": "boolean"
+                          },
+                          "unmet": {
+                            "type": "array"
+                          }
+                        },
+                        "required": ["available", "unmet"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["available", "unmet", "components"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["availability", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "offered": {
+              "type": "string"
+            },
+            "expect": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": ["offered", "expect"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "CraftRegistryStep": {
+      "type": "object",
+      "properties": {
+        "primitives": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          }
+        },
+        "functions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "enum": ["number", "string", "boolean", "list", "any"]
+              }
+            }
+          }
+        },
+        "libraries": {
+          "$ref": "#/$defs/CraftLibrarySources"
+        },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "optional": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "requires": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/CraftHostRequirement"
+                }
+              },
+              "components": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/CraftHostRequirement"
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "remove_libraries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "remove_functions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "app_version": {
+          "type": "string"
+        },
+        "rejected": {
+          "const": true
+        },
+        "notifications": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many times the step's registrations notified the registry's listeners."
+        },
+        "queries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CraftRegistryQuery"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Registrations applied to one registry, then queries."
+    },
+    "CraftUpdateRegistryTest": {
+      "type": "object",
+      "description": "Applies registration steps to one registry and checks queries after each.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "update_registry"
+        },
+        "register": {
+          "$ref": "#/$defs/CraftRegistryStep"
+        },
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/CraftRegistryStep"
+          }
+        }
+      },
+      "required": ["register"],
+      "unevaluatedProperties": false
+    },
+    "CraftPrimitiveMetadata": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": ["object", "null"]
+        }
+      },
+      "description": "Primitive libraries: library name -> primitive name -> metadata."
+    },
+    "CraftExpansionExpect": {
+      "type": "object",
+      "properties": {
+        "tree": {},
+        "states": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "$ref": "#/$defs/CraftPath"
+              },
+              "widget": {
+                "type": "string"
+              },
+              "value": {}
+            },
+            "required": ["at", "widget", "value"],
+            "additionalProperties": false
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "$ref": "#/$defs/CraftPath"
+              },
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z][A-Za-z0-9]*$"
+              },
+              "template": {
+                "type": ["string", "null"],
+                "pattern": "^[^:]+::[^:]+$",
+                "description": "The declaration holding the failing node (lib::Name), or null for none; checked only when given."
+              },
+              "line": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "The 1-based line of the error's position, or null for none; checked only when given."
+              }
+            },
+            "required": ["at", "kind"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "description": "An expansion: its tree (optional), states and errors (default none)."
+    },
+    "CraftRuntimeStep": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "fire": {
+              "$ref": "#/$defs/CraftPath"
+            },
+            "in": {
+              "const": "previous"
+            },
+            "event_args": {
+              "$ref": "#/$defs/CraftSource"
+            },
+            "expect": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CraftExpansionExpect"
+                }
+              ],
+              "properties": {
+                "tree": true,
+                "states": true,
+                "errors": true,
+                "events": {
+                  "type": "array"
+                },
+                "fire_errors": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][A-Za-z0-9]*$"
+                  }
+                },
+                "notified": {
+                  "type": "boolean"
+                }
+              },
+              "unevaluatedProperties": false
+            }
+          },
+          "required": ["fire", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "data": {
+              "type": ["string", "null"]
+            },
+            "expect": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CraftExpansionExpect"
+                }
+              ],
+              "properties": {
+                "tree": true,
+                "states": true,
+                "errors": true,
+                "notified": {
+                  "type": "boolean"
+                }
+              },
+              "unevaluatedProperties": false
+            }
+          },
+          "required": ["data", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": ["string", "null"]
+            },
+            "host_handlers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "host_widgets": {
+              "type": "object",
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                ]
+              }
+            },
+            "expect": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CraftExpansionExpect"
+                }
+              ],
+              "properties": {
+                "tree": true,
+                "states": true,
+                "errors": true,
+                "notified": {
+                  "type": "boolean"
+                }
+              },
+              "unevaluatedProperties": false
+            }
+          },
+          "required": ["args", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "register": {
+              "$ref": "#/$defs/CraftLibrarySources"
+            },
+            "expect": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CraftExpansionExpect"
+                }
+              ],
+              "properties": {
+                "tree": true,
+                "states": true,
+                "errors": true,
+                "notified": {
+                  "type": "boolean"
+                }
+              },
+              "unevaluatedProperties": false
+            }
+          },
+          "required": ["register", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "build": {
+              "$ref": "#/$defs/CraftPath"
+            },
+            "key": {
+              "type": ["string", "integer"]
+            },
+            "arg": {
+              "$ref": "#/$defs/CraftSource"
+            },
+            "expect": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CraftExpansionExpect"
+                }
+              ],
+              "properties": {
+                "tree": true,
+                "states": true,
+                "errors": true
+              },
+              "unevaluatedProperties": false
+            }
+          },
+          "required": ["build", "key", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "runnable": {
+              "$ref": "#/$defs/CraftPath"
+            },
+            "expect": {
+              "type": "object",
+              "properties": {
+                "runnable": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["runnable"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["runnable", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "media": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/CraftMedia"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "expect": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CraftExpansionExpect"
+                }
+              ],
+              "properties": {
+                "tree": true,
+                "states": true,
+                "errors": true,
+                "notified": {
+                  "type": "boolean"
+                }
+              },
+              "unevaluatedProperties": false
+            }
+          },
+          "required": ["media", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "size": {
+              "$ref": "#/$defs/CraftSize"
+            },
+            "expect": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CraftExpansionExpect"
+                }
+              ],
+              "properties": {
+                "tree": true,
+                "states": true,
+                "errors": true,
+                "notified": {
+                  "type": "boolean"
+                }
+              },
+              "unevaluatedProperties": false
+            }
+          },
+          "required": ["size", "expect"],
+          "additionalProperties": false
+        }
+      ],
+      "description": "One step on the runtime; see craft_runtime.yaml."
+    },
+    "CraftExpandTemplateTest": {
+      "type": "object",
+      "description": "Sets up a registry and a runtime, expands the root and runs steps on the same runtime.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "expand_template"
+        },
+        "primitives": {
+          "$ref": "#/$defs/CraftPrimitiveMetadata"
+        },
+        "libraries": {
+          "$ref": "#/$defs/CraftLibrarySources"
+        },
+        "root": {
+          "type": "object",
+          "properties": {
+            "library": {
+              "type": "string"
+            },
+            "widget": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "args": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "host_handlers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "host_widgets": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          }
+        },
+        "data": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "data_json": {},
+        "expect": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/CraftExpansionExpect"
+            }
+          ],
+          "properties": {
+            "tree": true,
+            "states": true,
+            "errors": true
+          },
+          "unevaluatedProperties": false
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CraftRuntimeStep"
+          }
+        },
+        "media": {
+          "$ref": "#/$defs/CraftMedia"
+        },
+        "size": {
+          "$ref": "#/$defs/CraftSize"
+        },
+        "limits": {
+          "$ref": "#/$defs/CraftLimits"
+        }
+      },
+      "required": ["libraries", "expect"],
+      "unevaluatedProperties": false,
+      "not": {
+        "required": ["data", "data_json"]
+      }
+    },
+    "CraftDeriveCatalogSchemaTest": {
+      "type": "object",
+      "description": "Checks the component schemas of a template catalog.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "derive_catalog_schema"
+        },
+        "primitives": {
+          "$ref": "#/$defs/CraftPrimitiveMetadata"
+        },
+        "libraries": {
+          "$ref": "#/$defs/CraftLibrarySources"
+        },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "components": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "widget": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["widget"],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "catalog": {
+          "type": "string"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "schemas": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object"
+              }
+            },
+            "properties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "checkable": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "dependentRequired": {
+            "checkable": ["properties"]
+          }
+        }
+      },
+      "required": ["libraries", "expect"],
+      "unevaluatedProperties": false
+    },
+    "CraftMapPropsTest": {
+      "type": "object",
+      "description": "Maps a component node's resolved props to arguments, expands the template and fires its handlers.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "map_props"
+        },
+        "primitives": {
+          "$ref": "#/$defs/CraftPrimitiveMetadata"
+        },
+        "libraries": {
+          "$ref": "#/$defs/CraftLibrarySources"
+        },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "components": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "widget": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["widget"],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "catalog": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string"
+        },
+        "props": {
+          "type": "object"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "args": {},
+            "widgets": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "tree": {}
+          },
+          "required": ["args"],
+          "additionalProperties": false
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "fire": {
+                    "$ref": "#/$defs/CraftPath"
+                  },
+                  "event_args": {
+                    "$ref": "#/$defs/CraftSource"
+                  },
+                  "expect": {
+                    "type": "object",
+                    "properties": {
+                      "effects": {
+                        "type": "array"
+                      }
+                    },
+                    "required": ["effects"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["fire", "expect"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "runnable": {
+                    "$ref": "#/$defs/CraftPath"
+                  },
+                  "expect": {
+                    "type": "object",
+                    "properties": {
+                      "runnable": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["runnable"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["runnable", "expect"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": ["libraries", "component", "expect"],
+      "unevaluatedProperties": false
+    },
+    "CraftMedia": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "enum": ["compact", "medium", "expanded", "large", "extraLarge"]
+        },
+        "height": {
+          "enum": ["compact", "medium", "expanded"]
+        },
+        "orientation": {
+          "enum": ["portrait", "landscape"]
+        },
+        "platform": {
+          "enum": ["android", "fuchsia", "ios", "linux", "macos", "windows", "web"]
+        },
+        "reducedMotion": {
+          "type": "boolean"
+        }
+      },
+      "required": ["width", "height", "orientation"],
+      "additionalProperties": false,
+      "description": "A media context by its properties."
+    },
+    "CraftSize": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "platform": {
+          "enum": ["android", "fuchsia", "ios", "linux", "macos", "windows", "web"]
+        },
+        "reducedMotion": {
+          "type": "boolean"
+        }
+      },
+      "required": ["width", "height"],
+      "additionalProperties": false,
+      "description": "The media context of a size in logical pixels."
+    },
+    "CraftMediaMapTest": {
+      "type": "object",
+      "description": "Checks the media map of a media context.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "media_map"
+        },
+        "media": {
+          "$ref": "#/$defs/CraftMedia"
+        },
+        "size": {
+          "$ref": "#/$defs/CraftSize"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "map": {
+              "type": "object"
+            }
+          },
+          "required": ["map"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["expect"],
+      "unevaluatedProperties": false,
+      "oneOf": [
+        {
+          "required": ["media"]
+        },
+        {
+          "required": ["size"]
+        }
+      ]
+    },
+    "CraftMediaSizesTest": {
+      "type": "object",
+      "description": "Checks the media contexts of sizes, or that the host is refused them.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "media_sizes"
+        },
+        "sizes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "platform": {
+          "enum": ["android", "fuchsia", "ios", "linux", "macos", "windows", "web"]
+        },
+        "reducedMotion": {
+          "type": "boolean"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "maps": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "error": {
+              "const": "hostError"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "maxProperties": 1
+        }
+      },
+      "required": ["sizes", "expect"],
+      "unevaluatedProperties": false
+    },
+    "CraftEvaluateMediaTest": {
+      "type": "object",
+      "description": "Evaluates an expression with a media context.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "evaluate_media"
+        },
+        "expression": {
+          "type": "string"
+        },
+        "core": {
+          "type": "boolean"
+        },
+        "media": {
+          "$ref": "#/$defs/CraftMedia"
+        },
+        "size": {
+          "$ref": "#/$defs/CraftSize"
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "value": {},
+            "error": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*$"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1,
+          "maxProperties": 1
+        }
+      },
+      "required": ["expression", "expect"],
+      "unevaluatedProperties": false,
+      "not": {
+        "required": ["media", "size"]
+      }
+    },
+    "CraftLimits": {
+      "type": "object",
+      "properties": {
+        "maxSourceBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxStringBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxDeclarations": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxDepth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxNodes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxSteps": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "description": "Limits in their JSON form; a limit left out has its default."
+    },
+    "CraftParseLimitsTest": {
+      "type": "object",
+      "description": "Makes limits from their JSON form and rejects invalid ones.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "parse_limits"
+        },
+        "limits_json": {
+          "type": "object"
+        },
+        "invalid": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "json": {
+              "$ref": "#/$defs/CraftLimits"
+            }
+          },
+          "required": ["json"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["limits_json", "expect"],
+      "unevaluatedProperties": false
+    },
+    "CraftCheckLimitsTest": {
+      "type": "object",
+      "description": "Checks inputs within and beyond limits.",
+      "$ref": "#/$defs/CraftCaseMetadata",
+      "properties": {
+        "action": {
+          "const": "check_limits"
+        },
+        "limits": {
+          "$ref": "#/$defs/CraftLimits"
+        },
+        "input": {
+          "enum": [
+            "parse_library",
+            "parse_data",
+            "decode_library",
+            "decode_data",
+            "register",
+            "evaluate"
+          ]
+        },
+        "within": {
+          "type": "array"
+        },
+        "beyond": {
+          "type": "array"
+        },
+        "data": {
+          "$ref": "#/$defs/CraftSource"
+        },
+        "expect": {
+          "type": "object"
+        }
+      },
+      "required": ["limits", "input", "expect"],
+      "unevaluatedProperties": false,
+      "anyOf": [
+        {
+          "required": ["within"]
+        },
+        {
+          "required": ["beyond"]
+        }
+      ],
+      "dependentSchemas": {
+        "data": {
+          "properties": {
+            "input": {
+              "const": "evaluate"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "input": {
+                "enum": ["parse_library", "parse_data"]
+              }
+            },
+            "required": ["input"]
+          },
+          "then": {
+            "properties": {
+              "within": {
+                "items": {
+                  "type": "string"
+                }
+              },
+              "beyond": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": ["source", "line"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "expect": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "enum": [
+                      "maxSourceBytes",
+                      "maxStringBytes",
+                      "maxDeclarations",
+                      "maxDepth",
+                      "maxNodes",
+                      "maxSteps"
+                    ]
+                  }
+                },
+                "required": ["limit"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "input": {
+                "enum": ["decode_library", "decode_data"]
+              }
+            },
+            "required": ["input"]
+          },
+          "then": {
+            "properties": {
+              "within": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "hex": {
+                          "$ref": "#/$defs/CraftHex"
+                        }
+                      },
+                      "required": ["hex"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "beyond": {
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "hex": {
+                      "$ref": "#/$defs/CraftHex"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": ["hex", "offset"],
+                  "additionalProperties": false
+                }
+              },
+              "expect": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "enum": [
+                      "maxSourceBytes",
+                      "maxStringBytes",
+                      "maxDeclarations",
+                      "maxDepth",
+                      "maxNodes",
+                      "maxSteps"
+                    ]
+                  }
+                },
+                "required": ["limit"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "input": {
+                "enum": ["register"]
+              }
+            },
+            "required": ["input"]
+          },
+          "then": {
+            "properties": {
+              "within": {
+                "items": {
+                  "type": "string"
+                }
+              },
+              "beyond": {
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "enum": [
+                      "maxSourceBytes",
+                      "maxStringBytes",
+                      "maxDeclarations",
+                      "maxDepth",
+                      "maxNodes",
+                      "maxSteps"
+                    ]
+                  }
+                },
+                "required": ["limit"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "input": {
+                "enum": ["evaluate"]
+              }
+            },
+            "required": ["input"]
+          },
+          "then": {
+            "properties": {
+              "within": {
+                "items": {
+                  "type": "string"
+                }
+              },
+              "beyond": {
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string",
+                    "pattern": "^[a-z][A-Za-z0-9]*$"
+                  }
+                },
+                "required": ["error"],
+                "additionalProperties": false
+              }
+            }
+          }
         }
       ]
     }

@@ -33,6 +33,10 @@ describe('isPathAllowed', () => {
     expect(isPathAllowed('', ['/'])).toBe(false);
     expect(isPathAllowed('/loan', [])).toBe(false);
     expect(isPathAllowed('/loan', undefined)).toBe(false);
+    expect(isPathAllowed('/loan', ['/loan/'])).toBe(false);
+    expect(isPathAllowed('/', ['//'])).toBe(false);
+    expect(isPathAllowed('//other/secret', ['//'])).toBe(false);
+    expect(isPathAllowed('///other/secret', ['///'])).toBe(false);
   });
 
   it('allows any absolute path when "/" is explicitly listed, and supports relative prefixes', () => {

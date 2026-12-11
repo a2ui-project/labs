@@ -16,7 +16,13 @@
 
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
-import {BridgeClient, BridgeError, BridgeErrorCode} from './bridge_client.js';
+import {
+  BridgeClient,
+  BridgeError,
+  BridgeErrorCode,
+  DEFAULT_FUNCTION_CALL_TIMEOUT_MS,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+} from './bridge_client.js';
 import {FakeHost, flush} from './testing/fake_host.js';
 
 describe('BridgeClient', () => {
@@ -155,5 +161,86 @@ describe('BridgeClient', () => {
     expect(((await pending) as BridgeError).code).toBe(BridgeErrorCode.InternalError);
     expect(((await afterDispose) as BridgeError).code).toBe(BridgeErrorCode.InternalError);
     expect(host.received).toHaveLength(1);
+  });
+
+  it('clears the timeout timer and pending entry if postMessage or onTraffic throws synchronously', async () => {
+    vi.useFakeTimers();
+    const events = new EventTarget();
+    const failingPeer = {
+      postMessage() {
+        throw new DOMException('Could not clone function', 'DataCloneError');
+      },
+    };
+    const client = new BridgeClient(
+      failingPeer,
+      events as unknown as {
+        addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+        removeEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+      },
+    );
+
+    const err = await client.request('data/set', {path: '/a', value: () => {}}, 5000).catch(e => e);
+    expect(err).toBeInstanceOf(DOMException);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const host = new FakeHost();
+    const throwingTrafficClient = new BridgeClient(host, host.events, () => {
+      throw new Error('traffic hook failed');
+    });
+    const trafficErr = await throwingTrafficClient
+      .request('data/get', {path: '/a'}, 5000)
+      .catch(e => e);
+    expect((trafficErr as Error).message).toBe('traffic hook failed');
+    expect(vi.getTimerCount()).toBe(0);
+
+    client.dispose();
+    throwingTrafficClient.dispose();
+  });
+
+  it('defaults function/call timeout to 30 seconds and other requests to 10 seconds', async () => {
+    vi.useFakeTimers();
+    const host = new FakeHost();
+    host.holdReplies = true;
+    const client = host.createClient();
+
+    const getPromise = client.request('data/get', {path: '/a'}).catch(e => e);
+    const fnPromise = client.request('function/call', {name: 'slow', args: {}}).catch(e => e);
+    let fnSettled = false;
+    void fnPromise.then(() => {
+      fnSettled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS);
+    expect(await getPromise).toMatchObject({code: BridgeErrorCode.Timeout});
+    expect(fnSettled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(
+      DEFAULT_FUNCTION_CALL_TIMEOUT_MS - DEFAULT_REQUEST_TIMEOUT_MS,
+    );
+    expect(await fnPromise).toMatchObject({code: BridgeErrorCode.Timeout});
+    client.dispose();
+  });
+
+  it('clears handlers and stops dispatching or posting when disposed inside onTraffic', async () => {
+    const host = new FakeHost();
+    const outboundClient: BridgeClient = new BridgeClient(host, host.events, traffic => {
+      if (traffic.direction === 'out') {
+        outboundClient.dispose();
+      }
+    });
+    const reqErr = await outboundClient.request('data/get', {path: '/a'}).catch(e => e);
+    expect(reqErr).toMatchObject({code: BridgeErrorCode.InternalError});
+    expect(host.received).toEqual([]);
+
+    const onNotify = vi.fn();
+    const inboundClient: BridgeClient = new BridgeClient(host, host.events, traffic => {
+      if (traffic.direction === 'in') {
+        inboundClient.dispose();
+      }
+    });
+    inboundClient.onNotification('data/changed', onNotify);
+    host.notify('data/changed', {path: '/a', value: 1});
+    expect(onNotify).not.toHaveBeenCalled();
+    expect((inboundClient as unknown as {handlers: Map<string, unknown>}).handlers.size).toBe(0);
   });
 });

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import {MAX_DIAGNOSTICS_PER_SECOND} from '../shared/protocol.js';
 import type {BridgeClient} from './bridge_client.js';
 
 /** Phase of a `ui/error` notification (bridge protocol section 3.10). */
@@ -36,8 +37,7 @@ export interface ErrorReporter {
   reportError(phase: ErrorPhase, details: ErrorDetails): void;
 }
 
-/** Most `ui/log` and `ui/error` messages sent per second (bridge protocol section 8). */
-export const MAX_DIAGNOSTICS_PER_SECOND = 50;
+export {MAX_DIAGNOSTICS_PER_SECOND};
 
 /** Most `csp` errors sent per second; a repeat of a violation already reported is not sent. */
 export const MAX_CSP_ERRORS_PER_SECOND = 5;
@@ -103,34 +103,56 @@ export function cspViolationMessage(directive: string, blockedUri: string): stri
 
 const FORBIDDEN_LOG_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
-/** Makes a logged value JSON-safe and small, dropping prototype-pollution keys. */
-export function toLoggable(value: unknown, depth = 0): unknown {
-  if (value instanceof Error) {
-    return {name: value.name, message: value.message};
-  }
-  if (value === null || typeof value === 'number' || typeof value === 'boolean') {
-    return value;
-  }
-  if (typeof value === 'string') {
-    return value.length > 2000 ? `${value.slice(0, 2000)}…` : value;
-  }
-  if (typeof value !== 'object') {
-    return String(value);
+function truncateLogString(value: string): string {
+  return value.length > 2000 ? `${value.slice(0, 2000)}…` : value;
+}
+
+function toLoggableObject(value: object, depth: number, ancestors: Set<object>): unknown {
+  if (ancestors.has(value)) {
+    return '[Circular]';
   }
   if (depth >= 3) {
     return Array.isArray(value) ? '[…]' : '{…}';
   }
-  if (Array.isArray(value)) {
-    return value.slice(0, 50).map(item => toLoggable(item, depth + 1));
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value).slice(0, 50)) {
-    if (FORBIDDEN_LOG_KEYS.has(key)) {
-      continue;
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.slice(0, 50).map(item => toLoggableValue(item, depth + 1, ancestors));
     }
-    out[key] = toLoggable(item, depth + 1);
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value).slice(0, 50)) {
+      if (!FORBIDDEN_LOG_KEYS.has(key)) {
+        out[key] = toLoggableValue(item, depth + 1, ancestors);
+      }
+    }
+    return out;
+  } finally {
+    ancestors.delete(value);
   }
-  return out;
+}
+
+function toLoggableValue(value: unknown, depth: number, ancestors: Set<object>): unknown {
+  if (value instanceof Error) {
+    return {name: truncateLogString(value.name), message: truncateLogString(value.message)};
+  }
+  if (value === null || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : String(value);
+  }
+  if (typeof value === 'string') {
+    return truncateLogString(value);
+  }
+  if (typeof value !== 'object') {
+    return String(value);
+  }
+  return toLoggableObject(value, depth, ancestors);
+}
+
+/** Makes a logged value JSON-safe and small, dropping prototype-pollution keys. */
+export function toLoggable(value: unknown, depth = 0): unknown {
+  return toLoggableValue(value, depth, new Set<object>());
 }
 
 const LEVELS = ['debug', 'info', 'warn', 'error'] as const;

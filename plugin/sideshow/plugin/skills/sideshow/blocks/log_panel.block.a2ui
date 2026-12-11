@@ -1,0 +1,12 @@
+// @sideshow kind=block id=log_panel export=log_root
+// @summary Searchable structured log viewer with optional header badge.
+// @data /title /badge /tone /entries[] {timestamp,level,tone,message,detail}
+
+$/title = ""
+$/badge = ""
+$/tone = "neutral"
+$/entries = []
+
+log_head = Row([Text($/title, "body", 1), Badge($/badge, $/tone)], "spaceBetween", "center")
+log_el = LogViewer($/entries, _, _, true)
+log_root = Column([log_head, log_el])

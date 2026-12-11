@@ -32,8 +32,10 @@ export function isPathAllowed(path: string, allowlist: readonly string[] | undef
     if (entry === '/') {
       return path.startsWith('/');
     }
-    const prefix = entry.endsWith('/') ? entry.slice(0, -1) : entry;
-    return path === prefix || path.startsWith(`${prefix}/`);
+    if (entry.endsWith('/')) {
+      return !/^\/+$/.test(entry) && path.startsWith(entry);
+    }
+    return path === entry || path.startsWith(`${entry}/`);
   });
 }
 

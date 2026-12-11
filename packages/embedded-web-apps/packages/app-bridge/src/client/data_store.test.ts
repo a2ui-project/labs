@@ -306,4 +306,102 @@ describe('DataStore', () => {
     await tick();
     expect(store.get('/a')).toBe(42);
   });
+
+  it('does not leak inFlight when a watch listener throws synchronously during write', async () => {
+    const transport = new ManualTransport();
+    const store = new DataStore(transport);
+    store.seed({'/a': 1}, ['/a']);
+    store.watch('/a', () => {
+      throw new Error('listener boom');
+    });
+
+    await expect(store.write('/a', 2)).rejects.toThrow('listener boom');
+    expect(transport.sets).toHaveLength(1);
+
+    // Once the in-flight host write settles, remote updates are no longer blocked.
+    transport.sets[0].reply.resolve({seq: 1, value: 2});
+    await tick();
+
+    // Remove throwing listener effect by writing a different assertion after checking applyRemote
+    const store2 = new DataStore(transport);
+    store2.seed({'/b': 1}, ['/b']);
+    let throwOnce = true;
+    store2.watch('/b', () => {
+      if (throwOnce) {
+        throwOnce = false;
+        throw new Error('one-time boom');
+      }
+    });
+    await expect(store2.write('/b', 2)).rejects.toThrow('one-time boom');
+    transport.sets[1].reply.resolve({seq: 1, value: 2});
+    await tick();
+    store2.applyRemote('/b', true, 99);
+    expect(store2.get('/b')).toBe(99);
+  });
+
+  it('sends writes in seq order when a watch listener triggers a re-entrant write', async () => {
+    const transport = new ManualTransport();
+    const store = new DataStore(transport);
+    store.seed({'/a': 1}, ['/a']);
+    let reentrantPromise: Promise<void> | undefined;
+    store.watch('/a', () => {
+      if (store.get('/a') === 2 && !reentrantPromise) {
+        reentrantPromise = store.write('/a', 3);
+      }
+    });
+
+    const first = store.write('/a', 2);
+    expect(transport.sets.map(s => ({seq: s.seq, value: s.value}))).toEqual([
+      {seq: 1, value: 2},
+      {seq: 2, value: 3},
+    ]);
+
+    transport.sets[0].reply.resolve({seq: 1, value: 2});
+    transport.sets[1].reply.resolve({seq: 2, value: 3});
+    await Promise.all([first, reentrantPromise]);
+    expect(store.get('/a')).toBe(3);
+  });
+
+  it('cleans up inFlight and reports error if transport.set throws synchronously', async () => {
+    const errors: unknown[] = [];
+    const gets: string[] = [];
+    const throwingTransport: DataTransport = {
+      get: path => {
+        gets.push(path);
+        return Promise.resolve({value: 1});
+      },
+      set: () => {
+        throw new Error('sync set boom');
+      },
+      subscribe: () => Promise.resolve({}),
+    };
+    const store = new DataStore(throwingTransport, (_path, error) => errors.push(error));
+    store.seed({'/a': 1}, ['/a']);
+
+    await expect(store.write('/a', 2)).rejects.toThrow('sync set boom');
+    expect(errors).toHaveLength(1);
+    expect(gets).toEqual(['/a']);
+    await tick();
+    store.applyRemote('/a', true, 7);
+    expect(store.get('/a')).toBe(7);
+  });
+
+  it('rejects undefined elements and sparse holes inside arrays', async () => {
+    const transport = new ManualTransport();
+    const store = new DataStore(transport);
+
+    await expect(store.write('/list', [undefined])).rejects.toThrow('/0 is undefined');
+    await expect(store.write('/sparse', new Array(2))).rejects.toThrow('/0 is undefined');
+    expect(transport.sets).toEqual([]);
+  });
+
+  it('removes empty listener sets when the last watcher unsubscribes', () => {
+    const transport = new ManualTransport();
+    const store = new DataStore(transport);
+    const stop = store.watch('/transient', () => {});
+    stop();
+    const internalListeners = (store as unknown as {listeners: Map<string, Set<unknown>>})
+      .listeners;
+    expect(internalListeners.has('/transient')).toBe(false);
+  });
 });

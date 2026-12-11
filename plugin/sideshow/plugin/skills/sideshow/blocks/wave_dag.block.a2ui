@@ -1,0 +1,12 @@
+// @sideshow kind=block id=wave_dag export=wave_root
+// @summary Mermaid wave dependency diagram with rollout badge (replaces wave_sequencer).
+// @data /title /badge /tone /dag
+
+$/title = ""
+$/badge = ""
+$/tone = "info"
+$/dag = ""
+
+wave_head = Row([Text($/title, "body", 1), Badge($/badge, $/tone)], "spaceBetween", "center")
+wave_diag = Text($/dag)
+wave_root = Column([wave_head, wave_diag])

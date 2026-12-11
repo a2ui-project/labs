@@ -28,6 +28,7 @@ import {
   reactAppCatalog,
   readTypings,
 } from './catalog.js';
+import {iterEnvelopeComponents} from './envelopes.js';
 import {RETURN_TYPES, argsSchema, isRecord, selectFunctions, tsObject} from './schema_ts.js';
 
 const PROMPT_EXAMPLE = 'Loan amortization explorer';
@@ -53,7 +54,7 @@ const RULES = [
   '### Writing the source',
   '',
   '- `source` is one React TSX file that default-exports a component named `App`, which takes no props: `export default function App() { ... }`.',
-  '- Import only from `react` and `a2ui`. The app has no network access, no other packages and no access to the host page.',
+  '- Import only from {importModules}. The app has no network access, no other packages and no access to the host page.',
   "- Never call `fetch`, `XMLHttpRequest`, `WebSocket` or `EventSource`, and never navigate the frame: the browser blocks them. Get outside data through an agent function or put it in the data model. If the user asks for live or external data, or a library, that you can't provide, say so in your text; never simulate it with made-up or random values.",
   '- Write `EmbeddedWebApp` with keyword arguments only: `EmbeddedWebApp(source=r"""...""", title="...", height=360, dataPaths=[...], functions=[...])`.',
   '- Write `source` inline in the `EmbeddedWebApp(...)` call as a raw triple-quoted string: `source=r"""` directly followed by the code, then `"""` to close it. Nothing inside a raw string is escaped, so write the code exactly as it should run.',
@@ -212,53 +213,49 @@ function catalogIds(messages: readonly AgentToRendererMessage[]): Set<string> {
     if (created && typeof created['catalogId'] === 'string') {
       ids.add(created['catalogId']);
     }
-    for (const envelope of ['createSurface', 'updateComponents'] as const) {
-      const body = isRecord(message[envelope]) ? message[envelope] : undefined;
-      const components = body && Array.isArray(body['components']) ? body['components'] : [];
-      for (const component of components) {
-        if (!isRecord(component)) {
-          continue;
-        }
-        const cid = component['@catalogId'] ?? component['catalogId'];
-        if (typeof cid === 'string') {
-          ids.add(cid);
-        }
+    for (const {component} of iterEnvelopeComponents(message)) {
+      if (!isRecord(component)) {
+        continue;
+      }
+      const cid = component['@catalogId'] ?? component['catalogId'];
+      if (typeof cid === 'string') {
+        ids.add(cid);
       }
     }
   }
   return ids;
 }
 
+function promoteRawSourceLiteral(dsl: string, source: string): string {
+  if (
+    !(source.includes('\n') || source.includes('\r')) ||
+    source.includes('"""') ||
+    source.endsWith('"')
+  ) {
+    return dsl;
+  }
+  // `@a2ui/agent` 0.2.1 emits `"""` rather than `r"""` for multiline strings without
+  // backslashes; promote to `r"""` so the worked example matches the raw-string rule.
+  const escaped = source.replaceAll('\\', '\\\\').replaceAll('\t', '\\t');
+  const plainLiteral = `"""${escaped}"""`;
+  const rawLiteral = `r"""${source}"""`;
+  if (!dsl.includes(rawLiteral) && dsl.includes(plainLiteral)) {
+    return dsl.replace(plainLiteral, () => rawLiteral);
+  }
+  return dsl;
+}
+
 function promoteRawSources(dsl: string, messages: readonly AgentToRendererMessage[]): string {
   let out = dsl;
   for (const raw of messages) {
     const message = raw as unknown as Record<string, unknown>;
-    for (const envelope of ['createSurface', 'updateComponents'] as const) {
-      const body = isRecord(message[envelope]) ? message[envelope] : undefined;
-      const components = body && Array.isArray(body['components']) ? body['components'] : [];
-      for (const component of components) {
-        if (
-          !isRecord(component) ||
-          component['component'] !== EMBEDDED_WEB_APP_COMPONENT ||
-          typeof component['source'] !== 'string'
-        ) {
-          continue;
-        }
-        const source = component['source'];
-        if (
-          (source.includes('\n') || source.includes('\r')) &&
-          !source.includes('"""') &&
-          !source.endsWith('"')
-        ) {
-          // `@a2ui/agent` 0.2.1 emits `"""` rather than `r"""` for multiline strings without
-          // backslashes; promote to `r"""` so the worked example matches the raw-string rule.
-          const escaped = source.replaceAll('\\', '\\\\').replaceAll('\t', '\\t');
-          const plainLiteral = `"""${escaped}"""`;
-          const rawLiteral = `r"""${source}"""`;
-          if (!out.includes(rawLiteral) && out.includes(plainLiteral)) {
-            out = out.replace(plainLiteral, () => rawLiteral);
-          }
-        }
+    for (const {component} of iterEnvelopeComponents(message)) {
+      if (
+        isRecord(component) &&
+        component['component'] === EMBEDDED_WEB_APP_COMPONENT &&
+        typeof component['source'] === 'string'
+      ) {
+        out = promoteRawSourceLiteral(out, component['source']);
       }
     }
   }
@@ -301,12 +298,14 @@ export function reactAppPrompt(
   const effectiveCatalogs = catalogs.some(catalog => catalog.id === EMBEDDED_WEB_APP_CATALOG_ID)
     ? catalogs
     : [...catalogs, reactAppCatalog()];
+  const hasBindings = options.bindings !== undefined && options.bindings.names.length > 0;
+  const importModules = hasBindings ? '`react`, `a2ui`, and `a2ui:bindings`' : '`react` and `a2ui`';
   // Substitute typings last so nothing inside them is replaced.
-  const rules = RULES.replace('{functions}', () =>
-    functionsSection(effectiveCatalogs, options.functions),
-  ).replace('{typings}', () => typingsForPrompt());
+  const rules = RULES.replace('{importModules}', () => importModules)
+    .replace('{functions}', () => functionsSection(effectiveCatalogs, options.functions))
+    .replace('{typings}', () => typingsForPrompt());
   const sections = [rules];
-  if (options.bindings !== undefined && options.bindings.names.length > 0) {
+  if (hasBindings && options.bindings !== undefined) {
     const declarations = options.bindings.declarations.trimEnd();
     sections.push(BINDINGS_SECTION.replace('{declarations}', () => declarations));
   }

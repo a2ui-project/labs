@@ -451,7 +451,7 @@ describe('repairReactApp and compileAndRepair', () => {
     expect(repairs[0].compileMs).toBeGreaterThanOrEqual(0);
     const app = appOf(fixed);
     expect(app['source']).toBe(originalSource);
-    expect(app['compiled']).toBe(initial.compiled);
+    expect(Object.hasOwn(app, 'compiled')).toBe(false);
 
     // Also verify a candidate with fewer errors that fails to transpile never overwrites valid JS.
     const twoTypeErrorsSource =
@@ -475,7 +475,7 @@ describe('repairReactApp and compileAndRepair', () => {
     expect(syntaxRepair.compiled).toBe(twoErrorsInitial.compiled);
   });
 
-  it('swaps partially improved type-only candidates and never attaches compiled on structural errors', async () => {
+  it('swaps partially improved candidates and omits compiled unless repair succeeds', async () => {
     const twoErrorsSource =
       'import { Text } from "a2ui";\n' +
       'export default function App() { return <Text>{missingOne} {missingTwo}</Text>; }\n';
@@ -496,7 +496,7 @@ describe('repairReactApp and compileAndRepair', () => {
     expect(improvedRepairs[0].source).toBe(oneErrorSource);
     expect(improvedRepairs[0].compiled).not.toBeNull();
     expect(appOf(improvedMessages)['source']).toBe(oneErrorSource);
-    expect(appOf(improvedMessages)['compiled']).toBe(improvedRepairs[0].compiled);
+    expect(Object.hasOwn(appOf(improvedMessages), 'compiled')).toBe(false);
 
     // Structural failure partially improved (2 structural errors -> 1 structural error):
     // source updates, but `compiled` is NOT attached to the outbound message.

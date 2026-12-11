@@ -721,10 +721,7 @@ export async function compileAndRepair(
         };
         delete updated['compiled'];
         updated = ReactAppTransformer.fillAllowlists(updated);
-        const hasStructuralError =
-          !repair.ok &&
-          checkReactApp(updated, {functions: transformer.declaredFunctions}).length > 0;
-        if (repair.compiled !== null && !hasStructuralError) {
+        if (repair.ok && repair.compiled !== null && repair.compiled.length > 0) {
           updated['compiled'] = repair.compiled;
         }
         components[componentIndex] = updated;
