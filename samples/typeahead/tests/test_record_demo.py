@@ -206,6 +206,7 @@ def test_convert_webm_to_outputs_runs_mp4_and_two_pass_gif(
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         assert kwargs.get("check") is True
         assert kwargs.get("stdin") is subprocess.DEVNULL
+        assert kwargs.get("errors") == "replace"
         assert kwargs.get("timeout", 0) > 0
         recorded_cmds.append(cmd)
         Path(cmd[-1]).write_bytes(b"out")

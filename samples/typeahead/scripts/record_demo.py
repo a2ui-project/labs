@@ -478,6 +478,7 @@ def _run_ffmpeg(cmd: list[str], step: str, *, timeout_seconds: float = 300.0) ->
             capture_output=True,
             stdin=subprocess.DEVNULL,
             text=True,
+            errors="replace",
             timeout=timeout_seconds,
         )
     except subprocess.TimeoutExpired as exc:
