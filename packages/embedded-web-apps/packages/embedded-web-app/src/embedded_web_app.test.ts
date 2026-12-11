@@ -774,6 +774,65 @@ describe('EmbeddedWebAppElement', () => {
     expect(fetchSpy).toHaveBeenCalledWith('https://new-fast.example/rt/v1/manifest.json');
   });
 
+  it('skips runtime loading and session startup when a pending update flushes after disconnect', async () => {
+    const messageListeners = new Set<EventListenerOrEventListenerObject>();
+    const origAdd = window.addEventListener.bind(window);
+    const origRemove = window.removeEventListener.bind(window);
+    vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'message' && listener) {
+        messageListeners.add(listener);
+      }
+      origAdd(type, listener, options);
+    });
+    vi.spyOn(window, 'removeEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'message' && listener) {
+        messageListeners.delete(listener);
+      }
+      origRemove(type, listener, options);
+    });
+
+    resetEmbeddedWebAppConfig();
+    configureEmbeddedWebApp({
+      runtimeBaseUrl: 'https://old.example/rt/v1/',
+      inlineDataUrls: false,
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify(MANIFEST)));
+
+    const {element} = await mountApp({source: 'export default function App() {}'});
+    expect(messageListeners.size).toBeGreaterThan(0);
+
+    // Queue an update, detach before Lit flushes updated(), and clear the runtime cache via
+    // reconfigure so a detached ensureRuntimeLoaded() call would visibly issue a fetch.
+    fetchSpy.mockClear();
+    setComponentProps({source: 'export default function AppV2() {}'});
+    expect(element.isUpdatePending).toBe(true);
+    element.remove();
+    configureEmbeddedWebApp({
+      runtimeBaseUrl: 'https://detached.example/rt/v1/',
+      inlineDataUrls: false,
+    });
+    await flushMicrotasks();
+    await element.updateComplete;
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(messageListeners.size).toBe(0);
+
+    // Reconnecting after another reconfigure fetches the newly configured runtime instead of
+    // reusing state populated while detached.
+    configureEmbeddedWebApp({
+      runtimeBaseUrl: 'https://reconnected.example/rt/v1/',
+      inlineDataUrls: false,
+    });
+    container.appendChild(element);
+    await flushMicrotasks();
+    await element.updateComplete;
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith('https://reconnected.example/rt/v1/manifest.json');
+  });
+
   it('caches resolveResource across non-document prop updates and clears the cache on disconnect', async () => {
     const {element, frame, postMessage} = await mountApp({
       source: 'export default function App() {}',

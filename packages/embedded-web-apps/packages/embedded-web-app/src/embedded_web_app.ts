@@ -279,6 +279,9 @@ export class EmbeddedWebAppElement extends SandboxedFrameElement<
   }
 
   protected override updated(changed: PropertyValues) {
+    if (!this.isConnected) {
+      return;
+    }
     if (this.context || this.node) {
       this.ensureRuntimeLoaded();
     }
@@ -383,9 +386,9 @@ export class EmbeddedWebAppElement extends SandboxedFrameElement<
         ? window.matchMedia('(prefers-color-scheme: dark)')
         : null;
     const onSchemeChange = () => this.refreshTheme();
-    colorScheme?.addEventListener?.('change', onSchemeChange);
+    colorScheme?.addEventListener('change', onSchemeChange);
     return () => {
-      colorScheme?.removeEventListener?.('change', onSchemeChange);
+      colorScheme?.removeEventListener('change', onSchemeChange);
       bridge.dispose();
       if (this.bridge === bridge) {
         this.bridge = null;
