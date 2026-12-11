@@ -5,7 +5,7 @@ __metadata:
   version: 8
   cacheKey: 10c0
 
-"@a2ui-labs/app-bridge@workspace:packages/app-bridge":
+"@a2ui-labs/app-bridge@workspace:*, @a2ui-labs/app-bridge@workspace:packages/app-bridge":
   version: 0.0.0-use.local
   resolution: "@a2ui-labs/app-bridge@workspace:packages/app-bridge"
   dependencies:
@@ -18,6 +18,25 @@ __metadata:
     zod: "npm:^3.25.76"
   peerDependencies:
     "@a2ui/web_core": ^0.17.0
+  languageName: unknown
+  linkType: soft
+
+"@a2ui-labs/embedded-web-app@workspace:packages/embedded-web-app":
+  version: 0.0.0-use.local
+  resolution: "@a2ui-labs/embedded-web-app@workspace:packages/embedded-web-app"
+  dependencies:
+    "@a2ui-labs/app-bridge": "workspace:*"
+    "@a2ui/sandbox": "npm:^0.1.0"
+    "@a2ui/web_core": "npm:^0.17.0"
+    eslint: "npm:^9.20.0"
+    lit: "npm:^3.3.3"
+    prettier: "npm:3.8.4"
+    typescript: "npm:^5.7.0"
+    vitest: "npm:^3.0.5"
+    zod: "npm:^3.25.76"
+  peerDependencies:
+    "@a2ui/web_core": ^0.17.0
+    lit: ^3.3.3
   languageName: unknown
   linkType: soft
 
