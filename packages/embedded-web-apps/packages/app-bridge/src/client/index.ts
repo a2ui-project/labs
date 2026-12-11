@@ -27,6 +27,7 @@ export {
   BridgeClient,
   BridgeError,
   BridgeErrorCode,
+  DEFAULT_FUNCTION_CALL_TIMEOUT_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   type BridgeEventSource,
   type BridgePeer,

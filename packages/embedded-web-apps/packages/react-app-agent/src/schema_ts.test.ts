@@ -41,11 +41,18 @@ describe('schema_ts helpers', () => {
     expect(tsType({const: undefined})).toBe('JsonValue');
     expect(tsType({type: 'array', items: {const: undefined}})).toBe('JsonValue[]');
     expect(tsType({enum: ['light', 'dark']})).toBe('"light" | "dark"');
+    expect(tsType({enum: []})).toBe('never');
+    expect(tsType({enum: ['light', undefined, 'light']})).toBe('"light"');
+    expect(tsType({enum: [undefined]})).toBe('never');
+    expect(tsType({oneOf: []})).toBe('never');
+    expect(tsType({anyOf: []})).toBe('never');
     expect(tsType({oneOf: [{type: 'string'}, {type: 'integer'}, {type: 'number'}]})).toBe(
       'string | number',
     );
     expect(tsType({anyOf: [{type: 'boolean'}, {type: 'null'}]})).toBe('boolean | null');
     expect(tsType({type: ['string', 'null']})).toBe('string | null');
+    expect(tsType({type: ['integer', 'number']})).toBe('number');
+    expect(tsType({type: []})).toBe('never');
     expect(tsType({type: 'array', items: {type: 'string'}})).toBe('string[]');
     expect(tsType({type: 'array', items: {type: 'object'}})).toBe(
       '({ [key: string]: JsonValue })[]',
@@ -72,6 +79,24 @@ describe('schema_ts helpers', () => {
     ).toBe('{ a: string; b?: boolean }');
   });
 
+  it('quotes non-identifier property keys in object schemas', () => {
+    expect(
+      tsObject({
+        properties: {
+          'content-type': {type: 'string'},
+          'first name': {type: 'string'},
+          '0': {type: 'number'},
+          '': {type: 'boolean'},
+          'a"b': {type: 'string'},
+          $valid_1: {type: 'number'},
+        },
+        required: ['content-type', '$valid_1'],
+      }),
+    ).toBe(
+      '{ "0"?: number; "content-type": string; "first name"?: string; ""?: boolean; "a\\"b"?: string; $valid_1: number }',
+    );
+  });
+
   it('extracts args schema from top-level properties or allOf branches', () => {
     const direct = {properties: {args: {type: 'object', properties: {x: {type: 'number'}}}}};
     expect(argsSchema(direct)).toEqual(direct.properties.args);
@@ -83,6 +108,13 @@ describe('schema_ts helpers', () => {
       ],
     };
     expect(argsSchema(viaAllOf)).toEqual(viaAllOf.allOf[1].properties!.args);
+
+    const viaParameters = {
+      name: 'listFn',
+      returnType: 'string',
+      parameters: {type: 'object', properties: {query: {type: 'string'}}, required: ['query']},
+    };
+    expect(argsSchema(viaParameters)).toEqual(viaParameters.parameters);
     expect(argsSchema({})).toBeUndefined();
   });
 

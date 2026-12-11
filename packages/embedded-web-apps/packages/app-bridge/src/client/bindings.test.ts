@@ -187,4 +187,104 @@ describe('linkBindings', () => {
     expect(linked).toBe('const label = "a2ui:bindings";\nexport default 1;');
     expect(made).toEqual([]);
   });
+
+  it('does not rewrite import snippets inside inline strings or multiline template literals', () => {
+    const code = [
+      'const help = "Use import from \'a2ui:bindings\'";',
+      'const example = "Try import { fake } from \'a2ui:bindings\'";',
+      'const semi = "Tip; import { stop } from \'a2ui:bindings\'";',
+      'const doc = `',
+      "  import { templated } from 'a2ui:bindings';",
+      '`;',
+      'export default function App() { return help + example + semi + doc; }',
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual([]);
+    const {linked, made} = link(code);
+    expect(linked).toBe(code);
+    expect(made).toEqual([]);
+  });
+
+  it('preserves matched specifier quotes and leading indentation while leaving strings intact', () => {
+    const code = [
+      'const a = 1;',
+      "  import { go } from 'a2ui:bindings';",
+      'const help = "Use import from \'a2ui:bindings\'";',
+      'const semi = "Tip; import { stop } from \'a2ui:bindings\'";',
+    ].join('\n');
+
+    const linked = linkBindings(code, () => "blob:o'clock");
+
+    expect(linked).toBe(
+      [
+        'const a = 1;',
+        "  import { go } from 'blob:o\\'clock';",
+        'const help = "Use import from \'a2ui:bindings\'";',
+        'const semi = "Tip; import { stop } from \'a2ui:bindings\'";',
+      ].join('\n'),
+    );
+  });
+
+  it('strips comments inside import lists and handles semicolon-free preceding exports', () => {
+    const code = [
+      'export const config = {a: 1}',
+      'import {',
+      '  // line comment before binding',
+      '  estimateTravelTime,',
+      '  /* block comment */ formatCurrency as money,',
+      "} from 'a2ui:bindings'",
+      'export {go} from "a2ui:bindings"',
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual(['estimateTravelTime', 'formatCurrency', 'go']);
+    const {linked} = link(code);
+    expect(linked).toContain(`} from '${BLOB}'`);
+    expect(linked).toContain(`export {go} from "${BLOB}"`);
+    expect(linked).toContain('export const config = {a: 1}');
+  });
+
+  it('finds namespace members inside template interpolations and handles regexes and division', () => {
+    const code = [
+      'const re = /"import"/g;',
+      'const ratio = a / b / c;',
+      "import * as fns from 'a2ui:bindings';",
+      "const out = `import { fake } from 'a2ui:bindings' ${fns.formatCurrency({value: ratio})}`;",
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual(['formatCurrency']);
+    const {linked} = link(code);
+    expect(linked).toContain(`import * as fns from '${BLOB}';`);
+    expect(linked).toContain(
+      "`import { fake } from 'a2ui:bindings' ${fns.formatCurrency({value: ratio})}`",
+    );
+  });
+
+  it('distinguishes division after ++/--, keyword properties, and regexes after control headers', () => {
+    const code = [
+      'if (ok) /a`b/.test(s);',
+      'if (ok) /{/.test(s);',
+      "import * as fns from 'a2ui:bindings';",
+      'const x = a++ / fns.first() / 2;',
+      'const y = b-- / fns.second() / 2;',
+      'const z = obj.in / fns.third() / 2;',
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual(['first', 'second', 'third']);
+    const {linked} = link(code);
+    expect(linked).toContain(`import * as fns from '${BLOB}';`);
+  });
+
+  it('does not treat re-export aliases as local objects and supports string-literal specifiers', () => {
+    const code = [
+      "export * as ns from 'a2ui:bindings';",
+      "export { default as d, 'quotedFn' as aliasFn } from 'a2ui:bindings';",
+      'ns.unrelated();',
+      'd.alsoUnrelated();',
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual(['quotedFn']);
+    const {linked} = link(code);
+    expect(linked).toContain(`export * as ns from '${BLOB}';`);
+    expect(linked).toContain(`export { default as d, 'quotedFn' as aliasFn } from '${BLOB}';`);
+  });
 });

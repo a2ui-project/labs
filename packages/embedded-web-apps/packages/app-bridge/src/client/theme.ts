@@ -14,31 +14,25 @@
  * limitations under the License.
  */
 
-import type {ThemeFontFace} from './fonts.js';
+import type {ThemeTokens} from '../shared/protocol.js';
 
-/** Theme tokens as the host sends them in `app/initialize` and `theme/changed`. */
-export interface ThemeTokens {
-  readonly colorScheme?: 'light' | 'dark';
-  readonly cssVars?: Readonly<Record<string, string>>;
-  /** Font faces of the theme fonts; see `loadFontFaces`. */
-  readonly fontFaces?: readonly ThemeFontFace[];
-}
+export type {ThemeTokens};
 
 /** The resolved theme exposed to embedded web apps. */
 export interface Theme {
-  colorScheme: 'light' | 'dark';
-  colors: {
-    primary: string;
-    onPrimary: string;
-    secondary: string;
-    background: string;
-    onBackground: string;
-    surface: string;
-    onSurface: string;
-    border: string;
+  readonly colorScheme: 'light' | 'dark';
+  readonly colors: {
+    readonly primary: string;
+    readonly onPrimary: string;
+    readonly secondary: string;
+    readonly background: string;
+    readonly onBackground: string;
+    readonly surface: string;
+    readonly onSurface: string;
+    readonly border: string;
   };
-  fontFamily: string;
-  cssVars: {[name: string]: string};
+  readonly fontFamily: string;
+  readonly cssVars: Readonly<Record<string, string>>;
 }
 
 /** Values used when the host sends no variable for a color, close to the basic catalog defaults. */
@@ -67,17 +61,19 @@ const COLOR_VARIABLES: Readonly<Record<keyof Theme['colors'], string>> = {
   border: '--a2ui-color-border',
 };
 
+const mutableTheme = {
+  colorScheme: 'light' as 'light' | 'dark',
+  colors: {...FALLBACK_COLORS},
+  fontFamily: FALLBACK_FONT,
+  cssVars: {} as Record<string, string>,
+};
+
 /**
  * The current theme. The object is updated in place, so code that reads `theme.colors.primary`
  * later sees the new value; subscribers registered via {@link subscribeTheme} are notified on
  * every change.
  */
-export const theme: Theme = {
-  colorScheme: 'light',
-  colors: {...FALLBACK_COLORS},
-  fontFamily: FALLBACK_FONT,
-  cssVars: {},
-};
+export const theme: Theme = mutableTheme;
 
 const listeners = new Set<() => void>();
 const appliedVarsByRoot = new WeakMap<HTMLElement, Set<string>>();
@@ -93,7 +89,7 @@ function isSafeVariable(name: string, value: string): boolean {
  * disappeared from the previous theme, refreshes {@link theme}, and notifies subscribers.
  */
 export function applyTheme(
-  tokens: ThemeTokens,
+  tokens: Partial<ThemeTokens> = {},
   root: HTMLElement = document.documentElement,
 ): void {
   const previousVars = appliedVarsByRoot.get(root);
@@ -116,12 +112,12 @@ export function applyTheme(
   appliedVarsByRoot.set(root, nextVars);
   const colorScheme = tokens.colorScheme === 'dark' ? 'dark' : 'light';
   root.style.colorScheme = colorScheme;
-  theme.colorScheme = colorScheme;
-  theme.cssVars = cssVars;
+  mutableTheme.colorScheme = colorScheme;
+  mutableTheme.cssVars = cssVars;
   for (const key of Object.keys(COLOR_VARIABLES) as Array<keyof Theme['colors']>) {
-    theme.colors[key] = cssVars[COLOR_VARIABLES[key]] || FALLBACK_COLORS[key];
+    mutableTheme.colors[key] = cssVars[COLOR_VARIABLES[key]] || FALLBACK_COLORS[key];
   }
-  theme.fontFamily = cssVars['--a2ui-font-family'] || FALLBACK_FONT;
+  mutableTheme.fontFamily = cssVars['--a2ui-font-family'] || FALLBACK_FONT;
   version++;
   for (const listener of [...listeners]) {
     listener();

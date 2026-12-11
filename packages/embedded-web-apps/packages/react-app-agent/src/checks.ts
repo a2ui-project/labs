@@ -16,13 +16,15 @@
 
 /** Structural checks of one React `EmbeddedWebApp` component, with structured diagnostics. */
 
+import {hasForbiddenSegment, isPathAllowed} from '@a2ui-labs/app-bridge/host';
 import {type A2uiErrorDetail, A2uiValidationError} from '@a2ui/web_core/errors';
 
 import {
   A2UI_MODULE_EXPORT_SET,
+  type ReactAppSourceAnalysis,
   type ReactAppSourceFacts,
-  reactAppSourceFacts,
-  stripComments,
+  analyzeReactAppSource,
+  matchOutsideStrings,
 } from './source.js';
 
 /** The modules a ReactApp may import, as the runtime's import map maps them. */
@@ -60,8 +62,8 @@ export type ReactAppDiagnosticCode =
 // `import x from "m"`, `import {a, b} from "m"`, `import "m"`, `export ... from "m"`.
 const STATIC_IMPORT_RE =
   /(?:^|[\s;}])(?:import|export)\b(?:[\s\w{},*$]*?\bfrom)?\s*(['"])([^'"\n]+)\1/g;
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(?:(['"`])([^'"`\n]*)\1\s*\))?/g;
-const REQUIRE_RE = /\brequire\s*\(/;
+const DYNAMIC_IMPORT_RE = /(?<![\w$.])import\s*\(\s*(?:(['"`])([^'"`\n]*)\1\s*\))?/g;
+const REQUIRE_RE = /(?<![\w$.])require\s*\(/;
 const DEFAULT_EXPORT_RE = /\bexport\s+default\b|\bexport\s*\{[^}]*\bas\s+default\b/;
 const SEGMENT = String.raw`(?:[^~/]|~[01])*`;
 // An absolute JSON pointer, or a path relative to the component's data context.
@@ -209,38 +211,41 @@ function formatValue(value: unknown): string {
   }
 }
 
-function importedModules(code: string): {modules: string[]; other: string[]} {
+function importedModules(code: string, masked: string): {modules: string[]; other: string[]} {
   const modules: string[] = [];
-  for (const match of code.matchAll(STATIC_IMPORT_RE)) {
+  for (const match of matchOutsideStrings(STATIC_IMPORT_RE, code, masked)) {
     modules.push(match[2]);
   }
   const other: string[] = [];
-  for (const match of code.matchAll(DYNAMIC_IMPORT_RE)) {
+  for (const match of matchOutsideStrings(DYNAMIC_IMPORT_RE, code, masked)) {
     if (match[2] === undefined) {
       other.push('a dynamic `import()` of a computed module');
     } else {
       modules.push(match[2]);
     }
   }
-  if (REQUIRE_RE.test(code)) {
+  if (REQUIRE_RE.test(masked)) {
     other.push("`require()`, which the runtime doesn't define");
   }
   return {modules, other};
 }
 
-function checkSource(source: unknown): Array<readonly [ReactAppDiagnosticCode, string]> {
+function checkSource(
+  source: unknown,
+  analysis?: ReactAppSourceAnalysis,
+): Array<readonly [ReactAppDiagnosticCode, string]> {
   if (typeof source !== 'string' || !source.trim()) {
     return [['missing_source', "`source` must be the app's TSX code as a non-empty string."]];
   }
   const problems: Array<readonly [ReactAppDiagnosticCode, string]> = [];
-  const code = stripComments(source);
-  if (!DEFAULT_EXPORT_RE.test(code)) {
+  const {code, masked} = analysis ?? analyzeReactAppSource(source);
+  if (!DEFAULT_EXPORT_RE.test(masked)) {
     problems.push([
       'missing_default_export',
       'The app must default-export its component: `export default function App() { ... }`.',
     ]);
   }
-  const {modules, other} = importedModules(code);
+  const {modules, other} = importedModules(code, masked);
   const allowed = ALLOWED_MODULES.map(moduleName => `\`${moduleName}\``).join(', ');
   for (const moduleName of new Set(modules)) {
     if (!ALLOWED_MODULE_SET.has(moduleName)) {
@@ -287,6 +292,12 @@ function checkStringList(
           " leave it off for a path relative to the component's data" +
           ' context), and write `~` as `~0` and `/` inside a key as `~1`.',
       ]);
+    } else if (jsonPointers && hasForbiddenSegment(item)) {
+      problems.push([
+        code,
+        `${what}; ${formatValue(item)} contains a forbidden property segment` +
+          ' (`__proto__`, `constructor`, or `prototype`).',
+      ]);
     }
   }
   return problems;
@@ -304,14 +315,41 @@ function checkHeight(value: unknown): Array<readonly [ReactAppDiagnosticCode, st
   return [];
 }
 
-function pathListed(path: string, entries: readonly string[]): boolean {
-  for (const entry of entries) {
-    const prefix = entry.endsWith('/') ? entry.slice(0, -1) : entry;
-    if (path === prefix || path.startsWith(`${prefix}/`)) {
-      return true;
+function checkAllowlistCoverage(
+  prop: string,
+  used: readonly string[],
+  dynamic: boolean,
+  what: string,
+  entries: unknown,
+): RawProblem[] {
+  if (!Array.isArray(entries)) {
+    if (used.length === 0 && !dynamic) {
+      return [];
+    }
+    return [
+      [
+        prop,
+        'missing_allowlist',
+        `\`${prop}\` is missing, and the surface refuses everything an` +
+          ` EmbeddedWebApp doesn't list. List every one of the ${what} in` +
+          ` \`${prop}\`.`,
+      ],
+    ];
+  }
+  const names = entries.filter((entry): entry is string => typeof entry === 'string');
+  const found: RawProblem[] = [];
+  for (const item of used) {
+    const ok = prop === 'dataPaths' ? isPathAllowed(item, names) : names.includes(item);
+    if (!ok) {
+      found.push([
+        prop,
+        'unlisted_use',
+        `The app uses \`${item}\`, but \`${prop}\` doesn't list it, so the` +
+          ` surface will refuse it. Add it to \`${prop}\`.`,
+      ]);
     }
   }
-  return false;
+  return found;
 }
 
 function checkCoverage(
@@ -333,33 +371,8 @@ function checkCoverage(
     ['actions', [...facts.actions].sort(), facts.dynamicActions, 'actions it dispatches'],
   ];
   for (const [prop, used, dynamic, what] of uses) {
-    if (malformed.has(prop)) {
-      continue;
-    }
-    const entries = component[prop];
-    if (!Array.isArray(entries)) {
-      if (used.length > 0 || dynamic) {
-        found.push([
-          prop,
-          'missing_allowlist',
-          `\`${prop}\` is missing, and the surface refuses everything an` +
-            ` EmbeddedWebApp doesn't list. List every one of the ${what} in` +
-            ` \`${prop}\`.`,
-        ]);
-      }
-      continue;
-    }
-    const names = entries.filter((entry): entry is string => typeof entry === 'string');
-    for (const item of used) {
-      const ok = prop === 'dataPaths' ? pathListed(item, names) : names.includes(item);
-      if (!ok) {
-        found.push([
-          prop,
-          'unlisted_use',
-          `The app uses \`${item}\`, but \`${prop}\` doesn't list it, so the` +
-            ` surface will refuse it. Add it to \`${prop}\`.`,
-        ]);
-      }
+    if (!malformed.has(prop)) {
+      found.push(...checkAllowlistCoverage(prop, used, dynamic, what, component[prop]));
     }
   }
   return found;
@@ -427,23 +440,7 @@ function checkUses(
   return found;
 }
 
-/**
- * Checks the structure of one `ReactApp` component without a TypeScript toolchain.
- *
- * Returns every problem found, in property order; empty when the component passes.
- */
-export function checkReactApp(
-  component: Readonly<Record<string, unknown>>,
-  options: CheckReactAppOptions = {},
-): ReactAppDiagnostic[] {
-  const {surfaceId, functions} = options;
-  const declaredFunctions = functions !== undefined ? new Set(functions) : undefined;
-  const source = component['source'];
-  const found: RawProblem[] = checkSource(source).map(([code, message]) => [
-    'source',
-    code,
-    message,
-  ]);
+function checkDeclaredLists(component: Readonly<Record<string, unknown>>): RawProblem[] {
   const lists: RawProblem[] = [];
   for (const prop of Object.keys(LIST_RULES)) {
     if (Object.hasOwn(component, prop) && component[prop] !== undefined) {
@@ -452,11 +449,11 @@ export function checkReactApp(
       }
     }
   }
-  if (typeof source === 'string' && source.trim()) {
-    const malformed = new Set(lists.map(([prop]) => prop));
-    found.push(...checkUses(reactAppSourceFacts(source), component, declaredFunctions, malformed));
-  }
-  found.push(...lists);
+  return lists;
+}
+
+function checkExtraProperties(component: Readonly<Record<string, unknown>>): RawProblem[] {
+  const found: RawProblem[] = [];
   if (Object.hasOwn(component, 'compiled') && component['compiled'] !== undefined) {
     found.push([
       'compiled',
@@ -469,6 +466,35 @@ export function checkReactApp(
       found.push(['height', code, message]);
     }
   }
+  return found;
+}
+
+/**
+ * Internal entry point for {@link checkReactApp} that reuses a precomputed
+ * {@link ReactAppSourceAnalysis} so callers like `ReactAppTransformer` scan `source` once.
+ */
+export function checkReactAppWithAnalysis(
+  component: Readonly<Record<string, unknown>>,
+  options: CheckReactAppOptions = {},
+  analysis?: ReactAppSourceAnalysis,
+): ReactAppDiagnostic[] {
+  const {surfaceId, functions} = options;
+  const declaredFunctions = functions !== undefined ? new Set(functions) : undefined;
+  const source = component['source'];
+  const effectiveAnalysis =
+    analysis ??
+    (typeof source === 'string' && source.trim() ? analyzeReactAppSource(source) : undefined);
+  const found: RawProblem[] = checkSource(source, effectiveAnalysis).map(([code, message]) => [
+    'source',
+    code,
+    message,
+  ]);
+  const lists = checkDeclaredLists(component);
+  if (effectiveAnalysis !== undefined) {
+    const malformed = new Set(lists.map(([prop]) => prop));
+    found.push(...checkUses(effectiveAnalysis.facts, component, declaredFunctions, malformed));
+  }
+  found.push(...lists, ...checkExtraProperties(component));
   const fallbackRank = PROPERTY_ORDER.length;
   found.sort(
     (a, b) =>
@@ -487,4 +513,16 @@ export function checkReactApp(
         surfaceId,
       }),
   );
+}
+
+/**
+ * Checks the structure of one `ReactApp` component without a TypeScript toolchain.
+ *
+ * Returns every problem found, in property order; empty when the component passes.
+ */
+export function checkReactApp(
+  component: Readonly<Record<string, unknown>>,
+  options: CheckReactAppOptions = {},
+): ReactAppDiagnostic[] {
+  return checkReactAppWithAnalysis(component, options);
 }

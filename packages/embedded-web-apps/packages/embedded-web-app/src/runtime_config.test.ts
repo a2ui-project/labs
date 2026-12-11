@@ -51,6 +51,7 @@ function decodeDataUrl(dataUrl: string): string {
 describe('runtime configuration', () => {
   afterEach(() => {
     resetEmbeddedWebAppConfig();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -83,6 +84,8 @@ describe('runtime configuration', () => {
       themeVariables: ['--brand-ink'],
       fontFaces,
     });
+    // @ts-expect-error -- sandbox is forwarded to @a2ui/sandbox and omitted from getEmbeddedWebAppConfig().
+    expect(getEmbeddedWebAppConfig().sandbox).toBeUndefined();
     expect(getSandboxConfig().baseUrl).toBe('https://sandbox.example/proxy/');
 
     resetEmbeddedWebAppConfig();
@@ -388,6 +391,230 @@ describe('runtime configuration', () => {
     expect(rewrittenEntry).toContain('import("a2ui-chunk/after-tpl-regex.js")');
     expect(rewrittenEntry).toContain('import("a2ui-chunk/lazy.js")');
     expect(rewrittenEntry).toContain('const fake=/import "\\.\\/fake\\.js"/;');
+  });
+
+  it('skips regex literals after statement-header parentheses and export default', async () => {
+    const baseUrl = new URL('http://localhost/rt/');
+    const manifest: EmbeddedWebAppRuntimeManifest = {
+      version: '0.1.0',
+      protocolVersion: '1',
+      importMap: {
+        imports: {
+          'entry': './entry.js',
+          'default-regex': './default-regex.js',
+        },
+      },
+      entry: 'entry',
+      stylesheet: '',
+      preload: [],
+    };
+    const entrySource = [
+      'if(a)/"/.test(b);export const afterIf=import("./after-if.js");',
+      'while(a)/\'/g.test(b);for(const x of y)/`/.test(x);for await(const x of y)/"/.test(x);with(a)/"/.test(b);export const afterLoops=import("./after-loops.js");',
+      'if(import("./inside-if.js"))/"/.test(b);export const afterNested=import("./after-nested.js");',
+      'const d1=obj.if(a)/2;const s1="/";export const afterIfDiv=import("./after-if-div.js");',
+      'const d2=obj.default/2;const s2="/";export const afterDefaultDiv=import("./after-default-div.js");',
+      'export default /"/.test(b);export const afterDefaultCall=import("./after-default-call.js");',
+    ].join('\n');
+    const files: Record<string, string> = {
+      'http://localhost/rt/entry.js': entrySource,
+      'http://localhost/rt/default-regex.js':
+        'export default /"/;export const afterDefault=import("./after-default.js");',
+      'http://localhost/rt/after-if.js': 'export const a = 1;',
+      'http://localhost/rt/after-loops.js': 'export const b = 2;',
+      'http://localhost/rt/inside-if.js': 'export const c = 3;',
+      'http://localhost/rt/after-nested.js': 'export const d = 4;',
+      'http://localhost/rt/after-if-div.js': 'export const e = 5;',
+      'http://localhost/rt/after-default-div.js': 'export const f = 6;',
+      'http://localhost/rt/after-default-call.js': 'export const g = 7;',
+      'http://localhost/rt/after-default.js': 'export const h = 8;',
+    };
+    const requested: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      const url = String(input);
+      requested.push(url);
+      const body = files[url];
+      return body === undefined ? new Response('not found', {status: 404}) : new Response(body);
+    });
+
+    const inlined = await inlineRuntimeAsDataUrls(manifest, baseUrl, {fetch: fetchImpl});
+
+    expect(requested.sort()).toEqual(Object.keys(files).sort());
+    const rewrittenEntry = decodeDataUrl(inlined.importMap.imports['entry']);
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-if.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-loops.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/inside-if.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-nested.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-if-div.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-default-div.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-default-call.js")');
+    expect(decodeDataUrl(inlined.importMap.imports['default-regex'])).toContain(
+      'import("a2ui-chunk/after-default.js")',
+    );
+  });
+
+  it('treats `of` as division outside for-of headers, allows regex after `of` in for-of, and handles CRLF line continuations', async () => {
+    const baseUrl = new URL('http://localhost/rt/');
+    const manifest: EmbeddedWebAppRuntimeManifest = {
+      version: '0.1.0',
+      protocolVersion: '1',
+      importMap: {imports: {'entry': './entry.js'}},
+      entry: 'entry',
+      stylesheet: '',
+      preload: [],
+    };
+    const entrySource = [
+      'const of=10;const r=of/2;const s="/";export const afterOfDiv=import("./after-of-div.js");',
+      'for(let of=1;of/2<5;of++){const s="/";}export const afterForVar=import("./after-for-var.js");',
+      'for(const x of /"/.exec(s)??[]){}export const afterForOfRegex=import("./after-for-of-regex.js");',
+      'for await(const [x] of /"/.exec(s)??[]){}export const afterForAwaitOfRegex=import("./after-for-await-of-regex.js");',
+      'const crlf="hello \\\r\nimport \'./fake-crlf.js\'";export const afterCrlf=import("./after-crlf.js");',
+      "const lf='line1 \\\nimport \"./fake-lf.js\"';export const afterLf=import('./after-lf.js');",
+    ].join('\n');
+    const files: Record<string, string> = {
+      'http://localhost/rt/entry.js': entrySource,
+      'http://localhost/rt/after-of-div.js': 'export const a = 1;',
+      'http://localhost/rt/after-for-var.js': 'export const b = 2;',
+      'http://localhost/rt/after-for-of-regex.js': 'export const c = 3;',
+      'http://localhost/rt/after-for-await-of-regex.js': 'export const d = 4;',
+      'http://localhost/rt/after-crlf.js': 'export const e = 5;',
+      'http://localhost/rt/after-lf.js': 'export const f = 6;',
+    };
+    const requested: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      const url = String(input);
+      requested.push(url);
+      const body = files[url];
+      return body === undefined ? new Response('not found', {status: 404}) : new Response(body);
+    });
+
+    const inlined = await inlineRuntimeAsDataUrls(manifest, baseUrl, {fetch: fetchImpl});
+
+    expect(requested.sort()).toEqual(Object.keys(files).sort());
+    const rewrittenEntry = decodeDataUrl(inlined.importMap.imports['entry']);
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-of-div.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-for-var.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-for-of-regex.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-for-await-of-regex.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-crlf.js")');
+    expect(rewrittenEntry).toContain('import("a2ui-chunk/after-lf.js")');
+  });
+
+  it('JSON-escapes rewritten specifiers containing quotes or backslashes', async () => {
+    const baseUrl = new URL('http://localhost/rt/');
+    const quotedKey = 'pkg"\\quoted';
+    const manifest: EmbeddedWebAppRuntimeManifest = {
+      version: '0.1.0',
+      protocolVersion: '1',
+      importMap: {
+        imports: {
+          'entry': './entry.js',
+          [quotedKey]: './dep.js',
+        },
+      },
+      entry: 'entry',
+      stylesheet: '',
+      preload: [],
+    };
+    const files: Record<string, string> = {
+      'http://localhost/rt/entry.js':
+        "import './dep.js';\nimport './o\\'brien.js';\nexport const ok = 1;\n",
+      'http://localhost/rt/dep.js': 'export const dep = 1;',
+      "http://localhost/rt/o'brien.js": 'export const quoted = 2;',
+    };
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      const body = files[String(input)];
+      return body === undefined ? new Response('not found', {status: 404}) : new Response(body);
+    });
+
+    const inlined = await inlineRuntimeAsDataUrls(manifest, baseUrl, {fetch: fetchImpl});
+    const rewrittenEntry = decodeDataUrl(inlined.importMap.imports['entry']);
+    expect(rewrittenEntry).toContain(`import ${JSON.stringify(quotedKey)};`);
+    expect(rewrittenEntry).toContain(`import ${JSON.stringify("a2ui-chunk/o'brien.js")};`);
+  });
+
+  it('rejects post-redirect responses outside baseUrl and allows same-directory redirects during inlining', async () => {
+    const baseUrl = new URL('http://localhost/a2ui-sandbox/rt/v1/');
+    const makeRedirectedResponse = (body: string, finalUrl: string): Response => {
+      const response = new Response(body, {status: 200});
+      Object.defineProperty(response, 'url', {value: finalUrl});
+      return response;
+    };
+
+    // Auth-proxy redirect of a JS module to /login must be rejected.
+    const loginRedirectFetch = vi.fn<typeof fetch>(async () =>
+      makeRedirectedResponse('<html>login</html>', 'http://localhost/login'),
+    );
+    await expect(
+      inlineRuntimeAsDataUrls(
+        {
+          ...MANIFEST,
+          importMap: {imports: {'a2ui-runtime': './entry.js'}},
+          preload: [],
+          stylesheet: '',
+        },
+        baseUrl,
+        {fetch: loginRedirectFetch},
+      ),
+    ).rejects.toThrow('resolves outside the runtime base URL');
+
+    // Cross-origin redirect of a stylesheet must be rejected.
+    const cssRedirectFetch = vi.fn<typeof fetch>(async input => {
+      const url = String(input);
+      if (url.endsWith('.css')) {
+        return makeRedirectedResponse('body {}', 'https://evil.example/steal.css');
+      }
+      return makeRedirectedResponse('export const x = 1;', url);
+    });
+    await expect(
+      inlineRuntimeAsDataUrls(
+        {
+          ...MANIFEST,
+          importMap: {imports: {'a2ui-runtime': './entry.js'}},
+          preload: [],
+          stylesheet: './style.css',
+        },
+        baseUrl,
+        {fetch: cssRedirectFetch},
+      ),
+    ).rejects.toThrow('resolves outside the runtime base URL');
+
+    // Same-directory redirect within baseUrl succeeds.
+    const sameDirFetch = vi.fn<typeof fetch>(async () =>
+      makeRedirectedResponse(
+        'export const ok = 1;',
+        'http://localhost/a2ui-sandbox/rt/v1/entry-v2.js',
+      ),
+    );
+    const inlined = await inlineRuntimeAsDataUrls(
+      {
+        ...MANIFEST,
+        importMap: {imports: {'a2ui-runtime': './entry.js'}},
+        preload: [],
+        stylesheet: '',
+      },
+      baseUrl,
+      {fetch: sameDirFetch},
+    );
+    expect(decodeDataUrl(inlined.importMap.imports['a2ui-runtime'])).toBe('export const ok = 1;');
+  });
+
+  it('throws a descriptive Error instead of ReferenceError when document is undefined', async () => {
+    vi.stubGlobal('document', undefined);
+
+    expect(() => resolveRuntimeBaseUrl()).toThrow(
+      'options.documentBase is required outside a browser document.',
+    );
+    await expect(loadRuntime()).rejects.toThrow(
+      'options.documentBase is required outside a browser document.',
+    );
+
+    // Explicit documentBase and absolute runtimeBaseUrl both work without global document.
+    expect(resolveRuntimeBaseUrl({documentBase: 'https://host.example/app/'}).href).toBe(
+      'https://host.example/a2ui-sandbox/embedded-web-app/v1/',
+    );
+    configureEmbeddedWebApp({runtimeBaseUrl: 'https://cdn.example/rt/v1'});
+    expect(resolveRuntimeBaseUrl().href).toBe('https://cdn.example/rt/v1/');
   });
 
   it('fetches mutually importing chunks once and preserves case-insensitive data: URLs', async () => {

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import {readFileSync, readdirSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -24,13 +24,17 @@ import {describe, expect, it} from 'vitest';
 
 import {A2UI_TYPINGS} from './assets/a2ui_typings.js';
 import {
+  ALLOWED_MODULES,
+  BINDINGS_MODULE,
   EMBEDDED_WEB_APP_CATALOG_ID,
   EMBEDDED_WEB_APP_COMPONENT,
   reactAppCatalog,
   reactAppExamples,
 } from './index.js';
+import {A2UI_MODULE_EXPORTS} from './source.js';
 
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
+const RUNTIME_DIR = join(SRC_DIR, '..', '..', 'react-app-runtime');
 const NODE_IMPORT_RE =
   /(?:from\s+|import\s+|import\s*\(\s*|require\s*\(\s*)['"](?:node:[^'"]+|fs|path|os|child_process|module|url)['"]/;
 
@@ -107,6 +111,42 @@ describe('reactAppCatalog and reactAppExamples', () => {
     expect(A2UI_TYPINGS).toContain('export function VegaChart');
   });
 
+  it('rejects non-positive heights and empty strings in schema validation', () => {
+    const catalogs = [basicCatalog, reactAppCatalog()];
+    const makePayload = (overrides: Record<string, unknown>) => [
+      {
+        version: '1.0',
+        createSurface: {surfaceId: 's', catalogId: EMBEDDED_WEB_APP_CATALOG_ID},
+      },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 's',
+          components: [
+            {
+              id: 'root',
+              component: EMBEDDED_WEB_APP_COMPONENT,
+              source: 'export default function App() { return null; }',
+              ...overrides,
+            },
+          ],
+        },
+      },
+    ];
+
+    expect(() => validatePayload(catalogs, makePayload({height: 120}))).not.toThrow();
+    for (const invalid of [
+      {height: 0},
+      {height: -10},
+      {source: ''},
+      {dataPaths: ['']},
+      {functions: ['']},
+      {actions: ['']},
+    ]) {
+      expect(() => validatePayload(catalogs, makePayload(invalid))).toThrow();
+    }
+  });
+
   it('has zero Node.js filesystem or path imports in runtime source files', () => {
     const files = collectRuntimeSourceFiles(SRC_DIR);
     expect(files.length).toBeGreaterThanOrEqual(8);
@@ -114,5 +154,62 @@ describe('reactAppCatalog and reactAppExamples', () => {
       const content = readFileSync(filePath, 'utf8');
       expect(content, `Node built-in import found in ${filePath}`).not.toMatch(NODE_IMPORT_RE);
     }
+  });
+});
+
+describe('parity with @a2ui-labs/react-app-runtime', () => {
+  it('matches catalog.json, a2ui.d.ts, and example documents verbatim', () => {
+    expect(readFileSync(join(SRC_DIR, 'assets', 'catalog.json'), 'utf8')).toBe(
+      readFileSync(join(RUNTIME_DIR, 'catalog', 'v1', 'catalog.json'), 'utf8'),
+    );
+    expect(A2UI_TYPINGS).toBe(readFileSync(join(RUNTIME_DIR, 'src', 'a2ui.d.ts'), 'utf8'));
+    for (const file of ['lap_timer.json', 'loan_explorer.json']) {
+      expect(readFileSync(join(SRC_DIR, 'assets', 'examples', file), 'utf8')).toBe(
+        readFileSync(join(RUNTIME_DIR, 'catalog', 'v1', 'examples', file), 'utf8'),
+      );
+    }
+  });
+
+  it('matches runtime import map modules and a2ui value exports', () => {
+    const buildScript = readFileSync(join(RUNTIME_DIR, 'scripts', 'build.mjs'), 'utf8');
+    const shimsMatch = /const REACT_SHIMS = \{([\s\S]*?)\};/.exec(buildScript);
+    expect(shimsMatch).not.toBeNull();
+    const reactModules = [...shimsMatch![1].matchAll(/(?:'([^']+)'|(\w+))\s*:/g)].map(
+      m => m[1] ?? m[2],
+    );
+    expect([...ALLOWED_MODULES].sort()).toEqual([...reactModules, 'a2ui', BINDINGS_MODULE].sort());
+
+    const manifestPath = join(RUNTIME_DIR, 'dist', 'v1', 'manifest.json');
+    if (existsSync(manifestPath)) {
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        entry: string;
+        importMap: {imports: Record<string, string>};
+      };
+      const manifestModules = Object.keys(manifest.importMap.imports).filter(
+        name => name !== manifest.entry,
+      );
+      expect([...ALLOWED_MODULES].sort()).toEqual([...manifestModules, BINDINGS_MODULE].sort());
+    }
+
+    const moduleSource = readFileSync(
+      join(RUNTIME_DIR, 'src', 'runtime', 'a2ui_module.ts'),
+      'utf8',
+    );
+    const runtimeExports: string[] = [];
+    for (const match of moduleSource.matchAll(/export\s*\{([^}]+)\}/g)) {
+      for (const entry of match[1].split(',')) {
+        const trimmed = entry.trim();
+        if (trimmed && !trimmed.startsWith('type ')) {
+          runtimeExports.push(trimmed);
+        }
+      }
+    }
+    expect([...A2UI_MODULE_EXPORTS].sort()).toEqual(runtimeExports.sort());
+
+    const typingsSource = readFileSync(join(RUNTIME_DIR, 'src', 'a2ui.d.ts'), 'utf8');
+    const declaredValues = [
+      ...typingsSource.matchAll(/^\s*export\s+(?:const|function)\s+([A-Za-z_$][\w$]*)/gm),
+    ].map(m => m[1]);
+    expect([...A2UI_MODULE_EXPORTS].sort()).toEqual([...new Set(declaredValues)].sort());
   });
 });

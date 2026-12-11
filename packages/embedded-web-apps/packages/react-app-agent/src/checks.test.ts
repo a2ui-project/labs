@@ -249,6 +249,34 @@ describe('checkReactApp', () => {
 
     expect(codes(makeApp({dataPaths: ['/count', '/a~0b/c~1d', '/items/0']}))).toEqual([]);
     expect(codes(makeApp({dataPaths: ['']}))).toEqual([['invalid_data_paths', 'dataPaths']]);
+    expect(codes(makeApp({dataPaths: ['/__proto__/polluted']}))).toEqual([
+      ['invalid_data_paths', 'dataPaths'],
+    ]);
+    expect(codes(makeApp({dataPaths: ['/items/constructor/x']}))).toEqual([
+      ['invalid_data_paths', 'dataPaths'],
+    ]);
+    expect(codes(makeApp({dataPaths: ['/prototype']}))).toEqual([
+      ['invalid_data_paths', 'dataPaths'],
+    ]);
+
+    // Root '/' allows absolute paths but does not match relative or empty paths.
+    expect(codes(makeApp({dataPaths: ['/']}))).toEqual([]);
+    expect(
+      codes({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        source: relativeSource,
+        dataPaths: ['/'],
+      }),
+    ).toEqual([['unlisted_use', 'dataPaths']]);
+    expect(
+      codes({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        source: makeSource("  const [x] = useData('', 0);"),
+        dataPaths: ['/'],
+      }),
+    ).toEqual([['unlisted_use', 'dataPaths']]);
   });
 
   it('flags compiled when checkReactApp is called directly', () => {
@@ -266,9 +294,64 @@ describe('checkReactApp', () => {
     "/* import _ from 'lodash'; */\nexport default () => null;",
     'const s = \'import _ from "lodash"\';\nexport default () => null;',
     "const url = 'https://example.com';\nexport default () => null;",
+    'const help = "Use require(x) or import(\'lodash\')";\nexport default () => null;',
+    'const help = "Try import a from \'b\'";\nexport default () => null;',
+    "const help = `Try import a from 'b' and require('fs')`;\nexport default () => null;",
+    "loader.import('plugin');\nexport default () => null;",
+    "validator.require('field');\nexport default () => null;",
     'function App() {}\nexport { App as default };',
   ])('allows valid import forms and comments: %s', source => {
     expect(codes(makeApp({source, dataPaths: []}))).toEqual([]);
+  });
+
+  it('does not let string literals satisfy default export or hide template-expression imports', () => {
+    expect(
+      codes(
+        makeApp({
+          source: 'const s = "export default function App() {}";',
+          dataPaths: [],
+        }),
+      ),
+    ).toEqual([['missing_default_export', 'source']]);
+    expect(
+      codes(
+        makeApp({
+          source: "const s = `${require('fs')}`;\nexport default () => null;",
+          dataPaths: [],
+        }),
+      ),
+    ).toEqual([['forbidden_import', 'source']]);
+  });
+
+  it('allows drag-and-drop dataTransfer calls and ordinary location variables/props', () => {
+    const source = makeSource(
+      "  const [items] = useData('/items', []);\n" +
+        "  const location = 'Paris';\n" +
+        '  const onDrop = (e: any) => e.dataTransfer.getData("text/plain");\n' +
+        '  const onDragStart = (e: any) => e.dataTransfer.setData("text/plain", location);\n' +
+        '  return <div data-location={location} onDrop={onDrop} onDragStart={onDragStart}>{items.length}</div>;',
+    );
+
+    expect(
+      codes({
+        id: 'app',
+        component: 'EmbeddedWebApp',
+        source,
+        dataPaths: ['/items'],
+      }),
+    ).toEqual([]);
+  });
+
+  it('does not falsely flag top-level hooks after regexes containing slashes or parens in useMemo', () => {
+    const source = makeSource(
+      '  const clean = useMemo(() => "a/b".replace(/^\\//, ""), []);\n' +
+        '  const open = useMemo(() => "a(b".replace(/\\(/g, "["), []);\n' +
+        '  const [count] = useState(0);\n' +
+        '  return <div>{clean}{open}{count}</div>;',
+      'useData',
+    );
+
+    expect(codes({id: 'app', component: 'EmbeddedWebApp', source})).toEqual([]);
   });
 
   it('allows importing from a2ui:bindings', () => {

@@ -162,18 +162,31 @@ export async function callFunction<R = JsonValue>(
   }
 }
 
+function argsKey(args: {[key: string]: JsonValue} | null): string | null {
+  if (args === null) {
+    return null;
+  }
+  const nonJson = findNonJson(args);
+  if (nonJson) {
+    return `invalid:${nonJson}`;
+  }
+  return `json:${JSON.stringify(args)}`;
+}
+
 export function useFunction<R = JsonValue>(
   name: string,
   args: {[key: string]: JsonValue} | null,
   options: CallFunctionOptions = {},
 ): FunctionState<R> {
-  const key = args === null ? null : JSON.stringify(args);
+  const key = argsKey(args);
   const [state, setState] = useState<{data: R | undefined; loading: boolean; error?: Error}>({
     data: undefined,
     loading: key !== null,
   });
   const [refreshCount, setRefreshCount] = useState(0);
   const latestCall = useRef(0);
+  const argsRef = useRef(args);
+  argsRef.current = args;
   const timeoutMs = options.timeoutMs;
 
   useEffect(() => {
@@ -188,7 +201,7 @@ export function useFunction<R = JsonValue>(
     }
     const call = ++latestCall.current;
     setState(previous => ({data: previous.data, loading: true}));
-    callFunction<R>(name, JSON.parse(key) as {[key: string]: JsonValue}, {timeoutMs}).then(
+    callFunction<R>(name, argsRef.current ?? {}, {timeoutMs}).then(
       data => {
         if (call === latestCall.current) {
           setState({data, loading: false});

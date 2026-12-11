@@ -34,11 +34,10 @@ export function watchContentHeight(
       return;
     }
     const style = getComputedStyle(element);
-    // Add a 4px safety buffer so fractional subpixel text layout, scrollbars or border rounding
-    // never causes the iframe to show a nested vertical scrollbar.
     const marginTop = parseFloat(style.marginTop) || 0;
     const marginBottom = parseFloat(style.marginBottom) || 0;
-    const height = Math.ceil(element.scrollHeight + marginTop + marginBottom) + 4;
+    const contentHeight = Math.max(element.scrollHeight, element.getBoundingClientRect().height);
+    const height = Math.ceil(contentHeight + marginTop + marginBottom);
     if (height !== lastHeight) {
       lastHeight = height;
       onHeight(height);

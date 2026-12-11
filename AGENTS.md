@@ -4,12 +4,14 @@ This repository holds starter projects, samples, and tools for [A2UI](https://a2
 Each top-level folder is a separate area or project:
 
 1. `plugin/`: Gen UI plugins for coding agents:
-   - `plugin/a2ui-pane/`: the A2UI viewer plugin and `genui` skill (`README.md`).
+   - `plugin/sideshow/`: Sideshow, the A2UI viewer plugin and `sideshow` skill (`README.md`).
 2. `craft/`: Craft, an experimental client-side template system for A2UI (`README.md`).
 3. `samples/`: runnable samples and starter projects, each in its own folder with a `README.md`:
    - `samples/typescript-starter/`: the TypeScript starter project. Read its own
      `AGENTS.md` before working in it.
    - `samples/flutter-starter/`: the Flutter starter project.
+4. `packages/`: reusable libraries and workspaces:
+   - `packages/embedded-web-apps/`: libraries for running embedded agent-generated web apps (`README.md`).
 
 ## The A2UI submodule
 

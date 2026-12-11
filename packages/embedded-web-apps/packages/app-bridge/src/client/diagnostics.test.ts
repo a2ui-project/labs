@@ -57,6 +57,24 @@ describe('toLoggable', () => {
     expect(Object.getOwnPropertyNames(cleaned)).toEqual(['ok']);
     expect(cleaned['ok']).toBe(1);
   });
+
+  it('stringifies non-finite numbers, truncates long Error text, and breaks cycles', () => {
+    expect(toLoggable(Number.NaN)).toBe('NaN');
+    expect(toLoggable(Number.POSITIVE_INFINITY)).toBe('Infinity');
+    expect(toLoggable(Number.NEGATIVE_INFINITY)).toBe('-Infinity');
+
+    const longErr = new Error('x'.repeat(2500));
+    const loggedErr = toLoggable(longErr) as {name: string; message: string};
+    expect(loggedErr.message.length).toBe(2001);
+    expect(loggedErr.message.endsWith('…')).toBe(true);
+
+    const cyclic: Record<string, unknown> = {label: 'root'};
+    cyclic['self'] = cyclic;
+    expect(toLoggable(cyclic)).toEqual({label: 'root', self: '[Circular]'});
+
+    const shared = {v: 1};
+    expect(toLoggable([shared, shared])).toEqual([{v: 1}, {v: 1}]);
+  });
 });
 
 describe('toErrorDetails', () => {
@@ -137,6 +155,31 @@ describe('forwardConsole', () => {
     restore();
     expect(localCalls).toHaveLength(1);
     expect(host.received).toEqual([]);
+  });
+
+  it('skips missing methods on a partial custom console and restores only wrapped methods', () => {
+    const host = new FakeHost();
+    const client = host.createClient();
+    const localCalls: unknown[] = [];
+    const origWarn = (...args: unknown[]) => localCalls.push(args);
+    const partialConsole = {warn: origWarn} as unknown as Console;
+
+    const restore = forwardConsole(client, partialConsole);
+    partialConsole.warn('careful');
+    expect('debug' in partialConsole).toBe(false);
+    expect('log' in partialConsole).toBe(false);
+
+    restore();
+    expect(partialConsole.warn).toBe(origWarn);
+    expect('log' in partialConsole).toBe(false);
+    expect(localCalls).toEqual([['careful']]);
+    expect(host.received).toEqual([
+      {
+        jsonrpc: '2.0',
+        method: 'ui/log',
+        params: {level: 'warn', args: ['careful']},
+      },
+    ]);
   });
 });
 

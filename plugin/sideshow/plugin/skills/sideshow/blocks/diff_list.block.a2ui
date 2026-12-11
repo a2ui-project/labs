@@ -1,0 +1,11 @@
+// @sideshow kind=block id=diff_list export=diff_root
+// @summary List of unified code diff cards with per-file approval choices.
+// @data /title /items[] {path,unified,language,options,choice}
+
+$/title = ""
+$/items = []
+
+diff_heading = Text($/title)
+diff_cards = List(_template($/items, diff_item_card))
+diff_item_card = Card(Column([CodeDiff($path, _, $unified, $language), ChoiceCards($options, $choice, "mutuallyExclusive", "horizontal")]))
+diff_root = Column([diff_heading, diff_cards])

@@ -1,0 +1,87 @@
+// Copyright 2024 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// A settings page that the agent composes from these components: sections of
+// rows, each row two-way bound to a path of the agent's data model.
+import core;
+import ui;
+
+// The sections flow into columns from medium width up.
+export widget SettingsPage = Column(gap: 16, crossAxisAlignment: "stretch", children: [
+  Text(text: args.title, variant: "display", level: 1),
+  switch atLeast(a: media.width, b: "medium") {
+    true: Grid(minColumnWidth: 320, gap: 16, runGap: 16, children: args.sections),
+    default: Column(gap: 16, crossAxisAlignment: "stretch", children: args.sections),
+  },
+  Row(mainAxisAlignment: "end", children: [Button(child: Text(text: "Save"), onPressed: args.onSave)]),
+]);
+
+export widget SettingsSection = Column(gap: 8, crossAxisAlignment: "stretch", children: [
+  ui::SectionTitle(title: args.title, subtitle: args.subtitle),
+  ui::Card(child: Column(gap: 8, crossAxisAlignment: "stretch", children: args.rows)),
+]);
+
+// A boolean setting: A2UI supplies `setValue` when `value` is bound.
+export widget ToggleRow = Column(crossAxisAlignment: "stretch", children: [
+  Switch(label: args.label, value: args.value, onChanged: args.setValue),
+  ...if isSet(value: args.description): Text(text: args.description, variant: "caption", color: "#FF5F6368"),
+]);
+
+// A field's `label` names it for assistive technology; the `Text` shows it.
+export widget SelectRow = Column(gap: 4, crossAxisAlignment: "stretch", children: [
+  Text(text: args.label, variant: "label"),
+  Select(label: args.label, value: args.value, options: args.options, onChanged: args.setValue),
+]);
+
+// A text setting validated by the agent's `@checks`: A2UI passes the results
+// as `isValid` and `validationErrors`.
+export widget TextRow = let invalid = equals(a: args.isValid, b: false) in Column(gap: 4, crossAxisAlignment: "stretch", children: [
+  Text(text: args.label, variant: "label"),
+  TextInput(label: args.label, value: args.value, type: args.type, invalid: invalid, onChanged: args.setValue),
+  ...if invalid: ui::FieldError(text: args.validationErrors.0),
+]);
+
+// A destructive action with a confirm step: the user types the confirmation
+// word, which the field's handler keeps in local state from `event.value`.
+export widget DangerZone { confirming: false, typed: "" } = ui::Card(child: Column(gap: 8, crossAxisAlignment: "stretch", children: [
+  Row(gap: 8, crossAxisAlignment: "center", children: [
+    Icon(name: "warning", color: "#FFD93025"),
+    Text(text: args.title, variant: "title", color: "#FFD93025"),
+  ]),
+  Text(text: args.description, variant: "caption"),
+  switch state.confirming {
+    true: Column(gap: 8, crossAxisAlignment: "stretch", children: [
+      Text(text: concat(a: "Type ", b: concat(a: args.confirmWord, b: " to confirm")), variant: "label"),
+      TextInput(
+        label: concat(a: "Type ", b: concat(a: args.confirmWord, b: " to confirm")),
+        placeholder: args.confirmWord,
+        value: state.typed,
+        onChanged: set state.typed = event.value,
+      ),
+      Row(gap: 8, mainAxisAlignment: "end", children: [
+        Button(variant: "text", child: Text(text: "Cancel"), onPressed: [set state.confirming = false, set state.typed = ""]),
+        Button(
+          child: Text(text: args.actionLabel),
+          onPressed: switch equals(a: state.typed, b: args.confirmWord) {
+            true: [set state.confirming = false, set state.typed = "", event "deleteAccount" { confirmedWith: state.typed }],
+            default: absent,
+          },
+        ),
+      ]),
+    ]),
+    default: Row(mainAxisAlignment: "end", children: [
+      Button(variant: "tonal", child: Text(text: args.actionLabel), onPressed: set state.confirming = true),
+    ]),
+  },
+]));

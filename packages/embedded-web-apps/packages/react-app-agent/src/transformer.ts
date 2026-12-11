@@ -27,19 +27,25 @@ import {
   EMBEDDED_WEB_APP_COMPONENT,
   reactAppCatalog,
 } from './catalog.js';
-import {ReactAppDiagnostic, ReactAppValidationError, checkReactApp} from './checks.js';
-import {callableByDefault, functionDefinitions, isRecord} from './schema_ts.js';
-import {A2UI_MODULE_EXPORT_SET, type ReactAppSourceFacts, reactAppSourceFacts} from './source.js';
+import {ReactAppDiagnostic, ReactAppValidationError, checkReactAppWithAnalysis} from './checks.js';
+import {
+  type EnvelopeComponentEntry,
+  type ReactAppComponentEnvelope,
+  iterEnvelopeComponents,
+} from './envelopes.js';
+import {isRecord, selectFunctions} from './schema_ts.js';
+import {
+  A2UI_MODULE_EXPORT_SET,
+  type ReactAppSourceFacts,
+  analyzeReactAppSource,
+  reactAppSourceFacts,
+} from './source.js';
+
+export type {ReactAppComponentEnvelope};
 
 const MAX_TRACKED_SURFACES = 256;
 
-/** Message envelope that can carry `EmbeddedWebApp` components. */
-export type ReactAppComponentEnvelope = 'createSurface' | 'updateComponents';
-
-const COMPONENT_ENVELOPES: readonly ReactAppComponentEnvelope[] = [
-  'createSurface',
-  'updateComponents',
-];
+const ALLOWLIST_PROPS = ['dataPaths', 'functions', 'actions'] as const;
 
 let cachedComponentProperties: ReadonlySet<string> | undefined;
 
@@ -57,14 +63,59 @@ function componentProperties(): ReadonlySet<string> {
   return cachedComponentProperties;
 }
 
-function derivedAllowlists(facts: ReactAppSourceFacts): Record<string, string[] | null> {
+function derivedAllowlists(
+  facts: ReactAppSourceFacts,
+  allowedFunctions?: ReadonlySet<string>,
+): Record<string, string[] | null> {
   return {
     dataPaths: facts.dynamicPaths ? null : [...facts.paths].sort(),
     functions: facts.dynamicFunctions
       ? null
-      : [...facts.calledFunctions].filter(name => !A2UI_MODULE_EXPORT_SET.has(name)).sort(),
+      : [...facts.calledFunctions]
+          .filter(
+            name =>
+              !A2UI_MODULE_EXPORT_SET.has(name) &&
+              (allowedFunctions === undefined || allowedFunctions.has(name)),
+          )
+          .sort(),
     actions: facts.dynamicActions ? null : [...facts.actions].sort(),
   };
+}
+
+function missingAllowlistProps(component: Readonly<Record<string, unknown>>): string[] {
+  const declared = componentProperties();
+  return ALLOWLIST_PROPS.filter(
+    prop =>
+      declared.has(prop) && (!Object.hasOwn(component, prop) || component[prop] === undefined),
+  );
+}
+
+function computeAllowlistAdditions(
+  component: Readonly<Record<string, unknown>>,
+  precomputedFacts?: ReactAppSourceFacts,
+  allowedFunctions?: ReadonlySet<string>,
+): Record<string, string[]> | undefined {
+  const source = component['source'];
+  if (typeof source !== 'string') {
+    return undefined;
+  }
+  const missing = missingAllowlistProps(component);
+  if (missing.length === 0) {
+    return undefined;
+  }
+  const derived = derivedAllowlists(
+    precomputedFacts ?? reactAppSourceFacts(source),
+    allowedFunctions,
+  );
+  // A missing list already means an empty one to the surface.
+  const additions: Record<string, string[]> = {};
+  for (const prop of missing) {
+    const values = derived[prop];
+    if (values !== null && values.length > 0) {
+      additions[prop] = values;
+    }
+  }
+  return Object.keys(additions).length > 0 ? additions : undefined;
 }
 
 /** Where a compiler diagnostic originates. */
@@ -165,6 +216,12 @@ export interface ReactAppTransformerOptions {
   readonly compile?: ReactAppCompileFn | ReactAppCompilerLike | undefined;
   /** Declarations of `a2ui:bindings`, forwarded to `compile` when non-empty. */
   readonly bindings?: ReactAppBindings | undefined;
+  /**
+   * Function names an app may call, matching `reactAppPrompt` and `reactAppBindings`.
+   * Omit to authorize every declared function callable by default (not `agentOnly`,
+   * not requiring user activation, not a validation check).
+   */
+  readonly functions?: readonly string[] | undefined;
   /** Defaults to `'error'`. Transpile errors always fail the check. */
   readonly typeErrors?: ReactAppTypeErrorPolicy | undefined;
 }
@@ -220,6 +277,7 @@ export class ReactAppTransformer {
   readonly typeErrors: ReactAppTypeErrorPolicy;
 
   private readonly compileFn: ReactAppCompileFn | undefined;
+  private readonly configuredFunctions: readonly string[] | undefined;
   private readonly surfaceCatalogs = new Map<string, string | null>();
   private declaredFunctionsSet: ReadonlySet<string> | undefined;
   private lastResultValue: ReactAppTransportResult | undefined;
@@ -239,6 +297,7 @@ export class ReactAppTransformer {
     }
     this.onError = onError;
     this.compileFn = normalizeCompileFn(options.compile);
+    this.configuredFunctions = options.functions !== undefined ? [...options.functions] : undefined;
     this.bindings = options.bindings;
     this.typeErrors = typeErrors;
   }
@@ -256,7 +315,8 @@ export class ReactAppTransformer {
   /**
    * Returns `catalogs` with the embedded web app catalog added if missing.
    *
-   * @throws {A2uiCatalogError} If any catalog targets a protocol version before v1.0.
+   * @throws {A2uiCatalogError} If any catalog targets a protocol version before v1.0,
+   *   or if the configured `functions` option names a function no catalog declares.
    */
   transformCatalogs(catalogs: readonly CatalogApi[]): CatalogApi[] {
     for (const catalog of catalogs) {
@@ -272,11 +332,7 @@ export class ReactAppTransformer {
     if (!out.some(catalog => catalog.id === EMBEDDED_WEB_APP_CATALOG_ID)) {
       out.push(reactAppCatalog());
     }
-    this.declaredFunctionsSet = new Set(
-      [...functionDefinitions(out)]
-        .filter(([, definition]) => callableByDefault(definition))
-        .map(([name]) => name),
-    );
+    this.declaredFunctionsSet = new Set(selectFunctions(out, this.configuredFunctions).names);
     return out;
   }
 
@@ -313,12 +369,16 @@ export class ReactAppTransformer {
     return result.messages;
   }
 
-  /** Returns all diagnostics without applying `onError`. */
+  /** Returns all diagnostics without mutating session state or applying `onError`. */
   check(
     messages: readonly AgentToRendererMessage[],
     options: ReactAppTransformOptions = {},
   ): ReactAppDiagnostic[] {
-    return this.process(messages, options).diagnostics;
+    return this.runProcess(
+      messages,
+      {...options, surfaceCatalogs: options.surfaceCatalogs ?? this.surfaceCatalogs},
+      false,
+    ).diagnostics;
   }
 
   /**
@@ -328,6 +388,26 @@ export class ReactAppTransformer {
   process(
     messages: readonly AgentToRendererMessage[],
     options: ReactAppTransformOptions = {},
+  ): ReactAppTransportResult {
+    return this.runProcess(messages, options, true);
+  }
+
+  /**
+   * Returns `component` with missing allowlists filled in from string-literal
+   * uses in `source`, or `component` unchanged if nothing can be added.
+   */
+  static fillAllowlists(component: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const additions = computeAllowlistAdditions(component);
+    if (additions === undefined) {
+      return component as Record<string, unknown>;
+    }
+    return {...structuredClone(component), ...additions};
+  }
+
+  private runProcess(
+    messages: readonly AgentToRendererMessage[],
+    options: ReactAppTransformOptions,
+    recordLastResult: boolean,
   ): ReactAppTransportResult {
     const surfaces =
       options.surfaceCatalogs !== undefined
@@ -348,101 +428,81 @@ export class ReactAppTransformer {
       const msg = structuredClone(original) as unknown as Record<string, unknown>;
       let changed = false;
 
-      for (const envelope of COMPONENT_ENVELOPES) {
-        const body = msg[envelope];
-        if (!isRecord(body)) {
+      for (const entry of iterEnvelopeComponents(msg)) {
+        if (!ReactAppTransformer.owns(entry.component, entry.surfaceId, surfaces)) {
           continue;
         }
-        const rawSurfaceId = body['surfaceId'];
-        const surfaceId = typeof rawSurfaceId === 'string' ? rawSurfaceId : undefined;
-        const components = body['components'];
-        if (!Array.isArray(components)) {
-          continue;
-        }
-        for (let index = 0; index < components.length; index++) {
-          const rawComponent: unknown = components[index];
-          if (!ReactAppTransformer.owns(rawComponent, surfaceId, surfaces)) {
-            continue;
-          }
-          let component: Record<string, unknown> = rawComponent;
-          if (Object.hasOwn(component, 'compiled')) {
-            const stripped: Record<string, unknown> = {};
-            for (const [key, value] of Object.entries(component)) {
-              if (key !== 'compiled') {
-                stripped[key] = value;
-              }
-            }
-            component = stripped;
-            components[index] = component;
-            changed = true;
-          }
-          const completed = ReactAppTransformer.fillAllowlists(component);
-          if (completed !== component) {
-            component = completed;
-            components[index] = component;
-            changed = true;
-          }
-          const found = checkReactApp(component, {
-            surfaceId,
-            functions: this.declaredFunctionsSet,
-          });
-          const source = component['source'];
-          if (this.compileFn === undefined || typeof source !== 'string' || !source.trim()) {
-            diagnostics.push(...found);
-            continue;
-          }
-          const compiled = this.compileComponent(this.compileFn, component, surfaceId, {
-            structural: found,
-            messageIndex,
-            envelope,
-            componentIndex: index,
-          });
-          compiles.push(compiled);
-          diagnostics.push(...compiled.diagnostics);
-          if (found.length === 0 && typeof compiled.result.compiled === 'string') {
-            component['compiled'] = compiled.result.compiled;
-            changed = true;
-          }
+        if (this.processComponent(entry, entry.component, messageIndex, diagnostics, compiles)) {
+          changed = true;
         }
       }
       out.push(changed ? (msg as unknown as AgentToRendererMessage) : original);
     }
 
     const result: ReactAppTransportResult = {messages: out, diagnostics, compiles};
-    this.lastResultValue = result;
+    if (recordLastResult) {
+      this.lastResultValue = result;
+    }
     return result;
   }
 
-  /**
-   * Returns `component` with missing allowlists filled in from string-literal
-   * uses in `source`, or `component` unchanged if nothing can be added.
-   */
-  static fillAllowlists(component: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  private processComponent(
+    entry: EnvelopeComponentEntry,
+    rawComponent: Record<string, unknown>,
+    messageIndex: number,
+    diagnostics: ReactAppDiagnostic[],
+    compiles: ReactAppCompile[],
+  ): boolean {
+    let component = rawComponent;
+    let changed = false;
+
+    if (Object.hasOwn(component, 'compiled')) {
+      const {compiled: _compiled, ...stripped} = component;
+      component = stripped;
+      entry.components[entry.componentIndex] = component;
+      changed = true;
+    }
+
     const source = component['source'];
-    if (typeof source !== 'string') {
-      return component as Record<string, unknown>;
-    }
-    const declared = componentProperties();
-    const missing = (['dataPaths', 'functions', 'actions'] as const).filter(
-      prop =>
-        declared.has(prop) && (!Object.hasOwn(component, prop) || component[prop] === undefined),
+    const analysis =
+      typeof source === 'string' && source.trim() ? analyzeReactAppSource(source) : undefined;
+    const additions = computeAllowlistAdditions(
+      component,
+      analysis?.facts,
+      this.declaredFunctionsSet,
     );
-    if (missing.length === 0) {
-      return component as Record<string, unknown>;
+    if (additions !== undefined) {
+      Object.assign(component, additions);
+      changed = true;
     }
-    const derived = derivedAllowlists(reactAppSourceFacts(source));
-    // A missing list already means an empty one to the surface.
-    const additions: Record<string, string[]> = {};
-    for (const prop of missing) {
-      const values = derived[prop];
-      if (values !== null && values.length > 0) {
-        additions[prop] = values;
-      }
+
+    const found = checkReactAppWithAnalysis(
+      component,
+      {surfaceId: entry.surfaceId, functions: this.declaredFunctionsSet},
+      analysis,
+    );
+    if (this.compileFn === undefined || analysis === undefined) {
+      diagnostics.push(...found);
+      return changed;
     }
-    if (Object.keys(additions).length === 0) {
-      return component as Record<string, unknown>;
+
+    const compiled = this.compileComponent(this.compileFn, component, entry.surfaceId, {
+      structural: found,
+      messageIndex,
+      envelope: entry.envelope,
+      componentIndex: entry.componentIndex,
+    });
+    compiles.push(compiled);
+    diagnostics.push(...compiled.diagnostics);
+    if (
+      compiled.ok &&
+      typeof compiled.result.compiled === 'string' &&
+      compiled.result.compiled.length > 0
+    ) {
+      component['compiled'] = compiled.result.compiled;
+      changed = true;
     }
-    return {...structuredClone(component), ...additions};
+    return changed;
   }
 
   private compileComponent(
@@ -459,7 +519,7 @@ export class ReactAppTransformer {
     const rawId = component['id'];
     const componentId = typeof rawId === 'string' ? rawId : undefined;
     const source = String(component['source'] ?? '');
-    const snapshot: Record<string, unknown> = structuredClone(component) as Record<string, unknown>;
+    const snapshot: Record<string, unknown> = {...component};
     const bindingsDts =
       this.bindings !== undefined && this.bindings.declarations.trim()
         ? this.bindings.declarations
@@ -506,7 +566,11 @@ export class ReactAppTransformer {
         `EmbeddedWebApp '${componentId ?? '?'}' has type errors:\n${result.diagnostics.map(describeCompileDiagnostic).join('\n')}`,
       );
     }
-    if (meta.structural.length === 0 && typeof result.compiled === 'string') {
+    if (
+      combined.length === 0 &&
+      typeof result.compiled === 'string' &&
+      result.compiled.length > 0
+    ) {
       snapshot['compiled'] = result.compiled;
     }
 
@@ -558,21 +622,9 @@ export class ReactAppTransformer {
     msg: Readonly<Record<string, unknown>>,
     surfaces: ReadonlyMap<string, string | null>,
   ): boolean {
-    for (const envelope of COMPONENT_ENVELOPES) {
-      const body = msg[envelope];
-      if (!isRecord(body)) {
-        continue;
-      }
-      const rawSurfaceId = body['surfaceId'];
-      const surfaceId = typeof rawSurfaceId === 'string' ? rawSurfaceId : undefined;
-      const components = body['components'];
-      if (!Array.isArray(components)) {
-        continue;
-      }
-      for (const component of components) {
-        if (ReactAppTransformer.owns(component, surfaceId, surfaces)) {
-          return true;
-        }
+    for (const entry of iterEnvelopeComponents(msg)) {
+      if (ReactAppTransformer.owns(entry.component, entry.surfaceId, surfaces)) {
+        return true;
       }
     }
     return false;

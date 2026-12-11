@@ -265,11 +265,18 @@ export function VegaChart(props: VegaChartProps): ReactElement {
     }
     if (changed) {
       let cancelled = false;
-      current.view.runAsync().catch((reason: unknown) => {
-        if (!cancelled) {
-          reportChartError(reason);
-        }
-      });
+      current.view
+        .runAsync()
+        .then(() => {
+          if (!cancelled) {
+            setError(null);
+          }
+        })
+        .catch((reason: unknown) => {
+          if (!cancelled) {
+            reportChartError(reason);
+          }
+        });
       return () => {
         cancelled = true;
       };

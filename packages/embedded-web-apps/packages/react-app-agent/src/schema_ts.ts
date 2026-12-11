@@ -42,6 +42,56 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return !Array.isArray(value) && typeof value === 'object' && value !== null;
 }
 
+const PRIMITIVE_TYPES: Readonly<Record<string, string>> = {
+  string: 'string',
+  number: 'number',
+  integer: 'number',
+  boolean: 'boolean',
+  null: 'null',
+};
+
+function joinUnion(types: Iterable<string>): string {
+  const unique = [...new Set(types)];
+  return unique.length > 0 ? unique.join(' | ') : 'never';
+}
+
+function tsCombinatorType(schema: Readonly<Record<string, unknown>>): string | undefined {
+  const enumValues = schema['enum'];
+  if (Array.isArray(enumValues)) {
+    const serialized = enumValues
+      .map(value => JSON.stringify(value))
+      .filter((entry): entry is string => entry !== undefined);
+    return joinUnion(serialized);
+  }
+  for (const key of ['oneOf', 'anyOf'] as const) {
+    const variants = schema[key];
+    if (Array.isArray(variants)) {
+      return joinUnion(variants.map(variant => tsType(variant)));
+    }
+  }
+  return undefined;
+}
+
+function tsSchemaByType(
+  schema: Readonly<Record<string, unknown>>,
+  schemaType: unknown,
+): string | undefined {
+  if (Array.isArray(schemaType)) {
+    return joinUnion(schemaType.map(typeEntry => tsType({...schema, type: typeEntry})));
+  }
+  if (typeof schemaType === 'string' && Object.hasOwn(PRIMITIVE_TYPES, schemaType)) {
+    return PRIMITIVE_TYPES[schemaType];
+  }
+  if (schemaType === 'array') {
+    const item = tsType(schema['items']);
+    return item.includes(' ') ? `(${item})[]` : `${item}[]`;
+  }
+  if (schemaType === 'object') {
+    return isRecord(schema['properties']) ? tsObject(schema) : '{ [key: string]: JsonValue }';
+  }
+  return undefined;
+}
+
 /** Writes a JSON Schema as a TypeScript type, for a function signature. */
 export function tsType(schema: unknown): string {
   if (!isRecord(schema)) {
@@ -55,45 +105,10 @@ export function tsType(schema: unknown): string {
   if (Object.hasOwn(schema, 'const') && schema['const'] !== undefined) {
     return JSON.stringify(schema['const']) ?? 'JsonValue';
   }
-  const enumValues = schema['enum'];
-  if (Array.isArray(enumValues)) {
-    return enumValues.map(value => JSON.stringify(value)).join(' | ');
-  }
-  for (const key of ['oneOf', 'anyOf'] as const) {
-    const variants = schema[key];
-    if (Array.isArray(variants)) {
-      const unique = new Set(variants.map(variant => tsType(variant)));
-      return [...unique].join(' | ');
-    }
-  }
-  const schemaType = schema['type'];
-  if (Array.isArray(schemaType)) {
-    return schemaType.map(typeEntry => tsType({...schema, type: typeEntry})).join(' | ');
-  }
-  if (schemaType === 'string') {
-    return 'string';
-  }
-  if (schemaType === 'number' || schemaType === 'integer') {
-    return 'number';
-  }
-  if (schemaType === 'boolean') {
-    return 'boolean';
-  }
-  if (schemaType === 'null') {
-    return 'null';
-  }
-  if (schemaType === 'array') {
-    const item = tsType(schema['items']);
-    return item.includes(' ') ? `(${item})[]` : `${item}[]`;
-  }
-  if (schemaType === 'object' && isRecord(schema['properties'])) {
-    return tsObject(schema);
-  }
-  if (schemaType === 'object') {
-    return '{ [key: string]: JsonValue }';
-  }
-  return 'JsonValue';
+  return tsCombinatorType(schema) ?? tsSchemaByType(schema, schema['type']) ?? 'JsonValue';
 }
+
+const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 /** Writes an object schema with `properties` as a TypeScript object type. */
 export function tsObject(schema: Readonly<Record<string, unknown>>): string {
@@ -102,9 +117,10 @@ export function tsObject(schema: Readonly<Record<string, unknown>>): string {
   const required = new Set(
     rawRequired.filter((entry): entry is string => typeof entry === 'string'),
   );
-  const fields = Object.entries(properties).map(
-    ([name, prop]) => `${name}${required.has(name) ? '' : '?'}: ${tsType(prop)}`,
-  );
+  const fields = Object.entries(properties).map(([name, prop]) => {
+    const key = IDENTIFIER_RE.test(name) ? name : JSON.stringify(name);
+    return `${key}${required.has(name) ? '' : '?'}: ${tsType(prop)}`;
+  });
   return fields.length > 0 ? `{ ${fields.join('; ')} }` : '{}';
 }
 
@@ -126,8 +142,20 @@ export function argsSchema(
     if (isRecord(props) && isRecord(props['args'])) {
       return props['args'];
     }
+    if (isRecord(candidate['parameters'])) {
+      return candidate['parameters'];
+    }
   }
   return undefined;
+}
+
+function catalogFunctionEntries(rawFunctions: unknown): Array<readonly [unknown, unknown]> {
+  if (Array.isArray(rawFunctions)) {
+    return rawFunctions
+      .filter((fn): fn is Record<string, unknown> => isRecord(fn))
+      .map(fn => [fn['name'], fn] as const);
+  }
+  return isRecord(rawFunctions) ? Object.entries(rawFunctions) : [];
 }
 
 /**
@@ -141,20 +169,7 @@ export function* functionDefinitions(
 ): Generator<readonly [string, Record<string, unknown>]> {
   for (const catalog of catalogs) {
     const doc = catalog.toJson();
-    const rawFunctions = doc['functions'];
-    const entries: Array<readonly [unknown, unknown]> = [];
-    if (Array.isArray(rawFunctions)) {
-      for (const fn of rawFunctions) {
-        if (isRecord(fn)) {
-          entries.push([fn['name'], fn]);
-        }
-      }
-    } else if (isRecord(rawFunctions)) {
-      for (const entry of Object.entries(rawFunctions)) {
-        entries.push(entry);
-      }
-    }
-    for (const [name, definition] of entries) {
+    for (const [name, definition] of catalogFunctionEntries(doc['functions'])) {
       if (typeof name === 'string' && isRecord(definition)) {
         yield [name, definition];
       }
