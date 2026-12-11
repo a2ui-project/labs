@@ -26,6 +26,8 @@ import 'check/diagnostic.dart';
 import 'check/project.dart';
 import 'check/workspace.dart';
 import 'matrix.dart';
+import 'preview/access.dart';
+import 'preview/server.dart';
 import 'render/render_client.dart';
 import 'scaffold.dart';
 import 'watch.dart';
@@ -49,6 +51,7 @@ CommandRunner<int> buildRunner() =>
       ..addCommand(_CheckCommand())
       ..addCommand(_RenderCommand())
       ..addCommand(_WatchCommand())
+      ..addCommand(_PreviewCommand())
       ..addCommand(_SchemaCommand());
 
 /// Runs the CLI with [args] and returns the exit code.
@@ -387,6 +390,98 @@ class _WatchCommand extends _ProjectCommand with _RenderOptions {
     } finally {
       await watching?.cancel();
       await worker?.close();
+    }
+    return ExitCode.ok;
+  }
+}
+
+class _PreviewCommand extends _ProjectCommand with _RenderOptions {
+  _PreviewCommand() {
+    argParser
+      ..addOption(
+        'port',
+        defaultsTo: '$defaultPreviewPort',
+        help: 'The port, or the first of the next 20 that is free.',
+      )
+      ..addFlag(
+        'json',
+        negatable: false,
+        help: 'Print {"url", "localUrl", "port"} as JSON once serving.',
+      )
+      ..addFlag(
+        'remote',
+        negatable: false,
+        help:
+            'Serve on all interfaces for other machines, with a token that '
+            'every request needs.',
+      )
+      ..addOption('host', help: 'With --remote: the address to bind.')
+      ..addMultiOption(
+        'allow-host',
+        help:
+            'With --remote: another name that browsers reach this machine by.',
+      );
+    addRenderOptions();
+  }
+
+  @override
+  String get name => 'preview';
+  @override
+  String get description =>
+      'Serve a live page of every rendered cell on http://127.0.0.1:<port>/; '
+      'it renders again and reloads when a project file changes. Stop with '
+      'Ctrl-C.';
+
+  @override
+  Future<int> run() async {
+    final String dir = projectDir;
+    final int? port = int.tryParse(argResults!.option('port')!);
+    if (port == null || port < 0 || port > 65535) {
+      usageException('--port must be a port number.');
+    }
+    final bool remote = argResults!.flag('remote');
+    if (!remote &&
+        (argResults!.wasParsed('host') ||
+            argResults!.wasParsed('allow-host'))) {
+      usageException('--host and --allow-host need --remote.');
+    }
+    // Invalid options fail before the worker starts, so nothing leaks.
+    final CellFilter activeFilter = filter;
+    final double activeScale = scale;
+    final FlutterWorker worker = await FlutterWorker.start();
+    PreviewServer? server;
+    try {
+      server = await PreviewServer.start(
+        dir,
+        worker: worker,
+        port: port,
+        host: argResults!.option('host'),
+        filter: activeFilter,
+        scale: activeScale,
+        access: remote
+            ? PreviewAccess.remote(
+                hostnames: <String>[
+                  Platform.localHostname,
+                  ...argResults!.multiOption('allow-host'),
+                ],
+              )
+            : PreviewAccess.loopback(),
+      );
+      if (argResults!.flag('json')) {
+        stdout.writeln(
+          jsonEncode(<String, Object?>{
+            'url': server.url,
+            'localUrl': server.localUrl,
+            'port': server.port,
+          }),
+        );
+      } else {
+        stdout.writeln('Previewing ${server.dir} on ${server.url}');
+      }
+      await _untilStopped();
+    } finally {
+      await server?.close();
+      await worker.close();
     }
     return ExitCode.ok;
   }

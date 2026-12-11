@@ -39,8 +39,8 @@ yet.
   browser.
 - **A published package.** Depend on this repository with git dependencies.
 - **A command-line compiler.** `encodeLibraryBlob` compiles a library.
-  [Craft Studio](../studio/), an early prototype, checks templates and
-  renders them to PNGs, but has no live preview yet.
+  [Craft Studio](../studio/), an early prototype, checks templates, renders
+  them to PNGs and previews them live, but doesn't compile them.
 - **Schema annotations.** Components' schemas have no descriptions, enums,
   defaults or required properties, and an argument that a template only
   passes to functions or reads with parts is a `DynamicValue`.
