@@ -138,4 +138,101 @@ void main() {
       );
     });
   });
+
+  group('Select options with labels', () {
+    const String options =
+        '[{label: "Standard", value: "STANDARD"}, "b", {value: "c"}, '
+        '{label: "x"}, {label: 3, value: "d"}, {label: "Again", value: "STANDARD"}, '
+        '{label: "B", value: "b"}, 4]';
+
+    testWidgets('offer each value once, showing its label', (
+      WidgetTester tester,
+    ) async {
+      await render(
+        tester,
+        'widget root = Select(value: "STANDARD", options: $options, onChanged: event "c" {});',
+      );
+      final DropdownButton<String> button = tester.widget(
+        find.byType(DropdownButton<String>),
+      );
+      expect(
+        button.items!.map((DropdownMenuItem<String> i) => i.value),
+        <String>['STANDARD', 'b', 'c', 'd'],
+      );
+      expect(
+        button.items!.map(
+          (DropdownMenuItem<String> i) => (i.child as Text).data,
+        ),
+        <String>['Standard', 'b', 'c', 'd'],
+      );
+      expect(button.value, 'STANDARD');
+      expect(find.text('Standard'), findsOneWidget);
+      expect(find.text('STANDARD'), findsNothing);
+    });
+
+    testWidgets('a plain value after a labelled one keeps its label', (
+      WidgetTester tester,
+    ) async {
+      await render(
+        tester,
+        'widget root = Select(value: "a", options: [{label: "Alpha", value: "a"}, "a"], onChanged: event "c" {});',
+      );
+      final DropdownButton<String> button = tester.widget(
+        find.byType(DropdownButton<String>),
+      );
+      expect(
+        button.items!.map(
+          (DropdownMenuItem<String> i) => (i.value, (i.child as Text).data),
+        ),
+        <(String, String)>[('a', 'Alpha')],
+      );
+    });
+
+    testWidgets('picking one fires its value', (WidgetTester tester) async {
+      final Rendered r = await render(
+        tester,
+        'widget root = Select(value: "b", options: [{label: "Alpha", value: "a"}, "b"], onChanged: event "picked" {});',
+      );
+      await tester.tap(find.text('b'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alpha').last);
+      await tester.pumpAndSettle();
+      expect(r.eventsNamed('picked'), <Object>[
+        <String, Object>{'value': 'a'},
+      ]);
+    });
+
+    testWidgets('a value that is a label but no value selects nothing', (
+      WidgetTester tester,
+    ) async {
+      await render(
+        tester,
+        'widget root = Select(value: "Alpha", placeholder: "Pick", options: [{label: "Alpha", value: "a"}], onChanged: event "c" {});',
+      );
+      expect(
+        tester
+            .widget<DropdownButton<String>>(find.byType(DropdownButton<String>))
+            .value,
+        isNull,
+      );
+      expect(find.text('Pick'), findsOneWidget);
+    });
+
+    testWidgets('announce the selected option by its label', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle handle = tester.ensureSemantics();
+      await render(
+        tester,
+        'widget root = Select(label: "Size", value: "s", options: [{label: "Small", value: "s"}], onChanged: event "c" {});',
+      );
+      final String label = tester
+          .getSemantics(find.text('Small'))
+          .getSemanticsData()
+          .label;
+      expect(label, contains('Small'));
+      expect(label, isNot(contains('s\n')));
+      handle.dispose();
+    });
+  });
 }

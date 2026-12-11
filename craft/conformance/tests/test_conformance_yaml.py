@@ -106,7 +106,9 @@ def test_cases_require_their_metadata(missing):
         parse_case(expect={"data": {}, "error": {}}),
         parse_case(expect={"library": {}}),
         parse_case(expect={"error": {"line": 0}}),
-        parse_case(expect={"error": {"column": 1}}),
+        parse_case(expect={"error": {"column": 0}}),
+        parse_case(expect={"error": {"line": 1, "column": 0}}),
+        parse_case(expect={"error": {"offset": 1}}),
         without(parse_case(), "source"),
         parse_case(sources=["{}"]),
     ],
@@ -114,6 +116,24 @@ def test_cases_require_their_metadata(missing):
 def test_invalid_cases_are_rejected(case):
     with pytest.raises(jsonschema.ValidationError):
         VALIDATOR.validate([case])
+
+
+def catalog_case(**expect):
+    return {
+        "name": "schema_regression",
+        "action": "derive_catalog_schema",
+        "features": ["F-CRAFT-A2UI-01"],
+        "description": "A catalog.",
+        "libraries": {},
+        "expect": expect,
+    }
+
+
+def test_empty_catalog_reasons():
+    VALIDATOR.validate([catalog_case(empty="no_template_libraries")])
+    VALIDATOR.validate([catalog_case(empty=None)])
+    with pytest.raises(jsonschema.ValidationError):
+        VALIDATOR.validate([catalog_case(empty="no_libraries")])
 
 
 def unevaluated(errors):

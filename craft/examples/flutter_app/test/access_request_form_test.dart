@@ -70,7 +70,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final ExampleHarness h = await ExampleHarness.show(tester, Surfaces.form);
-    expect(find.text('STANDARD'), findsOneWidget);
+    expect(find.text('Standard'), findsOneWidget);
     expect(find.text('SILVER'), findsOneWidget);
     expect(
       tester.widget<TextField>(_field(tester, 'Owners')).controller!.text,
@@ -86,13 +86,13 @@ void main() {
     WidgetTester tester,
   ) async {
     final ExampleHarness h = await ExampleHarness.show(tester, Surfaces.form);
-    await _pick(tester, _mode, 'LOCKED');
+    await _pick(tester, _mode, 'Locked');
     expect(h.data('/request/mode'), 'LOCKED');
     expect(h.data('/request/tier'), '');
     expect(find.text('LOCKED mode has no tier.'), findsOneWidget);
     expect(tester.widget<DropdownButton<String>>(_tier).onChanged, isNull);
 
-    await _pick(tester, _mode, 'STANDARD');
+    await _pick(tester, _mode, 'Standard');
     expect(h.data('/request/tier'), '', reason: 'cleared, not just hidden');
     expect(tester.widget<DropdownButton<String>>(_tier).onChanged, isNotNull);
     expect(h.errors, isEmpty);
@@ -102,7 +102,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final ExampleHarness h = await ExampleHarness.show(tester, Surfaces.form);
-    await _pick(tester, _mode, 'STRICT');
+    await _pick(tester, _mode, 'Strict');
     expect(h.data('/request/tier'), '', reason: 'SILVER is not allowed');
     expect(
       find.text('Strict mode keeps only the GOLD tier and needs a reason.'),
@@ -117,10 +117,10 @@ void main() {
     // Leaving STRICT and coming back keeps GOLD, but clears the hidden detail.
     await _type(tester, 'Why strict mode?', 'Audit');
     expect(h.data('/request/detail'), 'Audit');
-    await _pick(tester, _mode, 'STANDARD');
+    await _pick(tester, _mode, 'Standard');
     expect(h.data('/request/detail'), '');
     expect(find.text('Why strict mode?'), findsNothing);
-    await _pick(tester, _mode, 'STRICT');
+    await _pick(tester, _mode, 'Strict');
     expect(h.data('/request/tier'), 'GOLD');
     expect(h.errors, isEmpty);
   });
@@ -128,7 +128,7 @@ void main() {
   testWidgets('Submit reveals the errors; detail and consent are required '
       'only while visible', (WidgetTester tester) async {
     final ExampleHarness h = await ExampleHarness.show(tester, Surfaces.form);
-    await _pick(tester, _mode, 'STRICT');
+    await _pick(tester, _mode, 'Strict');
     await _submit(tester);
     expect(h.agent.received, isEmpty);
     expect(find.text('Choose a tier.'), findsOneWidget);
@@ -143,7 +143,7 @@ void main() {
 
     // Back in STANDARD the detail and the consent are hidden, and so not
     // required.
-    await _pick(tester, _mode, 'STANDARD');
+    await _pick(tester, _mode, 'Standard');
     expect(find.textContaining('problem'), findsNothing);
     expect(find.text('Strict mode needs your consent.'), findsNothing);
     expect(h.errors, isEmpty);
@@ -271,7 +271,7 @@ void main() {
 
     // In STRICT mode the request has the detail and the consent; in LOCKED
     // mode it has no tier.
-    await _pick(tester, _mode, 'STRICT');
+    await _pick(tester, _mode, 'Strict');
     await _pick(tester, _tier, 'GOLD');
     await _type(tester, 'Why strict mode?', '  Audit ');
     await tester.ensureVisible(find.text('I accept the strict mode policy'));
@@ -279,7 +279,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(h.data('/request/consent'), isTrue);
     await _submit(tester);
-    await _pick(tester, _mode, 'LOCKED');
+    await _pick(tester, _mode, 'Locked');
     await _submit(tester);
     final List<Object?> requests = <Object?>[
       for (final Object? a in h.actions.skip(1))

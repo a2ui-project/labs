@@ -43,7 +43,7 @@ void _run(ConformanceTestCase c, String kind) {
     _ => canonicalValue(parseDataFile(source)),
   };
   if (expected['error'] case final Map<String, Object?> error) {
-    assertKnownKeys(error, const <String>{'line'}, 'expect.error');
+    assertKnownKeys(error, const <String>{'line', 'column'}, 'expect.error');
     expect(
       parse,
       throwsA(
@@ -56,7 +56,7 @@ void _run(ConformanceTestCase c, String kind) {
             .having(
               (ParserException e) => e.column,
               'column',
-              greaterThanOrEqualTo(0),
+              error['column'] ?? greaterThanOrEqualTo(1),
             ),
       ),
     );

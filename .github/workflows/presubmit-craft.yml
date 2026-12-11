@@ -14,8 +14,9 @@
 
 # Checks Craft (craft/): validates its blueprints and conformance suites,
 # analyzes its Dart packages, examples and Craft Studio, compiles the engine
-# and the building blocks for the web (dart2js and dart2wasm) and runs the
-# engine tests compiled to JavaScript, checks that the Dart conformance
+# and the building blocks for the web (dart2js and dart2wasm), runs the
+# engine tests compiled to JavaScript and to WebAssembly and the building
+# blocks tests compiled to WebAssembly, checks that the Dart conformance
 # harness runs every case, with A2UI's conformance scripts, and times
 # expansions (craft-performance).
 # The tests themselves run on the VM in presubmit-test.yml.
@@ -81,9 +82,22 @@ jobs:
             "    textDirection: TextDirection.ltr));" > lib/main.dart
           flutter build web
           flutter build web --wasm
+      # dart2wasm needs a Node.js with WebAssembly garbage collection (22+).
+      - uses: ./third_party/a2ui/.github/actions/setup-node
+        with:
+          install: false
       - name: Run the engine tests compiled to JavaScript
         working-directory: craft/packages/a2ui_craft
         run: dart test -p node
+      - name: Run the engine tests compiled to WebAssembly
+        working-directory: craft/packages/a2ui_craft
+        run: dart test -p node -c dart2wasm
+      # In Chrome. A dart2wasm trap stops a suite without failing it, so the
+      # step has a time limit.
+      - name: Run the building blocks tests compiled to WebAssembly
+        working-directory: craft/packages/a2ui_craft_building_blocks
+        timeout-minutes: 10
+        run: flutter test --platform chrome --wasm
       - uses: ./third_party/a2ui/.github/actions/setup-python
       - name: Validate the conformance suites
         run: uv run --project third_party/a2ui/conformance python -m pytest craft/conformance/tests

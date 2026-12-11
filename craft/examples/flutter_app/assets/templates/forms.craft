@@ -23,12 +23,10 @@
 import core;
 import ui;
 
-// A field with a visible label (a control's `label` only names it for
-// assistive technology), a hint and an error.
+// A field (which shows its own label) with a hint and an error.
 widget Field = Column(gap: 4, crossAxisAlignment: "stretch", children: [
-  ...if isSet(value: args.label): Text(text: args.label, variant: "label"),
   args.child,
-  ...if isSet(value: args.hint): Text(text: args.hint, variant: "caption", color: "#FF5F6368"),
+  ...if isSet(value: args.hint): Text(text: args.hint, variant: "caption"),
   ...if isSet(value: args.error): ui::FieldError(text: args.error),
 ]);
 
@@ -64,17 +62,17 @@ export widget AccessRequestForm { showErrors: false } = let
   errConsent = switch and(a: isStrict, b: notEquals(a: args.consent, b: true)) { true: "Strict mode needs your consent.", default: absent },
   errors = [errMode, errTier, errOwners, errCount, errStart, errEnd, errDetail, errConsent],
   problems = length(value: [...for e in errors: ...if isSet(value: e): e]),
-  startPicker = Field(label: "Start date", error: switch state.showErrors { true: errStart, default: absent }, child:
+  startPicker = Field(error: switch state.showErrors { true: errStart, default: absent }, child:
     DatePicker(label: "Start date", value: args.startDate, onChanged: args.setStartDate)),
-  endPicker = Field(label: "End date", error: errEnd, child:
+  endPicker = Field(error: errEnd, child:
     DatePicker(label: "End date", value: args.endDate, min: args.startDate, onChanged: args.setEndDate))
 in Column(gap: 16, crossAxisAlignment: "stretch", children: [
   ui::SectionTitle(title: "Access request", subtitle: "Rules run on the device, as you type."),
-  Field(label: "Mode", error: switch state.showErrors { true: errMode, default: absent }, child: Select(
+  Field(error: switch state.showErrors { true: errMode, default: absent }, child: Select(
     label: "Mode",
     placeholder: "Choose a mode",
     value: args.mode,
-    options: ["STANDARD", "STRICT", "LOCKED"],
+    options: [{label: "Standard", value: "STANDARD"}, {label: "Strict", value: "STRICT"}, {label: "Locked", value: "LOCKED"}],
     // One change, several writes: the mode, then the fields it locks or hides.
     onChanged: [
       args.setMode,
@@ -88,7 +86,6 @@ in Column(gap: 16, crossAxisAlignment: "stretch", children: [
   )),
   ...if isStrict: ui::Card(child: Text(text: "Strict mode keeps only the GOLD tier and needs a reason.", variant: "label")),
   Field(
-    label: "Tier",
     hint: switch isLocked { true: "LOCKED mode has no tier.", default: absent },
     error: switch state.showErrors { true: errTier, default: absent },
     child: Select(
@@ -99,15 +96,15 @@ in Column(gap: 16, crossAxisAlignment: "stretch", children: [
       onChanged: switch isLocked { true: absent, default: args.setTier },
     ),
   ),
-  Field(label: "Owners", hint: "Comma-separated, such as user:ana@example.com, group:data-eng", error: switch state.showErrors { true: errOwners, default: absent }, child:
+  Field(hint: "Comma-separated, such as user:ana@example.com, group:data-eng", error: switch state.showErrors { true: errOwners, default: absent }, child:
     TextInput(label: "Owners", value: args.owners, invalid: and(a: state.showErrors, b: isSet(value: errOwners)), onChanged: args.setOwners)),
-  Field(label: "Number of seats", error: switch state.showErrors { true: errCount, default: absent }, child:
+  Field(error: switch state.showErrors { true: errCount, default: absent }, child:
     TextInput(label: "Number of seats", type: "number", value: args.count, onChanged: args.setCount)),
   switch atLeast(a: media.width, b: "medium") {
     true: Row(gap: 16, crossAxisAlignment: "start", children: [Box(flex: 1, child: startPicker), Box(flex: 1, child: endPicker)]),
     default: Column(gap: 16, crossAxisAlignment: "stretch", children: [startPicker, endPicker]),
   },
-  ...if isStrict: Field(label: "Why strict mode?", error: switch state.showErrors { true: errDetail, default: absent }, child:
+  ...if isStrict: Field(error: switch state.showErrors { true: errDetail, default: absent }, child:
     TextInput(label: "Why strict mode?", value: args.detail, onChanged: args.setDetail)),
   ...if isStrict: Field(error: switch state.showErrors { true: errConsent, default: absent }, child:
     Checkbox(label: "I accept the strict mode policy", value: args.consent, onChanged: args.setConsent)),

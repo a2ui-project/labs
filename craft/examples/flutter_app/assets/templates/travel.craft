@@ -26,9 +26,9 @@ widget StatusPill = ui::Badge(
     default: "Unknown",
   },
   color: switch args.status {
-    "onTime": "#FF1E8E3E",
-    "boarding": "#FF1E8E3E",
-    "delayed": "#FFE37400",
+    "onTime": "#FF137333",
+    "boarding": "#FF137333",
+    "delayed": "#FFB06000",
     "cancelled": "#FFD93025",
     default: "#FF5F6368",
   },
@@ -36,12 +36,12 @@ widget StatusPill = ui::Badge(
 
 widget Endpoint = Column(crossAxisAlignment: args.align, children: [
   Text(text: args.code, variant: "display"),
-  Text(text: args.city, variant: "caption", color: "#FF5F6368"),
+  Text(text: args.city, variant: "caption"),
   Text(text: args.time, variant: "label"),
 ]);
 
 widget Detail = Row(gap: 8, children: [
-  Text(text: args.label, variant: "caption", color: "#FF5F6368"),
+  Text(text: args.label, variant: "caption"),
   Text(text: orElse(value: args.value, otherwise: "-"), variant: "label"),
 ]);
 

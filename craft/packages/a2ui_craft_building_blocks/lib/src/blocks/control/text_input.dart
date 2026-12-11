@@ -34,22 +34,30 @@ const Map<String, TextInputType> _keyboards = <String, TextInputType>{
 };
 
 /// Builds `TextInput`.
-Widget buildTextInput(BuildContext context, BlockArgs args) => onMaterial(
-  context,
-  fieldBox(
-    named(
-      decodeString(args['label']),
-      TextInputField(
-        value: displayText(args['value']),
-        placeholder: decodeString(args['placeholder']),
-        type: decodeString(args['type']) ?? 'text',
-        maxLength: decodePositiveInt(args['maxLength']),
-        invalid: decodeBool(args['invalid']) ?? false,
-        onChanged: args.valueHandler('onChanged'),
+Widget buildTextInput(BuildContext context, BlockArgs args) {
+  final String? label = decodeString(args['label']);
+  final ValueChanged<Object>? onChanged = args.valueHandler('onChanged');
+  return onMaterial(
+    context,
+    fieldBox(
+      label: label,
+      enabled: onChanged != null,
+      field: (FocusNode focusNode, Key key) => named(
+        label,
+        TextInputField(
+          key: key,
+          value: displayText(args['value']),
+          placeholder: decodeString(args['placeholder']),
+          type: decodeString(args['type']) ?? 'text',
+          maxLength: decodePositiveInt(args['maxLength']),
+          invalid: decodeBool(args['invalid']) ?? false,
+          focusNode: focusNode,
+          onChanged: onChanged,
+        ),
       ),
     ),
-  ),
-);
+  );
+}
 
 /// The field of `TextInput`: shows [value] when it changes (without moving
 /// the caret when it already shows it) and reports edits to [onChanged].
@@ -63,6 +71,7 @@ class TextInputField extends StatefulWidget {
     this.type = 'text',
     this.maxLength,
     this.invalid = false,
+    this.focusNode,
   });
 
   /// The text.
@@ -82,6 +91,9 @@ class TextInputField extends StatefulWidget {
 
   /// Whether the field shows (and announces) that its text is invalid.
   final bool invalid;
+
+  /// The field's focus node, if it is given one.
+  final FocusNode? focusNode;
 
   @override
   State<TextInputField> createState() => _TextInputFieldState();
@@ -113,6 +125,7 @@ class _TextInputFieldState extends State<TextInputField> {
     final bool password = widget.type == 'password';
     final Widget field = TextField(
       controller: _controller,
+      focusNode: widget.focusNode,
       style: fieldStyle(),
       decoration: fieldDecoration(
         context,

@@ -14,11 +14,14 @@
 
 // Unit tests for what the conformance cases in
 // craft/conformance/craft/craft_template_registry.yaml cannot express: metadata
-// that is not a value, the copies of a primitive library and of a dependency
-// declaration taken at registration, and the function table the registry builds
+// that is not a value, the copies of a template library, a primitive library
+// and a dependency declaration taken at registration, the registered template
+// libraries a host can read back, and the function table the registry builds
 // for each library.
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:a2ui_craft/model.dart';
@@ -49,7 +52,248 @@ Object _probe(TemplateRegistry registry, String expression) {
   );
 }
 
+/// A library with every kind of node the text format makes.
+const String _everyNode = '''
+import core;
+import core.extras;
+widget Item { open: false, n: [1, {a: 2.5}] } = Column(
+  children: [
+    Text(text: args.title, size: 12, scale: 1.5, flag: true),
+    ...for item in data.items:
+      Text(text: item.name, wide: media.width, v: Logo.version.0),
+    switch state.open {
+      true: Text(text: "open"),
+      default: Text(text: "closed"),
+    },
+    Button(
+      onPressed: set state.open = true,
+      onLongPress: event "long" { id: args.id },
+      onChanged: set state.n = event.value,
+    ),
+    List(itemBuilder: (row) => Text(text: row.label)),
+    Box(margin: [1.0, 2], extra: { a: "b" }),
+  ],
+);
+export widget Other = Item(title: "x");
+''';
+
+/// The template `root`'s expansion from [registry], as canonical JSON.
+Object? _expanded(TemplateRegistry registry) => canonicalExpansionValue(
+  CraftRuntime(registry, library: _main, widget: 'root').expand().root,
+);
+
+void _templateLibraryCopies() {
+  group('the registered template library', () {
+    test('is a copy with the same nodes and source ranges', () {
+      final RemoteWidgetLibrary library = parseLibraryFile(
+        _everyNode,
+        sourceIdentifier: 'main.craft',
+      );
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setTemplateLibrary(_main, library);
+      final RemoteWidgetLibrary copy = registry.templateLibrary(_main)!;
+      expect(copy, isNot(same(library)));
+      expect(copy.widgets.first, isNot(same(library.widgets.first)));
+      expect(copy.toString(), library.toString());
+      final Uint8List blob = encodeLibraryBlob(library);
+      expect(encodeLibraryBlob(copy), blob);
+      final ConstructorCall root =
+          library.widgets.first.root as ConstructorCall;
+      final ConstructorCall copiedRoot =
+          copy.widgets.first.root as ConstructorCall;
+      expect(copiedRoot.source, isNotNull);
+      expect(copiedRoot.source!.start, root.source!.start);
+      expect(copiedRoot.source!.end, root.source!.end);
+      expect(
+        copy.widgets.first.source!.start,
+        library.widgets.first.source!.start,
+      );
+      expect(
+        copy.imports.last.source!.start,
+        library.imports.last.source!.start,
+      );
+    });
+
+    test("doesn't change when the host changes the library it registered", () {
+      final RemoteWidgetLibrary library = parseLibraryFile('''
+        import core;
+        export widget root = Text(text: "before", items: [1]);
+      ''');
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(
+          _core,
+          _Primitives(<String, Map<String, Object?>>{
+            'Text': <String, Object?>{},
+          }),
+        )
+        ..setTemplateLibrary(_main, library);
+      final Object? before = _expanded(registry);
+      expect(registry.offeredComponents(_main), <String>['root']);
+
+      final ConstructorCall root =
+          library.widgets.single.root as ConstructorCall;
+      root.arguments['text'] = 'after';
+      (root.arguments['items']! as List<Object?>).add(2);
+      library.widgets.add(
+        WidgetDeclaration(
+          'more',
+          null,
+          const ConstructorCall('Text', <String, Object?>{}),
+          exported: true,
+        ),
+      );
+      library.imports.clear();
+
+      expect(_expanded(registry), before);
+      expect(registry.offeredComponents(_main), <String>['root']);
+      expect(registry.availability(_main)!.available, isTrue);
+      expect(
+        registry.templateLibrary(_main)!.toString(),
+        isNot(library.toString()),
+      );
+    });
+
+    test("doesn't change when the host changes a switch key's reference", () {
+      final RemoteWidgetLibrary library = parseLibraryFile('''
+        import core;
+        widget root = Text(text: switch data.v { "a": "lit", data.k: "ref", default: "none" });
+      ''');
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(
+          _core,
+          _Primitives(<String, Map<String, Object?>>{
+            'Text': <String, Object?>{},
+          }),
+        )
+        ..setTemplateLibrary(_main, library);
+      Object? expanded() => canonicalExpansionValue(
+        CraftRuntime(
+          registry,
+          library: _main,
+          widget: 'root',
+          data: <String, Object?>{'v': 'x', 'k': 'x', 'j': 'y'},
+        ).expand().root,
+      );
+      final Object? before = expanded();
+      expect(jsonEncode(before), contains('"ref"'));
+
+      final Switch hostSwitch =
+          (library.widgets.single.root as ConstructorCall).arguments['text']!
+              as Switch;
+      hostSwitch.outputs.keys.whereType<DataReference>().single.parts[0] = 'j';
+
+      expect(expanded(), before);
+      final Switch copied =
+          (registry.templateLibrary(_main)!.widgets.single.root
+                      as ConstructorCall)
+                  .arguments['text']!
+              as Switch;
+      final DataReference key = copied.outputs.keys
+          .whereType<DataReference>()
+          .single;
+      expect(key.parts, <Object>['k']);
+      expect(() => key.parts[0] = 'j', throwsUnsupportedError);
+    });
+
+    test("can't move the positions of errors through what is read back", () {
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(
+          _core,
+          _Primitives(<String, Map<String, Object?>>{
+            'Column': <String, Object?>{},
+            'Text': <String, Object?>{},
+          }),
+        )
+        ..setTemplateLibrary(
+          _main,
+          parseLibraryFile(
+            'import core;\nwidget root = Column(children: [Text(text: nofn())]);',
+            sourceIdentifier: 'main.craft',
+          ),
+        );
+      List<String?> locations() => <String?>[
+        for (final ExpansionError e in CraftRuntime(
+          registry,
+          library: _main,
+          widget: 'root',
+        ).expand().errors)
+          e.location,
+      ];
+      final List<String?> before = locations();
+      expect(before, isNotEmpty);
+      expect(before.first, contains('main.craft'));
+
+      final SourceRange elsewhere = parseLibraryFile(
+        'import core;\n\n\n\nwidget q = Text(text: 1);',
+        sourceIdentifier: 'other.craft',
+      ).widgets.single.root.source!;
+      void move(Object? value) {
+        if (value is BlobNode) value.associateSource(elsewhere);
+        switch (value) {
+          case ConstructorCall(:final Map<String, Object?> arguments):
+            arguments.values.forEach(move);
+          case final List<Object?> list:
+            list.forEach(move);
+        }
+      }
+
+      for (final WidgetDeclaration d
+          in registry.templateLibrary(_main)!.widgets) {
+        d.associateSource(elsewhere);
+        move(d.root);
+      }
+
+      expect(locations(), before);
+    });
+
+    test("can't be changed through the getter", () {
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setTemplateLibrary(_main, parseLibraryFile(_everyNode));
+      final RemoteWidgetLibrary copy = registry.templateLibrary(_main)!;
+      final ConstructorCall root = copy.widgets.first.root as ConstructorCall;
+      expect(() => copy.widgets.clear(), throwsUnsupportedError);
+      expect(() => copy.imports.clear(), throwsUnsupportedError);
+      expect(() => root.arguments['x'] = 1, throwsUnsupportedError);
+      expect(
+        () => (root.arguments['children']! as List<Object?>).add(1),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => copy.widgets.first.initialState!['open'] = true,
+        throwsUnsupportedError,
+      );
+    });
+
+    test('is null for a primitive library and an unregistered name', () {
+      const LibraryName other = LibraryName(<String>['other']);
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(
+          _core,
+          _Primitives(<String, Map<String, Object?>>{}),
+        )
+        ..setTemplateLibrary(other, parseLibraryFile('import core;'))
+        ..setTemplateLibrary(_main, parseLibraryFile('import core;'));
+      expect(registry.templateLibrary(_core), isNull);
+      expect(
+        registry.templateLibrary(const LibraryName(<String>['x'])),
+        isNull,
+      );
+      expect(registry.templateLibraryNames, <LibraryName>[other, _main]);
+      registry.removeLibrary(other);
+      expect(registry.templateLibrary(other), isNull);
+      expect(registry.templateLibraryNames, <LibraryName>[_main]);
+      registry.setPrimitiveLibrary(
+        _main,
+        _Primitives(<String, Map<String, Object?>>{}),
+      );
+      expect(registry.templateLibrary(_main), isNull);
+      expect(registry.templateLibraryNames, isEmpty);
+    });
+  });
+}
+
 void main() {
+  _templateLibraryCopies();
   test('a listener removed during a notification is not called', () {
     final TemplateRegistry registry = TemplateRegistry();
     final List<String> calls = <String>[];
