@@ -13,10 +13,12 @@
 # limitations under the License.
 
 # Checks Craft (craft/): validates its blueprints and conformance suites,
-# analyzes its Dart packages, compiles the engine for the web (dart2js and
-# dart2wasm), and checks that the Dart conformance harness runs every case,
-# with A2UI's conformance scripts. The tests themselves run in
-# presubmit-test.yml.
+# analyzes its Dart packages and examples, compiles the engine and the
+# building blocks for the web (dart2js and dart2wasm) and runs the engine
+# tests compiled to JavaScript, checks that the Dart conformance harness runs
+# every case, with A2UI's conformance scripts, and times expansions
+# (craft-performance).
+# The tests themselves run on the VM in presubmit-test.yml.
 name: Presubmit Craft
 
 on:
@@ -45,9 +47,9 @@ jobs:
       - name: Validate the blueprints
         run: python3 craft/blueprints/validate.py
       - uses: ./third_party/a2ui/.github/actions/setup-dart
-      - name: Analyze the packages
+      - name: Analyze the packages and examples
         run: |
-          for package in craft/packages/*/; do
+          for package in craft/packages/*/ craft/examples/*/; do
             echo "::group::$package"
             (cd "$package" && flutter pub get && dart analyze --fatal-infos)
             echo "::endgroup::"
@@ -65,6 +67,23 @@ jobs:
           dart pub get
           dart compile js -o out/main.js bin/main.dart
           dart compile wasm -o out/main.wasm bin/main.dart
+      - name: Compile the building blocks for the web
+        run: |
+          app="$RUNNER_TEMP/web_blocks"
+          flutter create --empty --platforms web --project-name web_blocks "$app"
+          cd "$app"
+          flutter pub add a2ui_craft_building_blocks \
+            --path "$GITHUB_WORKSPACE/craft/packages/a2ui_craft_building_blocks"
+          printf '%s\n' \
+            "import 'package:a2ui_craft_building_blocks/a2ui_craft_building_blocks.dart';" \
+            "import 'package:flutter/widgets.dart';" \
+            "void main() => runApp(Text('\${craftBuildingBlocks().widgetNames.length}'," \
+            "    textDirection: TextDirection.ltr));" > lib/main.dart
+          flutter build web
+          flutter build web --wasm
+      - name: Run the engine tests compiled to JavaScript
+        working-directory: craft/packages/a2ui_craft
+        run: dart test -p node
       - uses: ./third_party/a2ui/.github/actions/setup-python
       - name: Validate the conformance suites
         run: uv run --project third_party/a2ui/conformance python -m pytest craft/conformance/tests
@@ -85,3 +104,24 @@ jobs:
           uv run --project third_party/a2ui/conformance python third_party/a2ui/conformance/scripts/check_feature_coverage.py \
             --manifest-dir "${{ runner.temp }}/craft-manifest" --harness dart-craft \
             --registry craft/conformance/features.yaml --corpus-dir craft/conformance --repo-root craft
+
+  # The tests tagged `performance` time expansions and compare times taken on
+  # the same runner (craft/packages/a2ui_craft/test/benchmark/). A slow or
+  # loaded runner can fail them, so `dart_test.yaml` skips them in the other
+  # jobs and they run here, in a job of their own, with a time limit of its
+  # own in case a regression makes them run for minutes.
+  craft-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the latest A2UI main
+        run: git submodule update --init --remote --depth 1 third_party/a2ui
+      - uses: ./third_party/a2ui/.github/actions/setup-dart
+      - name: Run the expansion benchmarks
+        working-directory: craft/packages/a2ui_craft
+        run: |
+          flutter pub get
+          dart test -P performance

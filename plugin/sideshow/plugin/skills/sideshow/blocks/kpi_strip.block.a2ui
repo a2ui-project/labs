@@ -1,0 +1,10 @@
+// @sideshow kind=block id=kpi_strip export=kpi_root
+// @summary Horizontal KPI metric strip with optional deltas.
+// @data /title /items[] {label,value,delta,tone,icon}
+
+$/title = ""
+$/items = []
+
+kpi_heading = Text($/title)
+kpi_list = KeyValueList($/items, "strip")
+kpi_root = Column([kpi_heading, kpi_list])

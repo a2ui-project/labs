@@ -15,6 +15,7 @@
  */
 
 import {ComponentContextFrameHost} from '@a2ui/sandbox';
+import {signal} from '@a2ui/web_core/reactivity';
 import {
   basicCatalog,
   Catalog,
@@ -22,6 +23,7 @@ import {
   MessageProcessor,
   type ComponentApi,
   type FunctionApi,
+  type FunctionImplementation,
   type SurfaceModel,
 } from '@a2ui/web_core/v1_0';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
@@ -40,7 +42,14 @@ const TestAppComponentApi = {
   }),
 } satisfies ComponentApi;
 
-const appCatalog = new Catalog(APP_CATALOG_ID, '1.0', [TestAppComponentApi]);
+const signalResultFn: FunctionImplementation = {
+  name: 'liveTotal',
+  returnType: 'number',
+  schema: z.object({base: z.number()}),
+  execute: args => signal((args['base'] as number) * 2),
+};
+
+const appCatalog = new Catalog(APP_CATALOG_ID, '1.0', [TestAppComponentApi], [signalResultFn]);
 
 /** An agent function: declared in the demo catalog without an implementation. */
 const estimateTravelTime: FunctionApi = {
@@ -183,6 +192,12 @@ describe('AppFrameHost function routing', () => {
         /Validation failed/,
       );
       expect(setup.calls).toEqual([]);
+    });
+
+    it('unwraps a signal returned by a catalog function via peekValue', () => {
+      const host = new AppFrameHost(setup.context);
+
+      expect(host.invokeFunction('liveTotal', {base: 21})).toBe(42);
     });
   });
 

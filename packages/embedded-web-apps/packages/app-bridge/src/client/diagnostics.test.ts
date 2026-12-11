@@ -57,6 +57,24 @@ describe('toLoggable', () => {
     expect(Object.getOwnPropertyNames(cleaned)).toEqual(['ok']);
     expect(cleaned['ok']).toBe(1);
   });
+
+  it('stringifies non-finite numbers, truncates long Error text, and breaks cycles', () => {
+    expect(toLoggable(Number.NaN)).toBe('NaN');
+    expect(toLoggable(Number.POSITIVE_INFINITY)).toBe('Infinity');
+    expect(toLoggable(Number.NEGATIVE_INFINITY)).toBe('-Infinity');
+
+    const longErr = new Error('x'.repeat(2500));
+    const loggedErr = toLoggable(longErr) as {name: string; message: string};
+    expect(loggedErr.message.length).toBe(2001);
+    expect(loggedErr.message.endsWith('…')).toBe(true);
+
+    const cyclic: Record<string, unknown> = {label: 'root'};
+    cyclic['self'] = cyclic;
+    expect(toLoggable(cyclic)).toEqual({label: 'root', self: '[Circular]'});
+
+    const shared = {v: 1};
+    expect(toLoggable([shared, shared])).toEqual([{v: 1}, {v: 1}]);
+  });
 });
 
 describe('toErrorDetails', () => {

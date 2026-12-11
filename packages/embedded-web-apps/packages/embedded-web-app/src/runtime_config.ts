@@ -108,8 +108,23 @@ export interface LoadRuntimeOptions {
 interface SpecifierSpan {
   readonly start: number;
   readonly end: number;
-  readonly quote: string;
   readonly specifier: string;
+}
+
+interface FetchedModule {
+  readonly text: string;
+  readonly spans: readonly SpecifierSpan[];
+}
+
+type ParenKind = 'for' | 'header' | 'other';
+
+interface SpecifierScannerState {
+  readonly source: string;
+  readonly spans: SpecifierSpan[];
+  readonly templateBraceStack: number[];
+  readonly parenStack: ParenKind[];
+  index: number;
+  prevSignificant: string;
 }
 
 interface CachedLoad {
@@ -155,7 +170,6 @@ const REGEX_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   'in',
   'instanceof',
   'new',
-  'of',
   'await',
   'yield',
   'else',
@@ -163,9 +177,9 @@ const REGEX_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   'default',
 ]);
 
-const STATEMENT_HEADER_KEYWORDS: ReadonlySet<string> = new Set(['if', 'while', 'for', 'with']);
+const STATEMENT_HEADER_KEYWORDS: ReadonlySet<string> = new Set(['if', 'while', 'with']);
 
-let currentConfig: EmbeddedWebAppConfig = {};
+let currentConfig: Omit<EmbeddedWebAppConfig, 'sandbox'> = {};
 const loadingCache = new Map<string, CachedLoad>();
 
 /**
@@ -181,8 +195,8 @@ export function configureEmbeddedWebApp(config: EmbeddedWebAppConfig): void {
   }
 }
 
-/** Returns the current embedded web app configuration. */
-export function getEmbeddedWebAppConfig(): EmbeddedWebAppConfig {
+/** Returns the current embedded web app configuration (excluding `sandbox`, managed via `@a2ui/sandbox`). */
+export function getEmbeddedWebAppConfig(): Omit<EmbeddedWebAppConfig, 'sandbox'> {
   return currentConfig;
 }
 
@@ -196,8 +210,16 @@ export function resetEmbeddedWebAppConfig(): void {
 /** Resolves the runtime directory URL from the current configuration and optional defaults. */
 export function resolveRuntimeBaseUrl(options: ResolveRuntimeBaseUrlOptions = {}): URL {
   const base = currentConfig.runtimeBaseUrl ?? options.defaultBaseUrl ?? DEFAULT_RUNTIME_BASE_URL;
-  const documentBase = options.documentBase ?? document.baseURI;
-  return new URL(base.endsWith('/') ? base : `${base}/`, documentBase);
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const documentBase =
+    options.documentBase ?? (typeof document !== 'undefined' ? document.baseURI : undefined);
+  if (documentBase !== undefined) {
+    return new URL(normalizedBase, documentBase);
+  }
+  if (!isRelativeUrl(normalizedBase) && !normalizedBase.startsWith('//')) {
+    return new URL(normalizedBase);
+  }
+  throw new Error('options.documentBase is required outside a browser document.');
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -300,28 +322,40 @@ function isIdentPart(code: number): boolean {
   return isIdentStart(code) || (code >= 48 && code <= 57);
 }
 
+function isWhitespace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f' || ch === '\v';
+}
+
+function isLineTerminator(ch: string): boolean {
+  return ch === '\n' || ch === '\r';
+}
+
+function skipLineComment(source: string, start: number): number {
+  let index = start + 2;
+  while (index < source.length && !isLineTerminator(source[index])) {
+    index++;
+  }
+  return index;
+}
+
+function skipBlockComment(source: string, start: number): number {
+  const close = source.indexOf('*/', start + 2);
+  return close === -1 ? source.length : close + 2;
+}
+
 function skipWhitespaceAndComments(source: string, start: number): number {
   let index = start;
   while (index < source.length) {
     const ch = source[index];
-    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f' || ch === '\v') {
+    if (isWhitespace(ch)) {
       index++;
-      continue;
+    } else if (ch === '/' && source[index + 1] === '/') {
+      index = skipLineComment(source, index);
+    } else if (ch === '/' && source[index + 1] === '*') {
+      index = skipBlockComment(source, index);
+    } else {
+      break;
     }
-    if (ch === '/' && source[index + 1] === '/') {
-      index += 2;
-      while (index < source.length && source[index] !== '\n' && source[index] !== '\r') {
-        index++;
-      }
-      continue;
-    }
-    if (ch === '/' && source[index + 1] === '*') {
-      index += 2;
-      const close = source.indexOf('*/', index);
-      index = close === -1 ? source.length : close + 2;
-      continue;
-    }
-    break;
   }
   return index;
 }
@@ -339,7 +373,11 @@ function readQuotedString(
   while (index < source.length) {
     const ch = source[index];
     if (ch === '\\') {
-      if (index + 1 < source.length) {
+      if (source[index + 1] === '\r' && source[index + 2] === '\n') {
+        index += 3;
+      } else if (isLineTerminator(source[index + 1])) {
+        index += 2;
+      } else if (index + 1 < source.length) {
         value += source[index + 1];
         index += 2;
       } else {
@@ -350,7 +388,7 @@ function readQuotedString(
     if (ch === quote) {
       return {end: index + 1, quote, value};
     }
-    if (ch === '\n' || ch === '\r') {
+    if (isLineTerminator(ch)) {
       return null;
     }
     value += ch;
@@ -371,23 +409,18 @@ function readRegexLiteral(source: string, start: number): number | null {
   let inCharClass = false;
   while (index < source.length) {
     const ch = source[index];
-    if (ch === '\n' || ch === '\r') {
+    if (isLineTerminator(ch)) {
       return null;
     }
     if (ch === '\\') {
-      if (index + 1 >= source.length || source[index + 1] === '\n' || source[index + 1] === '\r') {
+      if (index + 1 >= source.length || isLineTerminator(source[index + 1])) {
         return null;
       }
       index += 2;
       continue;
     }
-    if (ch === '[' && !inCharClass) {
-      inCharClass = true;
-      index++;
-      continue;
-    }
-    if (ch === ']' && inCharClass) {
-      inCharClass = false;
+    if (ch === '[' || ch === ']') {
+      inCharClass = ch === '[';
       index++;
       continue;
     }
@@ -403,178 +436,233 @@ function readRegexLiteral(source: string, start: number): number | null {
   return null;
 }
 
+function scanTemplateSegment(state: SpecifierScannerState): void {
+  const {source} = state;
+  while (state.index < source.length) {
+    const ch = source[state.index];
+    if (ch === '\\') {
+      state.index += source[state.index + 1] === '\r' && source[state.index + 2] === '\n' ? 3 : 2;
+      continue;
+    }
+    if (ch === '`') {
+      state.index++;
+      state.prevSignificant = '`';
+      return;
+    }
+    if (ch === '$' && source[state.index + 1] === '{') {
+      state.index += 2;
+      state.templateBraceStack.push(0);
+      state.prevSignificant = '{';
+      return;
+    }
+    state.index++;
+  }
+}
+
+function scanSlashOrIncrement(state: SpecifierScannerState): boolean {
+  const {source, index} = state;
+  const ch = source[index];
+  if (ch === '/' && (source[index + 1] === '/' || source[index + 1] === '*')) {
+    state.index = skipWhitespaceAndComments(source, index);
+    return true;
+  }
+  if (ch === '/' && REGEX_PREFIX_TOKENS.has(state.prevSignificant)) {
+    const regexEnd = readRegexLiteral(source, index);
+    if (regexEnd !== null) {
+      state.index = regexEnd;
+      state.prevSignificant = 'regex';
+      return true;
+    }
+  }
+  if ((ch === '+' || ch === '-') && source[index + 1] === ch) {
+    state.prevSignificant = ch + ch;
+    state.index += 2;
+    return true;
+  }
+  return false;
+}
+
+function scanQuotedOrTemplate(state: SpecifierScannerState): boolean {
+  const ch = state.source[state.index];
+  if (ch === "'" || ch === '"') {
+    const str = readQuotedString(state.source, state.index);
+    state.index = str ? str.end : state.index + 1;
+    state.prevSignificant = ch;
+    return true;
+  }
+  if (ch === '`') {
+    state.index++;
+    scanTemplateSegment(state);
+    return true;
+  }
+  return false;
+}
+
+function scanDelimiter(state: SpecifierScannerState): boolean {
+  const ch = state.source[state.index];
+  if (ch === '{' && state.templateBraceStack.length > 0) {
+    state.templateBraceStack[state.templateBraceStack.length - 1]++;
+    state.prevSignificant = ch;
+    state.index++;
+    return true;
+  }
+  if (ch === '}' && state.templateBraceStack.length > 0) {
+    const depth = state.templateBraceStack[state.templateBraceStack.length - 1];
+    state.index++;
+    if (depth === 0) {
+      state.templateBraceStack.pop();
+      scanTemplateSegment(state);
+    } else {
+      state.templateBraceStack[state.templateBraceStack.length - 1] = depth - 1;
+      state.prevSignificant = ch;
+    }
+    return true;
+  }
+  if (ch === '(') {
+    const kind: ParenKind =
+      state.prevSignificant === 'for' || state.prevSignificant === 'for-await'
+        ? 'for'
+        : state.prevSignificant === 'header-kw'
+          ? 'header'
+          : 'other';
+    state.parenStack.push(kind);
+    state.prevSignificant = ch;
+    state.index++;
+    return true;
+  }
+  if (ch === ')') {
+    const kind = state.parenStack.pop() ?? 'other';
+    state.prevSignificant = kind === 'other' ? ch : 'kw';
+    state.index++;
+    return true;
+  }
+  return false;
+}
+
+function classifyIdentifierToken(
+  word: string,
+  state: SpecifierScannerState,
+  isMemberAccess: boolean,
+): string {
+  if (isMemberAccess) {
+    return 'id';
+  }
+  if (word === 'await' && state.prevSignificant === 'for') {
+    return 'for-await';
+  }
+  if (word === 'for') {
+    return 'for';
+  }
+  if (STATEMENT_HEADER_KEYWORDS.has(word)) {
+    return 'header-kw';
+  }
+  if (
+    word === 'of' &&
+    state.parenStack[state.parenStack.length - 1] === 'for' &&
+    (state.prevSignificant === 'id' ||
+      state.prevSignificant === '}' ||
+      state.prevSignificant === ']')
+  ) {
+    return 'kw';
+  }
+  return REGEX_PREFIX_KEYWORDS.has(word) ? 'kw' : 'id';
+}
+
+function recordQuotedSpecifier(state: SpecifierScannerState, start: number): void {
+  const str = readQuotedString(state.source, start);
+  if (!str) {
+    return;
+  }
+  if (RELATIVE_JS_PATH.test(str.value)) {
+    state.spans.push({start, end: str.end, specifier: str.value});
+  }
+  state.index = str.end;
+  state.prevSignificant = str.quote;
+}
+
+function scanDynamicImportSpecifier(state: SpecifierScannerState, openParenIndex: number): void {
+  const afterParen = skipWhitespaceAndComments(state.source, openParenIndex + 1);
+  const str = readQuotedString(state.source, afterParen);
+  if (!str) {
+    return;
+  }
+  const afterStr = skipWhitespaceAndComments(state.source, str.end);
+  const nextCh = state.source[afterStr];
+  if ((nextCh === ')' || nextCh === ',') && RELATIVE_JS_PATH.test(str.value)) {
+    state.spans.push({start: afterParen, end: str.end, specifier: str.value});
+    state.parenStack.push('other');
+    state.index = str.end;
+    state.prevSignificant = str.quote;
+  }
+}
+
+function scanIdentifierAndImports(state: SpecifierScannerState): void {
+  const {source} = state;
+  const start = state.index;
+  state.index++;
+  while (state.index < source.length && isIdentPart(source.charCodeAt(state.index))) {
+    state.index++;
+  }
+  const word = source.slice(start, state.index);
+  const isMemberAccess = state.prevSignificant === '.';
+  state.prevSignificant = classifyIdentifierToken(word, state, isMemberAccess);
+  if (isMemberAccess || (word !== 'from' && word !== 'import')) {
+    return;
+  }
+  const afterWord = skipWhitespaceAndComments(source, state.index);
+  if (word === 'from') {
+    recordQuotedSpecifier(state, afterWord);
+  } else if (source[afterWord] === "'" || source[afterWord] === '"') {
+    recordQuotedSpecifier(state, afterWord);
+  } else if (source[afterWord] === '(') {
+    scanDynamicImportSpecifier(state, afterWord);
+  }
+}
+
 /**
  * Finds relative `.js`/`.mjs` module specifiers in `import ... from`, `export ... from`,
  * side-effect `import "..."`, and dynamic `import("...")` expressions while skipping comments,
  * regex literals, string literals, template text, and member accesses such as `loader.import(...)`.
  */
 function findRelativeModuleSpecifiers(source: string): SpecifierSpan[] {
-  const spans: SpecifierSpan[] = [];
-  const templateBraceStack: number[] = [];
-  const parenStack: boolean[] = [];
-  let index = 0;
-  let prevSignificant = '';
-
-  const scanTemplateSegment = () => {
-    while (index < source.length) {
-      const ch = source[index];
-      if (ch === '\\') {
-        index += 2;
-        continue;
-      }
-      if (ch === '`') {
-        index++;
-        prevSignificant = '`';
-        return;
-      }
-      if (ch === '$' && source[index + 1] === '{') {
-        index += 2;
-        templateBraceStack.push(0);
-        prevSignificant = '{';
-        return;
-      }
-      index++;
-    }
+  const state: SpecifierScannerState = {
+    source,
+    spans: [],
+    templateBraceStack: [],
+    parenStack: [],
+    index: 0,
+    prevSignificant: '',
   };
 
-  while (index < source.length) {
-    const ch = source[index];
-    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f' || ch === '\v') {
-      index++;
+  while (state.index < source.length) {
+    const ch = source[state.index];
+    if (isWhitespace(ch)) {
+      state.index++;
       continue;
     }
-    if (ch === '/' && (source[index + 1] === '/' || source[index + 1] === '*')) {
-      index = skipWhitespaceAndComments(source, index);
+    if (scanSlashOrIncrement(state) || scanQuotedOrTemplate(state) || scanDelimiter(state)) {
       continue;
     }
-    if (ch === '/' && REGEX_PREFIX_TOKENS.has(prevSignificant)) {
-      const regexEnd = readRegexLiteral(source, index);
-      if (regexEnd !== null) {
-        index = regexEnd;
-        prevSignificant = 'regex';
-        continue;
-      }
-    }
-    if ((ch === '+' || ch === '-') && source[index + 1] === ch) {
-      prevSignificant = ch + ch;
-      index += 2;
+    if (isIdentStart(source.charCodeAt(state.index))) {
+      scanIdentifierAndImports(state);
       continue;
     }
-    if (ch === "'" || ch === '"') {
-      const str = readQuotedString(source, index);
-      index = str ? str.end : index + 1;
-      prevSignificant = ch;
-      continue;
-    }
-    if (ch === '`') {
-      index++;
-      scanTemplateSegment();
-      continue;
-    }
-    if (ch === '{' && templateBraceStack.length > 0) {
-      templateBraceStack[templateBraceStack.length - 1]++;
-      prevSignificant = ch;
-      index++;
-      continue;
-    }
-    if (ch === '}' && templateBraceStack.length > 0) {
-      const depth = templateBraceStack[templateBraceStack.length - 1];
-      if (depth === 0) {
-        templateBraceStack.pop();
-        index++;
-        scanTemplateSegment();
-      } else {
-        templateBraceStack[templateBraceStack.length - 1] = depth - 1;
-        prevSignificant = ch;
-        index++;
-      }
-      continue;
-    }
-    if (ch === '(') {
-      parenStack.push(prevSignificant === 'header-kw' || prevSignificant === 'for');
-      prevSignificant = ch;
-      index++;
-      continue;
-    }
-    if (ch === ')') {
-      const isStatementHeader = parenStack.pop() ?? false;
-      prevSignificant = isStatementHeader ? 'kw' : ch;
-      index++;
-      continue;
-    }
-    if (isIdentStart(source.charCodeAt(index))) {
-      const start = index;
-      index++;
-      while (index < source.length && isIdentPart(source.charCodeAt(index))) {
-        index++;
-      }
-      const word = source.slice(start, index);
-      const isMemberAccess = prevSignificant === '.';
-      if (!isMemberAccess && word === 'await' && prevSignificant === 'for') {
-        prevSignificant = 'header-kw';
-      } else if (!isMemberAccess && word === 'for') {
-        prevSignificant = 'for';
-      } else if (!isMemberAccess && STATEMENT_HEADER_KEYWORDS.has(word)) {
-        prevSignificant = 'header-kw';
-      } else {
-        prevSignificant = !isMemberAccess && REGEX_PREFIX_KEYWORDS.has(word) ? 'kw' : 'id';
-      }
-      if (isMemberAccess || (word !== 'from' && word !== 'import')) {
-        continue;
-      }
-      const afterWord = skipWhitespaceAndComments(source, index);
-      if (word === 'from') {
-        const str = readQuotedString(source, afterWord);
-        if (str) {
-          if (RELATIVE_JS_PATH.test(str.value)) {
-            spans.push({start: afterWord, end: str.end, quote: str.quote, specifier: str.value});
-          }
-          index = str.end;
-          prevSignificant = str.quote;
-        }
-        continue;
-      }
-      // `word === 'import'`: handle `import "..."` and `import("..."[, ...])`.
-      if (source[afterWord] === "'" || source[afterWord] === '"') {
-        const str = readQuotedString(source, afterWord);
-        if (str) {
-          if (RELATIVE_JS_PATH.test(str.value)) {
-            spans.push({start: afterWord, end: str.end, quote: str.quote, specifier: str.value});
-          }
-          index = str.end;
-          prevSignificant = str.quote;
-        }
-      } else if (source[afterWord] === '(') {
-        const afterParen = skipWhitespaceAndComments(source, afterWord + 1);
-        const str = readQuotedString(source, afterParen);
-        if (str) {
-          const afterStr = skipWhitespaceAndComments(source, str.end);
-          if (
-            (source[afterStr] === ')' || source[afterStr] === ',') &&
-            RELATIVE_JS_PATH.test(str.value)
-          ) {
-            spans.push({start: afterParen, end: str.end, quote: str.quote, specifier: str.value});
-            parenStack.push(false);
-            index = str.end;
-            prevSignificant = str.quote;
-          }
-        }
-      }
-      continue;
-    }
-    prevSignificant = ch;
-    index++;
+    state.prevSignificant = ch;
+    state.index++;
   }
 
-  return spans;
+  return state.spans;
 }
 
-async function fetchText(url: string, fetchImpl: typeof fetch): Promise<string> {
+async function fetchText(url: string, baseUrl: URL, fetchImpl: typeof fetch): Promise<string> {
   const response = await fetchImpl(url);
   if (!response.ok) {
     throw new Error(
       `Loading the embedded web app runtime asset ${url} failed: HTTP ${response.status}`,
     );
+  }
+  if (response.url) {
+    resolveRuntimeAsset(response.url, baseUrl, baseUrl);
   }
   return response.text();
 }
@@ -583,15 +671,15 @@ async function fetchRuntimeModules(
   initialRels: readonly string[],
   baseUrl: URL,
   fetchImpl: typeof fetch,
-): Promise<Map<string, string>> {
-  const rawSources = new Map<string, string>();
+): Promise<Map<string, FetchedModule>> {
+  const modules = new Map<string, FetchedModule>();
   const pending = new Set<string>(initialRels);
   const enqueue = (path: string, parentUrl: URL) => {
     if (!path || isDataUrl(path)) {
       return;
     }
     const {rel} = resolveRuntimeAsset(path, parentUrl, baseUrl);
-    if (!rawSources.has(rel)) {
+    if (!modules.has(rel)) {
       pending.add(rel);
     }
   };
@@ -600,41 +688,35 @@ async function fetchRuntimeModules(
     const batch = [...pending];
     pending.clear();
     const texts = await Promise.all(
-      batch.map(rel => fetchText(resolveRuntimeAsset(rel, baseUrl, baseUrl).url.href, fetchImpl)),
+      batch.map(rel =>
+        fetchText(resolveRuntimeAsset(rel, baseUrl, baseUrl).url.href, baseUrl, fetchImpl),
+      ),
     );
+    const scannedSpans = texts.map(text => findRelativeModuleSpecifiers(text));
     // Record all fetched files before scanning imports so mutual imports in the same batch are not
     // re-fetched.
     for (let i = 0; i < batch.length; i++) {
-      rawSources.set(batch[i], texts[i]);
+      modules.set(batch[i], {text: texts[i], spans: scannedSpans[i]});
     }
     for (let i = 0; i < batch.length; i++) {
       const fileUrl = resolveRuntimeAsset(batch[i], baseUrl, baseUrl).url;
-      for (const span of findRelativeModuleSpecifiers(texts[i])) {
+      for (const span of scannedSpans[i]) {
         enqueue(span.specifier, fileUrl);
       }
     }
   }
 
-  return rawSources;
+  return modules;
 }
 
-/**
- * Fetches the runtime's JS modules, shared/lazy chunks, and stylesheet via `options.fetch` and
- * returns a manifest whose `importMap.imports` and `stylesheet` are `data:` URLs and whose
- * `preload` and `chunks` are empty. Every non-`data:` asset must resolve within `baseUrl`.
- * Relative imports between runtime files are rewritten to bare specifiers in the import map so all
- * entries share one instance of every module in memory.
- */
-export async function inlineRuntimeAsDataUrls(
+function collectInitialRuntimeAssets(
   manifest: EmbeddedWebAppRuntimeManifest,
-  baseUrl: URL,
-  options: InlineRuntimeOptions = {},
-): Promise<EmbeddedWebAppRuntimeManifest> {
-  const fetchImpl = options.fetch ?? fetch;
-  const normalizedBase = normalizeBaseUrl(baseUrl);
-
-  // Validate all manifest asset paths before issuing any fetch, so an invalid chunk/preload/
-  // stylesheet path cannot trigger partial host-credentialed requests.
+  normalizedBase: URL,
+): {
+  entrySpecifierByRel: Map<string, string>;
+  initialRels: string[];
+  stylesheetUrl: string | null;
+} {
   const entrySpecifierByRel = new Map<string, string>();
   const initialRels = new Set<string>();
   const registerInitial = (path: string): string | null => {
@@ -657,33 +739,37 @@ export async function inlineRuntimeAsDataUrls(
   for (const path of manifest.chunks ?? []) {
     registerInitial(path);
   }
-
   const stylesheetUrl =
     manifest.stylesheet && !isDataUrl(manifest.stylesheet)
       ? resolveRuntimeAsset(manifest.stylesheet, normalizedBase, normalizedBase).url.href
       : null;
+  return {entrySpecifierByRel, initialRels: [...initialRels], stylesheetUrl};
+}
 
-  const [rawSources, cssText] = await Promise.all([
-    fetchRuntimeModules([...initialRels], normalizedBase, fetchImpl),
-    stylesheetUrl !== null ? fetchText(stylesheetUrl, fetchImpl) : Promise.resolve(null),
-  ]);
-
-  const dataUrlByRel = new Map<string, string>();
-  for (const [rel, text] of rawSources) {
-    const fileUrl = resolveRuntimeAsset(rel, normalizedBase, normalizedBase).url;
-    const spans = findRelativeModuleSpecifiers(text);
-    let rewritten = '';
-    let cursor = 0;
-    for (const span of spans) {
-      const targetRel = resolveRuntimeAsset(span.specifier, fileUrl, normalizedBase).rel;
-      const specifier = entrySpecifierByRel.get(targetRel) ?? chunkSpecifier(targetRel);
-      rewritten += `${text.slice(cursor, span.start)}${span.quote}${specifier}${span.quote}`;
-      cursor = span.end;
-    }
-    rewritten += text.slice(cursor);
-    dataUrlByRel.set(rel, toBase64DataUrl(rewritten, 'text/javascript'));
+function rewriteModuleSpecifiers(
+  text: string,
+  spans: readonly SpecifierSpan[],
+  fileUrl: URL,
+  normalizedBase: URL,
+  entrySpecifierByRel: ReadonlyMap<string, string>,
+): string {
+  let rewritten = '';
+  let cursor = 0;
+  for (const span of spans) {
+    const targetRel = resolveRuntimeAsset(span.specifier, fileUrl, normalizedBase).rel;
+    const specifier = entrySpecifierByRel.get(targetRel) ?? chunkSpecifier(targetRel);
+    rewritten += `${text.slice(cursor, span.start)}${JSON.stringify(specifier)}`;
+    cursor = span.end;
   }
+  return rewritten + text.slice(cursor);
+}
 
+function buildInlinedImportMap(
+  manifest: EmbeddedWebAppRuntimeManifest,
+  normalizedBase: URL,
+  entrySpecifierByRel: ReadonlyMap<string, string>,
+  dataUrlByRel: ReadonlyMap<string, string>,
+): Record<string, string> {
   const imports: Record<string, string> = {};
   for (const [name, path] of Object.entries(manifest.importMap.imports)) {
     if (!path || isDataUrl(path)) {
@@ -698,7 +784,57 @@ export async function inlineRuntimeAsDataUrls(
       imports[chunkSpecifier(rel)] = dataUrl;
     }
   }
+  return imports;
+}
 
+/**
+ * Fetches the runtime's JS modules, shared/lazy chunks, and stylesheet via `options.fetch` and
+ * returns a manifest whose `importMap.imports` and `stylesheet` are `data:` URLs and whose
+ * `preload` and `chunks` are empty. Every non-`data:` asset must resolve within `baseUrl`.
+ * Relative imports between runtime files are rewritten to bare specifiers in the import map so all
+ * entries share one instance of every module in memory.
+ */
+export async function inlineRuntimeAsDataUrls(
+  manifest: EmbeddedWebAppRuntimeManifest,
+  baseUrl: URL,
+  options: InlineRuntimeOptions = {},
+): Promise<EmbeddedWebAppRuntimeManifest> {
+  const fetchImpl = options.fetch ?? fetch;
+  const normalizedBase = normalizeBaseUrl(baseUrl);
+
+  // Validate all manifest asset paths before issuing any fetch, so an invalid chunk/preload/
+  // stylesheet path cannot trigger partial host-credentialed requests.
+  const {entrySpecifierByRel, initialRels, stylesheetUrl} = collectInitialRuntimeAssets(
+    manifest,
+    normalizedBase,
+  );
+
+  const [fetchedModules, cssText] = await Promise.all([
+    fetchRuntimeModules(initialRels, normalizedBase, fetchImpl),
+    stylesheetUrl !== null
+      ? fetchText(stylesheetUrl, normalizedBase, fetchImpl)
+      : Promise.resolve(null),
+  ]);
+
+  const dataUrlByRel = new Map<string, string>();
+  for (const [rel, {text, spans}] of fetchedModules) {
+    const fileUrl = resolveRuntimeAsset(rel, normalizedBase, normalizedBase).url;
+    const rewritten = rewriteModuleSpecifiers(
+      text,
+      spans,
+      fileUrl,
+      normalizedBase,
+      entrySpecifierByRel,
+    );
+    dataUrlByRel.set(rel, toBase64DataUrl(rewritten, 'text/javascript'));
+  }
+
+  const imports = buildInlinedImportMap(
+    manifest,
+    normalizedBase,
+    entrySpecifierByRel,
+    dataUrlByRel,
+  );
   const stylesheet = cssText !== null ? toBase64DataUrl(cssText, 'text/css') : manifest.stylesheet;
 
   return {

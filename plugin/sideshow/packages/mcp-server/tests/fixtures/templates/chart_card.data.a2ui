@@ -1,0 +1,3 @@
+$/title = "Renders by archetype"
+$/labels = ["Template", "Worksheet", "Chart", "Novel"]
+$/series = [{name: "Calls", values: [794, 216, 49, 25]}]

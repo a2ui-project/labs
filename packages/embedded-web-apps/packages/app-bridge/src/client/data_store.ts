@@ -49,6 +49,73 @@ function describeKind(value: unknown): string {
   return name ? `a ${name}` : 'an object that is not plain';
 }
 
+function visitNonJsonArray(
+  items: readonly unknown[],
+  pointer: string,
+  ancestors: Set<object>,
+): string | undefined {
+  for (let index = 0; index < items.length; index++) {
+    const childPointer = `${pointer}/${index}`;
+    if (!Object.hasOwn(items, index) || items[index] === undefined) {
+      return `${childPointer} is undefined`;
+    }
+    const found = visitNonJson(items[index], childPointer, ancestors);
+    if (found) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
+function visitNonJsonChildren(
+  item: object,
+  pointer: string,
+  ancestors: Set<object>,
+): string | undefined {
+  const isArray = Array.isArray(item);
+  const prototype: unknown = Object.getPrototypeOf(item);
+  if (!isArray && prototype !== Object.prototype && prototype !== null) {
+    return `${pointer || 'the value'} is ${describeKind(item)}`;
+  }
+  ancestors.add(item);
+  try {
+    if (isArray) {
+      return visitNonJsonArray(item as unknown[], pointer, ancestors);
+    }
+    for (const [key, child] of Object.entries(item)) {
+      const childPointer = `${pointer}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+      const found = visitNonJson(child, childPointer, ancestors);
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
+  } finally {
+    ancestors.delete(item);
+  }
+}
+
+function visitNonJson(item: unknown, pointer: string, ancestors: Set<object>): string | undefined {
+  if (
+    item === undefined ||
+    item === null ||
+    typeof item === 'string' ||
+    typeof item === 'boolean'
+  ) {
+    return undefined;
+  }
+  if (typeof item === 'number') {
+    return Number.isFinite(item) ? undefined : `${pointer || 'the value'} is ${item}`;
+  }
+  if (typeof item !== 'object') {
+    return `${pointer || 'the value'} is ${describeKind(item)}`;
+  }
+  if (ancestors.has(item)) {
+    return `${pointer || 'the value'} is a circular reference`;
+  }
+  return visitNonJsonChildren(item, pointer, ancestors);
+}
+
 /**
  * Describes the first part of `value` that JSON cannot carry, such as a `Date`, a `Map`, a
  * function, `NaN` or a circular reference, with its JSON pointer relative to `value`. Returns
@@ -56,42 +123,7 @@ function describeKind(value: unknown): string {
  * object fields holding it are dropped.
  */
 export function findNonJson(value: unknown): string | undefined {
-  const ancestors = new Set<object>();
-  const visit = (item: unknown, pointer: string): string | undefined => {
-    if (item === undefined || item === null) {
-      return undefined;
-    }
-    if (typeof item === 'string' || typeof item === 'boolean') {
-      return undefined;
-    }
-    if (typeof item === 'number') {
-      return Number.isFinite(item) ? undefined : `${pointer || 'the value'} is ${item}`;
-    }
-    if (typeof item !== 'object') {
-      return `${pointer || 'the value'} is ${describeKind(item)}`;
-    }
-    if (ancestors.has(item)) {
-      return `${pointer || 'the value'} is a circular reference`;
-    }
-    const prototype: unknown = Object.getPrototypeOf(item);
-    const isArray = Array.isArray(item);
-    if (!isArray && prototype !== Object.prototype && prototype !== null) {
-      return `${pointer || 'the value'} is ${describeKind(item)}`;
-    }
-    ancestors.add(item);
-    const entries = isArray
-      ? (item as unknown[]).map((child, index) => [String(index), child] as const)
-      : Object.entries(item);
-    for (const [key, child] of entries) {
-      const found = visit(child, `${pointer}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`);
-      if (found) {
-        return found;
-      }
-    }
-    ancestors.delete(item);
-    return undefined;
-  };
-  return visit(value, '');
+  return visitNonJson(value, '', new Set<object>());
 }
 
 /** Structural equality with JSON semantics: key order is irrelevant, `undefined` fields are absent. */
@@ -181,6 +213,9 @@ export class DataStore {
     this.ensureHostSubscription(path);
     return () => {
       set.delete(listener);
+      if (set.size === 0 && this.listeners.get(path) === set) {
+        this.listeners.delete(path);
+      }
     };
   }
 
@@ -220,15 +255,31 @@ export class DataStore {
     entry.latestFailed = false;
     entry.latestResult = undefined;
     this.writeCounts.set(path, this.writeCount(path) + 1);
-    this.setLocal(path, true, value);
+    let pending: Promise<{seq: number; value?: unknown}>;
     try {
-      const result = await this.transport.set(path, value, seq);
-      this.settleWrite(path, entry, seq, false, result);
+      pending = this.transport.set(path, value, seq);
     } catch (error) {
       this.settleWrite(path, entry, seq, true, undefined);
       this.onWriteError?.(path, error);
       throw error;
     }
+    const settled = pending.then(
+      result => {
+        this.settleWrite(path, entry, seq, false, result);
+      },
+      (error: unknown) => {
+        this.settleWrite(path, entry, seq, true, undefined);
+        this.onWriteError?.(path, error);
+        throw error;
+      },
+    );
+    try {
+      this.setLocal(path, true, value);
+    } catch (error) {
+      settled.catch(() => {});
+      throw error;
+    }
+    await settled;
   }
 
   /** Applies a `data/changed` notification. */
