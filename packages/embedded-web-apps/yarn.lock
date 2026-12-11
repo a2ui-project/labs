@@ -40,7 +40,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui-labs/react-app-agent@workspace:packages/react-app-agent":
+"@a2ui-labs/react-app-agent@workspace:*, @a2ui-labs/react-app-agent@workspace:packages/react-app-agent":
   version: 0.0.0-use.local
   resolution: "@a2ui-labs/react-app-agent@workspace:packages/react-app-agent"
   dependencies:
@@ -54,7 +54,24 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@a2ui-labs/react-app-runtime@workspace:packages/react-app-runtime":
+"@a2ui-labs/react-app-compiler@workspace:packages/react-app-compiler":
+  version: 0.0.0-use.local
+  resolution: "@a2ui-labs/react-app-compiler@workspace:packages/react-app-compiler"
+  dependencies:
+    "@a2ui-labs/react-app-agent": "workspace:*"
+    "@a2ui-labs/react-app-runtime": "workspace:*"
+    "@a2ui/web_core": "npm:^0.17.0"
+    "@types/node": "npm:^22"
+    "@types/react": "npm:^19.2.17"
+    eslint: "npm:^9.20.0"
+    prettier: "npm:3.8.4"
+    sucrase: "npm:^3.35.1"
+    typescript: "npm:^5.7.0"
+    vitest: "npm:^3.0.5"
+  languageName: unknown
+  linkType: soft
+
+"@a2ui-labs/react-app-runtime@workspace:*, @a2ui-labs/react-app-runtime@workspace:packages/react-app-runtime":
   version: 0.0.0-use.local
   resolution: "@a2ui-labs/react-app-runtime@workspace:packages/react-app-runtime"
   dependencies:
