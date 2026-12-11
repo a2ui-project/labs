@@ -65,7 +65,8 @@ from .upgrader import UpgraderService
 LOGGER = logging.getLogger("card_dealer")
 
 DEFAULT_RATE_LIMIT_RPM = 60
-ALLOWED_HOSTS = ("127.0.0.1", "localhost", "testserver")
+DEFAULT_ALLOWED_HOSTS = ("127.0.0.1", "localhost", "testserver")
+ALLOWED_HOSTS = DEFAULT_ALLOWED_HOSTS
 ALLOWED_ORIGINS = (
     "http://127.0.0.1:5173",
     "http://localhost:5173",
@@ -91,17 +92,37 @@ CLIENT_DIST_DIR = Path(__file__).resolve().parent.parent / "client" / "dist"
 class SlidingWindowRateLimiter:
     """Thread-safe in-memory per-client sliding-window request limiter."""
 
-    def __init__(self, max_requests: int, window_seconds: float = 60.0) -> None:
+    def __init__(
+        self,
+        max_requests: int,
+        window_seconds: float = 60.0,
+        cleanup_interval: int = 100,
+    ) -> None:
         self._max_requests = max(1, max_requests)
         self._window_seconds = window_seconds
+        self._cleanup_interval = max(1, cleanup_interval)
+        self._cleanup_counter = 0
         self._buckets: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
+
+    def _prune_stale_buckets(self, cutoff: float) -> None:
+        """Removes expired timestamps and drops empty client buckets."""
+        for key in list(self._buckets):
+            bucket = self._buckets[key]
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if not bucket:
+                del self._buckets[key]
 
     def allow(self, client_key: str) -> bool:
         """Returns True if `client_key` is within quota, recording the hit."""
         now = time.monotonic()
         cutoff = now - self._window_seconds
         with self._lock:
+            self._cleanup_counter += 1
+            if self._cleanup_counter >= self._cleanup_interval:
+                self._cleanup_counter = 0
+                self._prune_stale_buckets(cutoff)
             bucket = self._buckets[client_key]
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
@@ -135,6 +156,15 @@ class AppRuntime:
         with self._turn_lock:
             self._turn_counter += 1
             return f"card_turn_{self._turn_counter}"
+
+
+def _read_allowed_hosts() -> list[str]:
+    """Resolves allowed `Host` headers from `CARD_DEALER_ALLOWED_HOSTS` or defaults."""
+    raw = os.environ.get("CARD_DEALER_ALLOWED_HOSTS", "").strip()
+    if not raw:
+        return list(DEFAULT_ALLOWED_HOSTS)
+    hosts = [host.strip() for host in raw.split(",") if host.strip()]
+    return hosts or list(DEFAULT_ALLOWED_HOSTS)
 
 
 def _read_rate_limit_rpm(override: int | None) -> int:
@@ -417,7 +447,7 @@ def create_app(
     )
     application.add_middleware(
         TrustedHostMiddleware,
-        allowed_hosts=list(ALLOWED_HOSTS),
+        allowed_hosts=_read_allowed_hosts(),
     )
     application.add_middleware(
         CORSMiddleware,

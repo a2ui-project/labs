@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -278,7 +279,8 @@ class UpgraderService:
             None if result.abstained else _extract_surface_id(messages, surface_id)
         )
 
-        self._metrics_logger.log_batch(
+        await asyncio.to_thread(
+            self._metrics_logger.log_batch,
             mode=mode,
             backend=backend_kind,
             model_id=decision_model_id,

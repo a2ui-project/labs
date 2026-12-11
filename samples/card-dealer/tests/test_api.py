@@ -28,7 +28,7 @@ from a2ui.experimental.decision.prose import (
 )
 from fastapi.testclient import TestClient
 
-from server.app import create_app
+from server.app import SlidingWindowRateLimiter, create_app
 from server.chat_agent import CHAT_SYSTEM_PROMPT, ChatAgentError
 from server.extractors import RegexFieldExtractor
 from server.schemas import MAX_HISTORY_TURNS, MAX_TEXT_CHARS
@@ -303,3 +303,35 @@ def test_cors_allowlist_and_rate_limiting(tmp_path: Path) -> None:
         limited = client.post("/api/prose", json={"text": "Hello"})
         assert limited.status_code == 429
         assert limited.json()["code"] == "RATE_LIMIT_EXCEEDED"
+
+
+def test_allowed_hosts_env_configures_trusted_hosts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CARD_DEALER_ALLOWED_HOSTS", "demo.example.com, 127.0.0.1")
+    with _make_client(tmp_path) as client:
+        allowed = client.get("/api/config", headers={"Host": "demo.example.com"})
+        assert allowed.status_code == 200
+
+        blocked = client.get("/api/config", headers={"Host": "localhost"})
+        assert blocked.status_code == 400
+
+
+def test_sliding_window_rate_limiter_prunes_expired_buckets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 100.0
+    monkeypatch.setattr("server.app.time.monotonic", lambda: now)
+    limiter = SlidingWindowRateLimiter(
+        max_requests=2,
+        window_seconds=10.0,
+        cleanup_interval=2,
+    )
+
+    assert limiter.allow("stale-client") is True
+    assert "stale-client" in limiter._buckets
+
+    now = 115.0
+    assert limiter.allow("active-client") is True
+    assert "stale-client" not in limiter._buckets
+    assert "active-client" in limiter._buckets

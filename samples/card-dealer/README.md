@@ -72,15 +72,16 @@ export GEMINI_API_KEY="your-gemini-key"  # optional: enables Flash-Lite extracti
 
 ### Environment variables
 
-| Variable                     | Default                 | Purpose                                                                                                                                                       |
-| :--------------------------- | :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DECISION_BACKEND`           | `standin`               | Decision backend (`standin`, `gemini`, `jev`, `systemone`, `step0`, `mock`). Falls back to `A2UI_DECISION_BACKEND` when unset.                                |
-| `DECISION_THRESHOLD`         | `0.70`                  | Minimum `select:template` confidence required to upgrade prose into a card. The gate threshold is `0.50`.                                                     |
-| `PROSE_EXTRACTOR_MODEL`      | `gemini-3.5-flash-lite` | Model used by `StructuredOutputExtractor` when live credentials are set. Uses `ThinkingLevel.MINIMAL` (automatically raised to `LOW` for non-lite overrides). |
-| `CHAT_MODEL_NAME`            | `gemini-4-hydrogen`     | Model used by `PlainTextChatAgent` in Live Chat mode (`ThinkingLevel.LOW`).                                                                                   |
-| `CARD_DEALER_LOG_PATH`       | `logs/batches.jsonl`    | Path where per-batch JSONL decision and extraction telemetry is appended.                                                                                     |
-| `CARD_DEALER_RATE_LIMIT_RPM` | `60`                    | Per-client sliding-window request limit on `/api/prose` and `/api/chat`.                                                                                      |
-| `PORT`                       | `8010`                  | Localhost port used by [run.sh](run.sh).                                                                                                                      |
+| Variable                     | Default                          | Purpose                                                                                                                                                       |
+| :--------------------------- | :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DECISION_BACKEND`           | `standin`                        | Decision backend (`standin`, `gemini`, `jev`, `systemone`, `step0`, `mock`). Falls back to `A2UI_DECISION_BACKEND` when unset.                                |
+| `DECISION_THRESHOLD`         | `0.70`                           | Minimum `select:template` confidence required to upgrade prose into a card. The gate threshold is `0.50`.                                                     |
+| `PROSE_EXTRACTOR_MODEL`      | `gemini-3.5-flash-lite`          | Model used by `StructuredOutputExtractor` when live credentials are set. Uses `ThinkingLevel.MINIMAL` (automatically raised to `LOW` for non-lite overrides). |
+| `CHAT_MODEL_NAME`            | `gemini-4-hydrogen`              | Model used by `PlainTextChatAgent` in Live Chat mode (`ThinkingLevel.LOW`).                                                                                   |
+| `CARD_DEALER_LOG_PATH`       | `logs/batches.jsonl`             | Path where per-batch JSONL decision and extraction telemetry is appended.                                                                                     |
+| `CARD_DEALER_RATE_LIMIT_RPM` | `60`                             | Per-client sliding-window request limit on `/api/prose` and `/api/chat`.                                                                                      |
+| `CARD_DEALER_ALLOWED_HOSTS`  | `127.0.0.1,localhost,testserver` | Comma-separated `Host` header allowlist enforced by `TrustedHostMiddleware`.                                                                                  |
+| `PORT`                       | `8010`                           | Localhost port used by [run.sh](run.sh).                                                                                                                      |
 
 ## Measuring latency and abstention rates
 

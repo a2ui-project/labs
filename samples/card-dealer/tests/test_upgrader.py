@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -604,3 +605,27 @@ def test_classify_abstain_reason_covers_all_sdk_reasons(
     reason: str, expected: str
 ) -> None:
     assert classify_abstain_reason(reason) == expected
+
+
+async def test_upgrade_prose_logs_metrics_in_worker_thread(tmp_path: Path) -> None:
+    loop_thread_id = threading.get_ident()
+    seen_threads: list[int] = []
+
+    class _ThreadRecordingLogger(BatchMetricsLogger):
+
+        def log_batch(self, **kwargs: Any) -> dict[str, Any]:
+            seen_threads.append(threading.get_ident())
+            return super().log_batch(**kwargs)
+
+    service = UpgraderService(
+        RuleStandIn(),
+        RegexFieldExtractor(),
+        is_standin_model=True,
+        is_standin_extractor=True,
+        metrics_logger=_ThreadRecordingLogger(log_path=tmp_path / "batches.jsonl"),
+    )
+    order_prose = next(f.prose for f in SAMPLE_FIXTURES if f.id == "order")
+    await service.upgrade_prose(order_prose, surface_id="surf_thread")
+
+    assert len(seen_threads) == 1
+    assert seen_threads[0] != loop_thread_id
