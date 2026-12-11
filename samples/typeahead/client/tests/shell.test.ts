@@ -113,10 +113,16 @@ function makeCardResponse(overrides: Partial<TypeaheadResponse> = {}): Typeahead
   };
 }
 
+/**
+ * Drains pending microtasks and zero-delay callbacks under fake timers.
+ *
+ * Node 22's `Response.json()` takes more microtask turns than a small fixed
+ * `Promise.resolve()` loop, so advancing by 0 ms drains the full queue without
+ * firing delayed debounce timers.
+ */
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) {
-    await Promise.resolve();
-  }
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(0);
 }
 
 const GLINER2: ExtractorMeta = {
