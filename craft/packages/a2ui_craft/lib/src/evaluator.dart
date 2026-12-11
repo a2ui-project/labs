@@ -18,6 +18,7 @@ import 'media_context.dart';
 import 'metered_function.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
+import 'name_map.dart';
 
 /// Reads the symbol reference [reference] written in [library]; the result
 /// is a value of the language.
@@ -240,10 +241,10 @@ class _Evaluation {
     null || Missing() => missing,
     bool() || int() || double() || String() => node,
     List<Object?>() => <Object>[for (final Object? e in node) eval(e)],
-    Map<String, Object?>() => <String, Object>{
-      for (final MapEntry<String, Object?> e in node.entries)
-        e.key: eval(e.value),
-    },
+    Map<String, Object?>() => NameMap.mapped<String, Object?, Object>(
+      node,
+      eval,
+    ),
     ArgsReference() => _read(args, node.parts),
     DataReference() => _read(data, node.parts),
     StateReference() => _read(state, node.parts),
@@ -264,6 +265,7 @@ class _Evaluation {
   Object _read(Object? root, List<Object> parts) {
     Object? current = root;
     for (final Object part in parts) {
+      if (current == null) break;
       _checkPlain(current);
       current = switch ((current, part)) {
         (final Map<Object?, Object?> map, final String key) => map[key],
@@ -308,13 +310,14 @@ class _Evaluation {
       case HandlerApplication() || WidgetCall():
         throw EvaluationException(
           EvaluationErrorKind.notEvaluated,
-          '$name is a widget or a handler application, evaluated by the '
+          '${truncated(name)} is a widget or a handler application, evaluated by the '
           'runtime.',
         );
       case UnknownCall():
         throw EvaluationException(
           EvaluationErrorKind.unknownFunction,
-          '$name is neither a widget nor a function callable from $library.',
+          '${truncated(name)} is neither a widget nor a function callable from '
+          '$library.',
         );
       case FunctionCall(key: final String functionKey):
         key = functionKey;
@@ -342,7 +345,7 @@ void checkCallArguments(ConstructorCall call, Set<String> parameters) {
     if (!parameters.contains(argument)) {
       throw EvaluationException(
         EvaluationErrorKind.invalidArgument,
-        '${call.name} has no argument named $argument. '
+        '${truncated(call.name)} has no argument named ${truncated(argument)}. '
         '${parameters.isEmpty ? 'It takes none.' : 'It takes ${parameters.join(', ')}.'}',
       );
     }
@@ -384,16 +387,26 @@ Object invokeFunction(
       MeteredFunctionContext(limits, charge ?? (int steps) {}),
     );
     try {
-      return limitedValue(result, limits);
+      return limitedValue(result, limits, charge: charge);
     } on CraftLimitException catch (failure) {
       throw limitEvaluationError(failure);
     }
   }
+  final Object? result;
   try {
-    return limitedValue(function.implementation(arguments), limits);
+    result = function.implementation(arguments);
+  } catch (error) {
+    throw EvaluationException(
+      EvaluationErrorKind.functionFailed,
+      'Function $key failed: $error',
+    );
+  }
+  try {
+    return limitedValue(result, limits, charge: charge);
   } on CraftLimitException catch (failure) {
     throw limitEvaluationError(failure);
-  } catch (error) {
+  } on FormatException catch (error) {
+    // A result that is not a value.
     throw EvaluationException(
       EvaluationErrorKind.functionFailed,
       'Function $key failed: $error',

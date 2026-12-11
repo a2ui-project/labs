@@ -5,7 +5,10 @@
 // This file must not import `dart:ui`, directly or indirectly, as it is
 // intended to function even in pure Dart server or CLI environments.
 
+import 'dart:math';
+
 import '../limits.dart';
+import '../name_map.dart';
 import 'model.dart';
 
 /// Parse a Remote Flutter Widgets text data file.
@@ -747,6 +750,24 @@ const Set<String> constructCallNames = <String>{'absent', 'call'};
 bool isExcludedFromQualifiedNames(String name) =>
     _qualifierExcludedWords.contains(name);
 
+final RegExp _identifierPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+
+/// Whether the text format can write [name] as the name of a call or a
+/// symbol: an identifier, or a qualified name (`lib::Name`, `a.b::Name`)
+/// with exactly one `::` and around it identifiers that
+/// [isExcludedFromQualifiedNames] accepts.
+bool isCallName(String name) {
+  bool isPart(String part) =>
+      _identifierPattern.hasMatch(part) && !isExcludedFromQualifiedNames(part);
+  final List<String> halves = name.split('::');
+  return switch (halves) {
+    [final String bare] => _identifierPattern.hasMatch(bare),
+    [final String qualifier, final String member] =>
+      qualifier.split('.').every(isPart) && isPart(member),
+    _ => false,
+  };
+}
+
 void _checkIsNotReservedWord(String identifier, _Token identifierToken) {
   if (_reservedWords.contains(identifier)) {
     throw ParserException._fromToken(
@@ -940,6 +961,38 @@ String _describeRune(int current) {
   }
   return 'U+${current.toRadixString(16).toUpperCase().padLeft(4, "0")}';
 }
+
+/// The integer that [digits] write in [radix], which must be a 64-bit
+/// two's-complement integer: one beyond is rejected rather than wrapped,
+/// rounded or left to `int.parse` to throw (see the `craft_text_format`
+/// blueprint, requirement 1). Digits beyond what 64 bits can hold are
+/// rejected before they are converted, so that the time is linear in them.
+int _parseInteger(List<int> digits, int radix, int line, int column) {
+  int first = digits.isNotEmpty && digits.first == 0x2D ? 1 : 0;
+  final int sign = first;
+  while (first < digits.length - 1 && digits[first] == 0x30) {
+    first += 1;
+  }
+  // 2^63 has 19 decimal digits and 16 hexadecimal ones.
+  final int significant = digits.length - first;
+  final String text =
+      String.fromCharCodes(digits, 0, sign) +
+      String.fromCharCodes(digits, first, min(digits.length, first + 20));
+  Never outOfRange() => throw ParserException(
+    'The integer ${radix == 16 ? '0x' : ''}$text'
+    '${significant > 20 ? '... ($significant digits)' : ''} is outside the '
+    'range of 64-bit integers',
+    line,
+    column,
+  );
+  if (significant > (radix == 16 ? 16 : 19)) outOfRange();
+  final BigInt value = BigInt.parse(text, radix: radix);
+  if (value < _minInt64 || value > _maxInt64) outOfRange();
+  return value.toInt();
+}
+
+final BigInt _minInt64 = -(BigInt.one << 63);
+final BigInt _maxInt64 = (BigInt.one << 63) - BigInt.one;
 
 Iterable<_Token> _tokenize(String file) sync* {
   final List<int> characters = file.runes.toList();
@@ -1184,7 +1237,7 @@ Iterable<_Token> _tokenize(String file) sync* {
         switch (current) {
           case -1:
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1196,7 +1249,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1216,7 +1269,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1257,7 +1310,7 @@ Iterable<_Token> _tokenize(String file) sync* {
         switch (current) {
           case -1:
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1270,7 +1323,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1290,7 +1343,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1330,7 +1383,7 @@ Iterable<_Token> _tokenize(String file) sync* {
         switch (current) {
           case -1:
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1343,7 +1396,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1363,7 +1416,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1375,7 +1428,7 @@ Iterable<_Token> _tokenize(String file) sync* {
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
+              _parseInteger(buffer, 10, line, column),
               line,
               column,
               start,
@@ -1673,7 +1726,7 @@ Iterable<_Token> _tokenize(String file) sync* {
         switch (current) {
           case -1:
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
+              _parseInteger(buffer, 16, line, column),
               line,
               column,
               start,
@@ -1685,7 +1738,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
+              _parseInteger(buffer, 16, line, column),
               line,
               column,
               start,
@@ -1705,7 +1758,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
             yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
+              _parseInteger(buffer, 16, line, column),
               line,
               column,
               start,
@@ -2751,22 +2804,39 @@ class _Parser {
     _advance();
   }
 
+  /// Reads an identifier that is a name.
   String _readIdentifier() {
     if (_source.current is! _IdentifierToken) {
       throw ParserException._expected('identifier', _source.current);
     }
     final String result = (_source.current as _IdentifierToken).value;
+    _checkName(result, _source.current);
     _advance();
     return result;
   }
 
+  /// Reads a string that is a name (a key or an event name).
   String _readString() {
     if (_source.current is! _StringToken) {
       throw ParserException._expected('string', _source.current);
     }
     final String result = (_source.current as _StringToken).value;
+    _checkName(result, _source.current);
     _advance();
     return result;
+  }
+
+  /// Rejects a name longer than `maxStringBytes`, at its [token].
+  void _checkName(String name, _Token token) {
+    if (name.length * 3 > _limits.maxStringBytes &&
+        utf8Length(name) > _limits.maxStringBytes) {
+      _limitError(
+        CraftLimit.maxStringBytes,
+        'The name "${truncated(name)}" is longer than '
+        '${_limits.maxStringBytes} bytes',
+        token,
+      );
+    }
   }
 
   bool _foundSymbol(int symbol) {
@@ -2822,13 +2892,12 @@ class _Parser {
     required bool extended,
     List<String> widgetBuilderScope = const <String>[],
   }) {
-    final DynamicMap results =
-        DynamicMap(); // ignore: prefer_collection_literals
+    final NameMap<String, Object?> results = NameMap<String, Object?>();
     while (_source.current is! _SymbolToken) {
       final String key = _readKey();
       if (results.containsKey(key)) {
         throw ParserException._fromToken(
-          'Duplicate key "$key" in map',
+          'Duplicate key "${truncated(key)}" in map',
           _source.current,
         );
       }
@@ -2867,7 +2936,7 @@ class _Parser {
   }
 
   /// The `let` bindings of the declaration being read, by name.
-  final Map<String, Object> _letValues = <String, Object>{};
+  final Map<String, Object> _letValues = NameMap<String, Object>();
 
   DynamicList _readList({
     required bool extended,
@@ -2973,7 +3042,7 @@ class _Parser {
       extended: true,
       widgetBuilderScope: widgetBuilderScope,
     );
-    final cases = <Object?, Object>{};
+    final cases = NameMap<Object?, Object>();
     _expectSymbol(_SymbolToken.openBrace);
     while (_source.current is! _SymbolToken) {
       final Object? key;
@@ -3021,12 +3090,20 @@ class _Parser {
     final results = <Object>[];
     do {
       _expectSymbol(_SymbolToken.dot);
+      if (results.length == _limits.maxDepth) {
+        _limitError(
+          CraftLimit.maxDepth,
+          'A reference with more than ${_limits.maxDepth} parts',
+          _source.current,
+        );
+      }
       if (_source.current is _IntegerToken) {
         results.add((_source.current as _IntegerToken).value);
-      } else if (_source.current is _StringToken) {
-        results.add((_source.current as _StringToken).value);
-      } else if (_source.current is _IdentifierToken) {
-        results.add((_source.current as _IdentifierToken).value);
+      } else if (_source.current
+          case _StringToken(:final String value) ||
+              _IdentifierToken(:final String value)) {
+        _checkName(value, _source.current);
+        results.add(value);
       } else {
         throw ParserException._unexpected(_source.current);
       }
@@ -3257,6 +3334,7 @@ class _Parser {
       }
       final SourceLocation? start = _getSourceLocation();
       final _Token identifierToken = _source.current;
+      _checkName(identifier, identifierToken);
       _advance();
       String name = identifier;
       if (_foundSymbol(_SymbolToken.dot)) {
@@ -3276,7 +3354,7 @@ class _Parser {
         name = _qualifierFrom(<_Token>[identifierToken]);
       }
       if (_maybeReadSymbol(_SymbolToken.doubleColon)) {
-        name = '$name::${_readQualifiedMember()}';
+        name = _qualifiedName(name, identifierToken);
         if (_foundSymbol(_SymbolToken.dot)) {
           return _withSourceRange(SymbolReference(name, _readParts()), start);
         }
@@ -3296,6 +3374,14 @@ class _Parser {
   /// Joins the parts of a library qualifier (as in `a.b::Widget`).
   String _qualifierFrom(List<_Token> parts) =>
       parts.map(_qualifiedNamePart).join('.');
+
+  /// Reads the name after `::` and joins it to [qualifier], whose first
+  /// token is [start]; the whole name is bounded like each of its parts.
+  String _qualifiedName(String qualifier, _Token start) {
+    final String name = '$qualifier::${_readQualifiedMember()}';
+    _checkName(name, start);
+    return name;
+  }
 
   /// Reads the name after `::`, which follows the rule of qualifier parts.
   String _readQualifiedMember() {
@@ -3336,7 +3422,7 @@ class _Parser {
       _advance();
     }
     if (_maybeReadSymbol(_SymbolToken.doubleColon)) {
-      return '${_qualifierFrom(parts)}::${_readQualifiedMember()}';
+      return _qualifiedName(_qualifierFrom(parts), parts.first);
     }
     if (parts.length > 1) {
       throw ParserException._expected('symbol "("', firstDot);

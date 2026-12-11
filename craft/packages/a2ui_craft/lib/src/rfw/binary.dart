@@ -9,7 +9,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../limits.dart';
+import '../name_map.dart';
 import 'model.dart';
+import 'text.dart' show isCallName;
 
 // The format is specified by the craft_binary_format feature blueprint.
 
@@ -75,6 +77,10 @@ enum BlobErrorKind {
 
   /// Bytes remain after the root value or library.
   trailingBytes,
+
+  /// A call or a symbol reference names something that the text format
+  /// cannot write (see `isCallName`).
+  invalidName,
 
   /// The blob exceeds a limit (see the `craft_limits` blueprint), named by
   /// [BlobFormatException.limit].
@@ -414,16 +420,21 @@ class _BlobDecoder {
     return bytes.getFloat64(byteOffset, _blobEndian);
   }
 
-  /// Reads a string; a string value, whose tag is at [valueOffset], is
-  /// checked against `maxStringBytes`.
+  /// Reads a string, checked against `maxStringBytes` before it is decoded:
+  /// a string value, whose tag is at [valueOffset], fails there; any other
+  /// string is a name, which fails at its length.
   String _readString({int? valueOffset}) {
+    final int offset = _cursor;
     final int length = _readLength('string');
-    if (valueOffset != null && length > _limits.maxStringBytes) {
+    if (length > _limits.maxStringBytes) {
       _limitError(
         CraftLimit.maxStringBytes,
-        'The string at offset $valueOffset is longer than '
-        '${_limits.maxStringBytes} bytes.',
-        valueOffset,
+        valueOffset != null
+            ? 'The string at offset $valueOffset is longer than '
+                  '${_limits.maxStringBytes} bytes.'
+            : 'The name at offset $offset is longer than '
+                  '${_limits.maxStringBytes} bytes.',
+        valueOffset ?? offset,
       );
     }
     final int byteOffset = _cursor;
@@ -490,8 +501,33 @@ class _BlobDecoder {
     );
   }
 
+  /// Reads the name of a call or the symbol of a symbol reference.
+  String _readCallName() {
+    final int offset = _cursor;
+    final String name = _readString();
+    if (!isCallName(name)) {
+      _fail(
+        BlobErrorKind.invalidName,
+        'The name "${truncated(name)}" at offset $offset is no identifier or '
+        'qualified name.',
+        offset: offset,
+      );
+    }
+    return name;
+  }
+
   List<Object> _readPartList() {
-    return List<Object>.generate(_readLength('reference parts'), (int index) {
+    final int offset = _cursor;
+    final int count = _readLength('reference parts');
+    if (count > _limits.maxDepth) {
+      _limitError(
+        CraftLimit.maxDepth,
+        'The reference at offset $offset has more than ${_limits.maxDepth} '
+        'parts.',
+        offset,
+      );
+    }
+    return List<Object>.generate(count, (int index) {
       final int offset = _cursor;
       final int type = _readByte();
       switch (type) {
@@ -515,21 +551,23 @@ class _BlobDecoder {
     if (count == 0 && nullIfEmpty) {
       return null;
     }
-    final result = DynamicMap();
-    final keys = <String>{};
+    final result = NameMap<String, Object?>();
+    final keys = NameMap<String, bool>();
     for (var index = 0; index < count; index += 1) {
       final int offset = _cursor;
       final String key = _readString();
-      if (!keys.add(key)) {
+      final int hash = nameHash(key);
+      if (keys.indexOf(key, hash) >= 0) {
         _fail(
           BlobErrorKind.duplicateKey,
-          'Duplicate map key "$key" at offset $offset.',
+          'Duplicate map key "${truncated(key)}" at offset $offset.',
           offset: offset,
         );
       }
+      keys.putWithHash(key, hash, true);
       final Object value = readNode();
       if (!(dropMissing && value == missing)) {
-        result[key] = value;
+        result.putWithHash(key, hash, value);
       }
     }
     return result;
@@ -543,7 +581,7 @@ class _BlobDecoder {
     final cases = LinkedHashMap<Object?, Object>(
       equals: _sameCaseKey,
       hashCode: (Object? key) =>
-          key is num ? key.toDouble().hashCode : key.hashCode,
+          key is num ? key.toDouble().hashCode : keyHash(key),
     );
     for (var index = 0; index < count; index += 1) {
       final int offset = _cursor;
@@ -657,7 +695,7 @@ class _BlobDecoder {
       case _msWidgetBuilderArgReference:
         return WidgetBuilderArgReference(_readString(), _readPartList());
       case _msSymbolReference:
-        return SymbolReference(_readString(), _readPartList());
+        return SymbolReference(_readCallName(), _readPartList());
       case _msEventArgReference:
         return EventArgReference(_readPartList());
       default:
@@ -672,7 +710,7 @@ class _BlobDecoder {
   }
 
   ConstructorCall _readWidget() {
-    final String name = _readString();
+    final String name = _readCallName();
     return ConstructorCall(name, _readMap(_readArgument)!);
   }
 
@@ -917,8 +955,13 @@ class _BlobEncoder {
       bytes.addByte(_msFalse);
     } else if (value == true) {
       bytes.addByte(_msTrue);
-    } else if (value is double && value is! int) {
-      // When compiled to JS, a Number can be both.
+    } else if (value is double &&
+        (value is! int ||
+            value.isNegative && value == 0 ||
+            !(value.abs() < 9223372036854775808.0))) {
+      // When compiled to JS, a Number can be both; one that no int64 holds
+      // (negative zero, an infinity, or a whole number of 2^63 or more) is a
+      // double.
       bytes.addByte(_msBinary64);
       _scratchIn.setFloat64(0, value, _blobEndian);
       bytes.add(_scratchOut);

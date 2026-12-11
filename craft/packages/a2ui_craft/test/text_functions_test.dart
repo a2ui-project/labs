@@ -13,15 +13,17 @@
 // limitations under the License.
 
 // Unit tests of the standard functions on text, numbers in text and dates
-// (craft_functions, requirements 14 to 18) beyond the conformance cases:
-// generated inputs checked against reference implementations, inputs that a
-// naive implementation takes quadratic time on, and calls outside an
-// evaluation.
+// (craft_functions, requirements 11 and 14 to 18) beyond the conformance
+// cases: generated inputs checked against reference implementations, inputs
+// that a naive implementation takes quadratic time on, loops on long strings,
+// and calls outside an evaluation.
 
 import 'dart:math';
 
 import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:test/test.dart';
+
+import 'support/time_bound.dart';
 
 /// Calls the standard function [name] outside an evaluation.
 Object? _call(String name, Map<String, Object?> arguments) {
@@ -101,7 +103,7 @@ void main() {
         _call('split', <String, Object?>{'value': value, 'separator': search}),
         <String>[value],
       );
-      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(stopwatch.elapsed, lessThan(timeBound(5000)));
     });
 
     test('replace', () {
@@ -114,7 +116,7 @@ void main() {
         }),
         value,
       );
-      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(stopwatch.elapsed, lessThan(timeBound(5000)));
     });
   });
 
@@ -145,15 +147,15 @@ void main() {
         invokeFunction(
           'regex',
           standardFunctions['regex']!,
-          <String, Object>{'value': 'a' * 15, 'pattern': 'b'},
+          <String, Object>{'value': 'a' * 15, 'pattern': 'b{14}'},
           CraftLimits.defaults,
           charge: charged.add,
         ),
         false,
       );
-      // Compiling: size 1 + 1 = 2 units, 1 step; the search: (1 + 1) *
-      // (15 + 1) = 32 units, 34 in all, 3 steps.
-      expect(charged, <int>[1, 2]);
+      // Compiling: size 15 + 1 = 16 units, 1 step, before the search: (15 +
+      // 1) * (15 + 1) = 256 units, 272 in all, 17 steps.
+      expect(charged, <int>[1, 16]);
     });
   });
 
@@ -179,11 +181,86 @@ void main() {
       library: _main,
       widget: 'root',
     ).expand();
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 3)));
+    expect(stopwatch.elapsed, lessThan(timeBound(3000)));
     expect(
       <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
       <String>['stepsExceeded'],
     );
+  });
+
+  test('concat and trim of long strings in a loop count their units', () {
+    // Found by the work-bound fuzz test: when concat and trim counted one
+    // step whatever their strings, these loops took 1.5 s and 2.5 s.
+    final String s = 'a' * 30000;
+    final String w = '${' ' * 30000}a${' ' * 30000}';
+    for (final String call in <String>[
+      'concat(a: s, b: 1)',
+      'trim(value: w)',
+    ]) {
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(coreLibrary, _Core())
+        ..setTemplateLibrary(
+          _main,
+          parseLibraryFile(
+            'import core;\n'
+            'widget root = let s = "$s", w = "$w" in Column(children: [\n'
+            '  ...for c in split(value: s, separator: ""): Text(t: $call),\n'
+            ']);',
+          ),
+        );
+      final Stopwatch stopwatch = Stopwatch()..start();
+      final Expansion expansion = CraftRuntime(
+        registry,
+        library: _main,
+        widget: 'root',
+      ).expand();
+      expect(stopwatch.elapsed, lessThan(timeBound(750)), reason: call);
+      expect(
+        <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
+        <String>['stepsExceeded'],
+        reason: call,
+      );
+    }
+  });
+
+  test('comparing long strings in a loop counts their units', () {
+    // When comparing counted one step whatever its strings, these loops
+    // compared 30,000 pairs of equal 60 KB strings without running out.
+    final String s = 'a' * 30000;
+    final Map<String, Object?> data = <String, Object?>{
+      's': 'b' * 60000,
+      't': '${'b' * 59999}b',
+    };
+    for (final String call in <String>[
+      'equals(a: data.s, b: data.t)',
+      'contains(list: [data.s], value: data.t)',
+      'listWithout(list: [data.s], value: data.t)',
+    ]) {
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(coreLibrary, _Core())
+        ..setTemplateLibrary(
+          _main,
+          parseLibraryFile(
+            'import core;\n'
+            'widget root = let s = "$s" in Column(children: [\n'
+            '  ...for c in split(value: s, separator: ""): Text(t: $call),\n'
+            ']);',
+          ),
+        );
+      final Stopwatch stopwatch = Stopwatch()..start();
+      final Expansion expansion = CraftRuntime(
+        registry,
+        library: _main,
+        widget: 'root',
+        data: data,
+      ).expand();
+      expect(stopwatch.elapsed, lessThan(timeBound(750)), reason: call);
+      expect(
+        <String>[for (final ExpansionError e in expansion.errors) e.kind.name],
+        <String>['stepsExceeded'],
+        reason: call,
+      );
+    }
   });
 
   test("the blueprint's example expands", () {

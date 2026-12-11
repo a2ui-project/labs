@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'name_map.dart';
 import 'rfw/model.dart';
-import 'rfw/text.dart' show constructCallNames, isExcludedFromQualifiedNames;
+import 'rfw/text.dart'
+    show constructCallNames, isCallName, isExcludedFromQualifiedNames;
 
 /// Separates a library qualifier from a name: `core::Button`.
 const String qualifierSeparator = '::';
@@ -124,8 +126,7 @@ class NameResolver {
   final Map<LibraryName, WidgetLibrary> _libraries;
 
   // Keyed by (from, name, excluding); [_importedOnly] marks resolveImported.
-  final Map<(LibraryName, String, String?), NameResolution> _cache =
-      <(LibraryName, String, String?), NameResolution>{};
+  final Map<_CacheKey, NameResolution> _cache = <_CacheKey, NameResolution>{};
   static const String _importedOnly = '\u0000imported';
 
   /// Drops cached resolutions; call when any library changes.
@@ -135,7 +136,7 @@ class NameResolver {
   /// the declaration being bound in [from]: a declaration never resolves to
   /// itself, so `widget Button = Button(...)` wraps core's `Button`.
   NameResolution resolve(LibraryName from, String name, {String? excluding}) {
-    return _cache[(from, name, excluding)] ??= _resolve(
+    return _cache[_CacheKey(from, name, excluding)] ??= _resolve(
       from,
       name,
       excluding: excluding,
@@ -147,7 +148,7 @@ class NameResolver {
   /// nothing: what the host and other libraries provide, not a template's own
   /// stand-in.
   NameResolution resolveImported(LibraryName from, String name) {
-    return _cache[(from, name, _importedOnly)] ??= _resolve(
+    return _cache[_CacheKey(from, name, _importedOnly)] ??= _resolve(
       from,
       name,
       excluding: null,
@@ -274,13 +275,16 @@ class NameResolver {
   /// `absent`) is callable only bare. A host function of library `fmt` is registered as
   /// `fmt::price` and callable only as `fmt::price`, from a library that
   /// is or imports `fmt`. A key qualified with `core` is never callable:
-  /// `core::x` always means the standard function `x`.
+  /// `core::x` always means the standard function `x`. A name that no
+  /// source can write ([isCallName]), such as `core::fmt::price`, is never
+  /// callable.
   String? functionKey(
     LibraryName from,
     String name,
     bool Function(String key) isRegistered,
   ) {
     final (LibraryName? qualifier, String bare) = splitQualifiedName(name);
+    if (bare.contains(qualifierSeparator)) return null;
     if (qualifier == null) {
       return isRegistered(bare) ? bare : null;
     }
@@ -398,4 +402,28 @@ class NameResolver {
         '${missing.isEmpty ? '' : ', possibly because these imported '
                   'libraries are not registered: ${missing.join(', ')}'}.';
   }
+}
+
+/// A key of [NameResolver]'s cache that hashes names with [nameHash], which
+/// names that a library chooses cannot make collide.
+final class _CacheKey {
+  _CacheKey(this.from, this.name, this.excluding);
+
+  final LibraryName from;
+  final String name;
+  final String? excluding;
+
+  @override
+  late final int hashCode = Object.hash(
+    from,
+    nameHash(name),
+    excluding == null ? 0 : nameHash(excluding!),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CacheKey &&
+      other.from == from &&
+      other.name == name &&
+      other.excluding == excluding;
 }

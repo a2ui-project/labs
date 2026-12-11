@@ -115,14 +115,16 @@ class TemplateRegistry {
   /// The registry keeps copies of [library] and [dependencies] as they are
   /// now (see [templateLibrary]). Throws an
   /// [ArgumentError], leaving the registry unchanged, when they do not fit
-  /// [library] (see [LibraryDependencies.checkedCopy]), and a
-  /// [CraftLimitException] when [library] exceeds [limits].
+  /// [library] (see [LibraryDependencies.checkedCopy]) or when [library]
+  /// calls a name that no source can write (see [checkLibraryLimits]), and
+  /// a [CraftLimitException] when [library] exceeds [limits].
   void setTemplateLibrary(
     LibraryName name,
     RemoteWidgetLibrary library, {
     LibraryDependencies dependencies = const LibraryDependencies(),
   }) {
     checkLibraryLimits(library, limits);
+    name = frozenLibraryName(name);
     final LibraryDependencies copy = dependencies.checkedCopy(name, library);
     _libraries[name] = frozenLibraryCopy(library);
     _dependencies[name] = copy;
@@ -133,7 +135,8 @@ class TemplateRegistry {
   /// The template library registered as [name]: a new copy of the
   /// registry's, which can't be changed either, so that not even
   /// [BlobNode.associateSource] on its nodes moves the positions the registry
-  /// reports; null when no template library is registered as [name].
+  /// reports; null when no template library is registered as [name]. Each
+  /// call copies the whole library.
   RemoteWidgetLibrary? templateLibrary(LibraryName name) =>
       switch (_libraries[name]) {
         final RemoteWidgetLibrary library => frozenLibraryCopy(library),
@@ -155,6 +158,7 @@ class TemplateRegistry {
   /// metadata is not a value (see [toValue]).
   void setPrimitiveLibrary(LibraryName name, PrimitiveLibrary library) {
     final _PrimitiveSnapshot snapshot = _PrimitiveSnapshot.of(library);
+    name = frozenLibraryName(name);
     _libraries[name] = snapshot;
     _dependencies.remove(name);
     _bumpGeneration(name);
@@ -364,6 +368,7 @@ class TemplateRegistry {
   static Object _read(Object? root, Iterable<Object> parts) {
     Object? current = root;
     for (final Object part in parts) {
+      if (current == null) break;
       current = switch ((current, part)) {
         (final Map<String, Object> map, final String key) => map[key],
         (final List<Object> list, final int index)

@@ -22,11 +22,10 @@ import 'dart:typed_data';
 import 'package:a2ui_craft/src/regex.dart';
 import 'package:test/test.dart';
 
+import 'support/time_bound.dart';
+
 /// Whether this is dart2js, whose `RegExp` is the JavaScript engine's.
 const bool _javaScript = identical(1, 1.0);
-
-/// Compiled to JavaScript or WebAssembly, tests run several times slower.
-const bool _web = _javaScript || bool.fromEnvironment('dart.tool.dart2wasm');
 
 void main() {
   group('agrees with ECMAScript', () {
@@ -85,7 +84,7 @@ void main() {
           CraftRegex(pattern).search(input, 0, RegexCaptures.groups),
           isNull,
         );
-        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+        expect(stopwatch.elapsed, lessThan(timeBound(5000)));
       });
     }
   });
@@ -139,10 +138,7 @@ void main() {
         ),
       );
     }
-    expect(
-      stopwatch.elapsed,
-      lessThan(Duration(milliseconds: _web ? 2500 : 500)),
-    );
+    expect(stopwatch.elapsed, lessThan(timeBound(500)));
   });
 
   test('rejects nested quantifiers whose size overflows 64-bit int', () {

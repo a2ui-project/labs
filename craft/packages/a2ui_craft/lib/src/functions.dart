@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'name_map.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
 import 'rfw/text.dart' show isExcludedFromQualifiedNames;
@@ -136,6 +137,20 @@ class FunctionRegistry {
 bool isNumber(Object? value) =>
     value is int || (value is double && !value.isNaN);
 
+/// [map], whose keys are strings, as a value map ([NameMap]) of [convert] of
+/// each value.
+Map<String, Object> stringKeyedValue(
+  Map<Object?, Object?> map,
+  Object Function(Object? value) convert,
+) {
+  if (map is NameMap<String, Object?>) {
+    return NameMap.mapped<String, Object?, Object>(map, convert);
+  }
+  final NameMap<String, Object> result = NameMap<String, Object>();
+  map.forEach((Object? k, Object? v) => result[k! as String] = convert(v));
+  return result;
+}
+
 /// Converts [value] into a value of the language, recursively: null becomes
 /// [missing], lists and maps are copied. Throws a [FormatException] if
 /// [value] contains anything else than booleans, numbers, strings, lists,
@@ -144,10 +159,10 @@ Object toValue(Object? value) => switch (value) {
   null || Missing() => missing,
   bool() || int() || double() || String() => value,
   List<Object?>() => <Object>[for (final Object? e in value) toValue(e)],
-  Map<Object?, Object?>() when isStringKeyed(value) => <String, Object>{
-    for (final MapEntry<Object?, Object?> e in value.entries)
-      e.key as String: toValue(e.value),
-  },
+  Map<Object?, Object?>() when isStringKeyed(value) => stringKeyedValue(
+    value,
+    toValue,
+  ),
   _ => throw FormatException('Not a value: ${value.runtimeType}'),
 };
 
@@ -175,13 +190,15 @@ bool valueEquals(Object a, Object b) {
       isStringKeyed(a) &&
       isStringKeyed(b)) {
     if (a.length != b.length) return false;
-    for (final MapEntry<Object?, Object?> entry in a.entries) {
-      if (!b.containsKey(entry.key) ||
-          !valueEquals(entry.value ?? missing, b[entry.key] ?? missing)) {
-        return false;
-      }
-    }
-    return true;
+    return everyWithHash(
+      a,
+      (Object? key, Object? value, int hash) =>
+          containsWithHash(b, key, hash) &&
+          valueEquals(
+            value ?? missing,
+            lookupWithHash<Object?>(b, key, hash) ?? missing,
+          ),
+    );
   }
   return (a is bool || a is String || a is Missing) && a == b;
 }

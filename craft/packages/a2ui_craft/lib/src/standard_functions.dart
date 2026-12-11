@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'functions.dart';
+import 'metered_function.dart';
 import 'rfw/model.dart';
 import 'text_functions.dart';
 
@@ -61,12 +62,27 @@ final Map<String, LocalFunction> standardFunctions =
           _ => null,
         },
       ),
-      'concat': LocalFunction(
+      'concat': MeteredFunction(
         arguments: _twoAny,
-        implementation: (DynamicMap arguments) =>
-            '${displayString(arguments['a'])}${displayString(arguments['b'])}',
+        metered: (DynamicMap arguments, MeteredFunctionContext context) {
+          final String a = displayString(arguments['a']);
+          final String b = displayString(arguments['b']);
+          WorkMeter(context).count(a.length + b.length);
+          return '$a$b';
+        },
       ),
-      'trim': _unaryString((String s) => s.trim()),
+      'trim': MeteredFunction(
+        arguments: const <String, FunctionArgType>{
+          'value': FunctionArgType.string,
+        },
+        metered: (DynamicMap arguments, MeteredFunctionContext context) {
+          if (arguments['value'] case final String value) {
+            WorkMeter(context).count(value.length);
+            return value.trim();
+          }
+          return null;
+        },
+      ),
       'length': LocalFunction(
         arguments: const <String, FunctionArgType>{
           'value': FunctionArgType.any,
@@ -209,10 +225,14 @@ LocalFunction _comparison(bool Function(int comparison) test) => LocalFunction(
 
 // --- Equality, booleans, strings, lists ---------------------------------------
 
-LocalFunction _equality({required bool wantEqual}) => LocalFunction(
+LocalFunction _equality({required bool wantEqual}) => MeteredFunction(
   arguments: _twoAny,
-  implementation: (DynamicMap arguments) =>
-      valueEquals(arguments['a']!, arguments['b']!) == wantEqual,
+  metered: (DynamicMap arguments, MeteredFunctionContext context) {
+    final Object a = arguments['a']!;
+    final Object b = arguments['b']!;
+    WorkMeter(context).count(equalityUnits(a, b));
+    return valueEquals(a, b) == wantEqual;
+  },
 );
 
 LocalFunction _binaryBoolean(bool Function(bool a, bool b) combine) =>
@@ -228,30 +248,31 @@ LocalFunction _binaryBoolean(bool Function(bool a, bool b) combine) =>
           },
     );
 
-LocalFunction _unaryString(Object Function(String value) compute) =>
-    LocalFunction(
-      arguments: const <String, FunctionArgType>{
-        'value': FunctionArgType.string,
-      },
-      implementation: (DynamicMap arguments) => switch (arguments['value']) {
-        final String value => compute(value),
-        _ => null,
-      },
-    );
-
 bool _has(List<Object?> list, Object value) =>
     list.any((Object? e) => valueEquals(e ?? missing, value));
 
-/// A (list, value) function: an absent list is the empty list.
+/// A (list, value) function: an absent list is the empty list. Before
+/// [compute] runs, it counts the units of comparing a present value with every
+/// element (see the `craft_functions` blueprint, requirement 12).
 LocalFunction _listFunction(
   Object Function(List<Object?> list, Object value) compute,
-) => LocalFunction(
+) => MeteredFunction(
   arguments: const <String, FunctionArgType>{
     'list': FunctionArgType.list,
     'value': FunctionArgType.any,
   },
-  implementation: (DynamicMap arguments) => compute(switch (arguments['list']) {
-    final List<Object?> list => list,
-    _ => const <Object?>[],
-  }, arguments['value']!),
+  metered: (DynamicMap arguments, MeteredFunctionContext context) {
+    final List<Object?> list = switch (arguments['list']) {
+      final List<Object?> list => list,
+      _ => const <Object?>[],
+    };
+    final Object value = arguments['value']!;
+    if (value is! Missing) {
+      final WorkMeter meter = WorkMeter(context);
+      for (final Object? e in list) {
+        meter.count(equalityUnits(e, value));
+      }
+    }
+    return compute(list, value);
+  },
 );

@@ -19,6 +19,8 @@ import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:a2ui_craft/model.dart';
 import 'package:test/test.dart';
 
+import 'support/time_bound.dart';
+
 Matcher _rejected(String message) => throwsA(
   isA<ParserException>().having(
     (ParserException e) => e.message,
@@ -27,7 +29,47 @@ Matcher _rejected(String message) => throwsA(
   ),
 );
 
+/// The time bound of one parse.
+final Duration _bound = timeBound(2000);
+
 void main() {
+  test('an integer literal of a million digits is rejected quickly', () {
+    // Found by the red-team review: checking the range with BigInt took
+    // 52 s; the digits beyond what 64 bits hold are rejected first, and the
+    // message quotes only the start of the literal.
+    for (final String literal in <String>[
+      '1' * 1000000,
+      '-${'9' * 1000000}',
+      '0x${'f' * 1000000}',
+      '${'0' * 1000000}1',
+    ]) {
+      final Stopwatch watch = Stopwatch()..start();
+      Object? result;
+      try {
+        result = parseLibraryFile('widget root = Text(text: $literal);');
+      } on ParserException catch (error) {
+        result = error;
+      }
+      expect(watch.elapsed, lessThan(_bound));
+      if (literal.endsWith('01')) {
+        expect(result, isA<RemoteWidgetLibrary>(), reason: 'leading zeros');
+      } else {
+        expect(
+          (result as ParserException).message,
+          allOf(contains('64-bit'), hasLength(lessThan(200))),
+        );
+      }
+      watch.reset();
+      expect(
+        () => parseDataFile('{a: $literal}'),
+        literal.endsWith('01')
+            ? returnsNormally
+            : throwsA(isA<ParserException>()),
+      );
+      expect(watch.elapsed, lessThan(_bound));
+    }
+  });
+
   test('null.x is rejected alike in list, argument and map positions', () {
     const String message = 'null cannot be used as a symbol name';
     expect(

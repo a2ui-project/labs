@@ -142,6 +142,7 @@ void _templateLibraryCopies() {
           exported: true,
         ),
       );
+      library.imports.single.name.parts.add('other');
       library.imports.clear();
 
       expect(_expanded(registry), before);
@@ -253,6 +254,10 @@ void _templateLibraryCopies() {
       final ConstructorCall root = copy.widgets.first.root as ConstructorCall;
       expect(() => copy.widgets.clear(), throwsUnsupportedError);
       expect(() => copy.imports.clear(), throwsUnsupportedError);
+      expect(
+        () => copy.imports.first.name.parts.add('x'),
+        throwsUnsupportedError,
+      );
       expect(() => root.arguments['x'] = 1, throwsUnsupportedError);
       expect(
         () => (root.arguments['children']! as List<Object?>).add(1),
@@ -260,6 +265,31 @@ void _templateLibraryCopies() {
       );
       expect(
         () => copy.widgets.first.initialState!['open'] = true,
+        throwsUnsupportedError,
+      );
+    });
+
+    test("can't be moved by changing the name it was registered as", () {
+      final List<String> parts = <String>['host', 'lib'];
+      final List<String> primitiveParts = <String>['host', 'ui'];
+      final TemplateRegistry registry = TemplateRegistry()
+        ..setPrimitiveLibrary(
+          LibraryName(primitiveParts),
+          _Primitives(<String, Map<String, Object?>>{}),
+        )
+        ..setTemplateLibrary(LibraryName(parts), parseLibraryFile(''));
+      parts.add('other');
+      primitiveParts.add('other');
+      expect(
+        registry.templateLibrary(const LibraryName(<String>['host', 'lib'])),
+        isNotNull,
+      );
+      expect(
+        registry.removeLibrary(const LibraryName(<String>['host', 'ui'])),
+        isTrue,
+      );
+      expect(
+        () => registry.templateLibraryNames.single.parts.add('x'),
         throwsUnsupportedError,
       );
     });

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import 'package:a2ui_craft/a2ui_craft.dart';
+import 'package:a2ui_craft/names.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -91,6 +92,11 @@ enum MediaSource {
 /// whenever the view is updated, since [hostWidgetBuilder] and
 /// [errorBuilder] may show something else.
 ///
+/// The builder outputs expanded in one frame share one budget (see the
+/// `craft_limits` blueprint, requirement 8): once they have reported the
+/// runtime's `maxSteps` steps or `maxNodes` nodes, an output shows what it
+/// showed before (nothing at first) and is expanded in a later frame.
+///
 /// Firing a handler goes to the runtime; the events it gives go to
 /// [onEvent]. Every error of an expansion, of a builder's output or of a
 /// firing (an [ExpansionError], a [FireError], a [MissingPrimitiveWidget] or
@@ -166,7 +172,7 @@ class _CraftViewState extends State<CraftView> {
   /// The errors of rendering ([ExpansionError]s of builder outputs and
   /// [MissingPrimitiveWidget]s) already reported for [_expansion], by kind
   /// and path, so that rebuilds do not report them again.
-  final Set<String> _reported = <String>{};
+  final Set<_ErrorKey> _reported = <_ErrorKey>{};
 
   /// The widget of each node rendered, so that a node that the next
   /// expansion reuses gives the same widget, which Flutter does not build
@@ -290,7 +296,7 @@ class _CraftViewState extends State<CraftView> {
 
   /// Reports [error], found while building [node], unless it was already
   /// reported for this expansion.
-  void _reportOnce(String key, Object error, {WidgetNode? node}) {
+  void _reportOnce(_ErrorKey key, Object error, {WidgetNode? node}) {
     if (_reported.add(key)) _report(<Object>[error], of: _latest, node: node);
   }
 
@@ -326,14 +332,43 @@ class _CraftViewState extends State<CraftView> {
     _report(result.errors, of: null);
   }
 
-  Widget _buildOutput(BuilderNode builder, Object key, Object? argument) {
+  /// The steps and nodes of the builder outputs expanded in this frame,
+  /// which share one budget (`craft_limits`, requirement 8).
+  int _frameSteps = 0;
+  int _frameNodes = 0;
+  bool _frameBudgetResetScheduled = false;
+
+  Widget _buildOutput(BuilderNode builder, Object key, Object? argument) =>
+      _BuilderOutput(
+        runtime: widget.runtime,
+        built: _expandOutput(builder, key, argument),
+        retry: () => _expandOutput(builder, key, argument),
+      );
+
+  /// The rendered output of [builder], or null when the builder outputs of
+  /// this frame have spent their budget.
+  Widget? _expandOutput(BuilderNode builder, Object key, Object? argument) {
+    final CraftLimits limits = widget.runtime.limits;
+    if (_frameSteps >= limits.maxSteps || _frameNodes >= limits.maxNodes) {
+      return null;
+    }
     final Expansion output = widget.runtime.expandBuilder(
       builder,
       key,
       argument,
     );
+    _frameSteps += output.steps;
+    _frameNodes += output.nodes;
+    if (!_frameBudgetResetScheduled) {
+      _frameBudgetResetScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+        _frameBudgetResetScheduled = false;
+        _frameSteps = 0;
+        _frameNodes = 0;
+      });
+    }
     for (final ExpansionError error in output.errors) {
-      _reportOnce('${error.kind.name} ${error.path}', error);
+      _reportOnce(_ErrorKey(error.kind.name, error.path), error);
     }
     return _render(output.root);
   }
@@ -431,7 +466,7 @@ class _NodeWidget extends StatelessWidget {
         view.widget.libraries[node.name.library]?.widgets[node.name.widget];
     if (primitive == null) {
       view._reportOnce(
-        'missing ${node.path}',
+        _ErrorKey('missing', node.path),
         MissingPrimitiveWidget(node),
         node: node,
       );
@@ -445,12 +480,59 @@ class _NodeWidget extends StatelessWidget {
         fire: view._fire,
         build: view._buildOutput,
         report: (String message) => view._reportOnce(
-          'argument ${node.path} $message',
+          _ErrorKey('argument', node.path, message),
           PrimitiveArgumentError(node, message),
           node: node,
         ),
       ),
     );
+  }
+}
+
+/// A builder output: [built], or, when the frame's budget for builder
+/// outputs was spent, what this widget showed before (nothing at first)
+/// until [retry] gives the output in a later frame.
+class _BuilderOutput extends StatefulWidget {
+  const _BuilderOutput({
+    required this.runtime,
+    required this.built,
+    required this.retry,
+  });
+
+  /// The runtime of the output; what it showed is not kept for another.
+  final CraftRuntime runtime;
+  final Widget? built;
+  final Widget? Function() retry;
+
+  @override
+  State<_BuilderOutput> createState() => _BuilderOutputState();
+}
+
+class _BuilderOutputState extends State<_BuilderOutput> {
+  Widget _shown = const SizedBox.shrink();
+  bool _retryScheduled = false;
+
+  @override
+  void didUpdateWidget(_BuilderOutput oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.runtime, widget.runtime)) {
+      _shown = const SizedBox.shrink();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if ((widget.built ?? widget.retry()) case final Widget output) {
+      return _shown = output;
+    }
+    if (!_retryScheduled) {
+      _retryScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+        _retryScheduled = false;
+        if (mounted) setState(() {});
+      });
+    }
+    return _shown;
   }
 }
 
@@ -486,5 +568,40 @@ class _HostScoped extends StatelessWidget {
   Widget build(BuildContext context) {
     context.dependOnInheritedWidgetOfExactType<_Generation>();
     return builder(context);
+  }
+}
+
+/// What an error is reported once for: its kind, the path of the node and a
+/// message, compared without copying the path (whose names can be long) into
+/// a new string.
+final class _ErrorKey {
+  _ErrorKey(this.kind, this.path, [this.message]);
+
+  final String kind;
+  final List<Object> path;
+  final String? message;
+
+  // The hashes that the expansion keeps for the path's names (see
+  // NameMap), which a template cannot make collide.
+  @override
+  late final int hashCode = Object.hash(
+    kind,
+    Object.hashAll(pathHashes(path)),
+    message,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ErrorKey &&
+      other.kind == kind &&
+      other.message == message &&
+      _samePath(other.path, path);
+
+  static bool _samePath(List<Object> a, List<Object> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i += 1) {
+      if (!identical(a[i], b[i]) && a[i] != b[i]) return false;
+    }
+    return true;
   }
 }

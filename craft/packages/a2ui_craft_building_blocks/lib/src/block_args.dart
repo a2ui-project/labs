@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'package:a2ui_craft/names.dart';
 import 'package:a2ui_craft_flutter/a2ui_craft_flutter.dart';
 import 'package:flutter/widgets.dart';
 
@@ -65,10 +66,12 @@ class CraftBlockArgs implements BlockArgs {
     final List<Object?> list => <Object?>[
       for (final Object? e in list) _value(e),
     ],
-    final Map<String, Object?> map => <String, Object?>{
-      for (final MapEntry<String, Object?> e in map.entries)
-        e.key: _value(e.value),
-    },
+    // Keeps the hashes of the engine's map (see NameMap): its keys are
+    // names that a template chooses.
+    final Map<String, Object?> map => NameMap.mapped<String, Object?, Object?>(
+      map,
+      _value,
+    ),
     _ => null,
   };
 

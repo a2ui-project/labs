@@ -17,6 +17,7 @@ import 'expansion.dart';
 import 'limits.dart';
 import 'rfw/model.dart';
 import 'runtime.dart';
+import 'name_map.dart';
 
 /// A resolved property of an A2UI component node, as an A2UI renderer hands it
 /// to a component implementation (see the `craft_a2ui_integration` blueprint,
@@ -174,21 +175,28 @@ class TemplateArgs {
     CraftLimits? limits,
   }) {
     final CraftLimits checked = limits ?? CraftLimits.defaults;
+    // Looked up by the template's argument names: as a NameMap, whose
+    // lookups names a template chooses cannot slow down.
+    if (props is! NameMap<String, Object?>) {
+      props = NameMap<String, Object?>.of(props);
+    }
     CraftLimitException? beyond;
-    final Map<String, Object> args = <String, Object>{};
-    final Map<String, Object> widgets = <String, Object>{};
-    final Map<String, _HandlerTarget> handlers = <String, _HandlerTarget>{};
-    for (final MapEntry<String, ArgKind> p in interface.properties.entries) {
-      final String name = p.key;
-      switch ((p.value, props[name])) {
+    final NameMap<String, Object> args = NameMap<String, Object>();
+    final NameMap<String, Object> widgets = NameMap<String, Object>();
+    final NameMap<String, _HandlerTarget> handlers =
+        NameMap<String, _HandlerTarget>();
+    for (final (String name, ArgKind kind, int hash) in _withHashes(
+      interface.properties,
+    )) {
+      switch ((kind, lookupWithHash(props, name, hash))) {
         case (final ArgKind kind, final BoundValue bound) when kind.isValue:
           try {
             if (_value(name, bound.value, checked) case final Object value) {
-              args[name] = value;
+              args.putWithHash(name, hash, value);
             }
           } on CraftLimitException catch (failure) {
             beyond ??= failure;
-            args[name] = BeyondLimits(failure);
+            args.putWithHash(name, hash, BeyondLimits(failure));
           }
           final String setter = setterName(name);
           if (bound.path case final String path
@@ -197,16 +205,16 @@ class TemplateArgs {
             handlers[setter] = _WriteValue(name, path, bound.host);
           }
         case (ArgKind.action, final ActionProp action):
-          args[name] = HostHandler(name);
-          handlers[name] = _RunAction(name, action.host);
+          args.putWithHash(name, hash, HostHandler(name));
+          handlers.putWithHash(name, hash, _RunAction(name, action.host));
         case (ArgKind.child, final ChildProp child):
-          args[name] = HostWidget(name);
-          widgets[name] = child.host;
+          args.putWithHash(name, hash, HostWidget(name));
+          widgets.putWithHash(name, hash, child.host);
         case (ArgKind.children, final ChildListProp children):
-          args[name] = <Object>[
+          args.putWithHash(name, hash, <Object>[
             for (int i = 0; i < children.hosts.length; i += 1)
               HostWidget('$name.$i'),
-          ];
+          ]);
           for (int i = 0; i < children.hosts.length; i += 1) {
             widgets['$name.$i'] = children.hosts[i];
           }
@@ -288,9 +296,25 @@ typedef JsonMap = Map<String, Object?>;
 Object? a2uiJson(Object value) => switch (value) {
   Missing() => null,
   List<Object>() => <Object?>[for (final Object e in value) a2uiJson(e)],
-  Map<String, Object>() => <String, Object?>{
-    for (final MapEntry<String, Object> e in value.entries)
-      if (e.value is! Missing) e.key: a2uiJson(e.value),
-  },
+  Map<String, Object>() => _jsonMap(value),
   _ => value,
 };
+
+/// [map] without its absent entries, converted by [a2uiJson], keeping the
+/// hashes of its keys (see [NameMap]).
+Map<String, Object?> _jsonMap(Map<String, Object> map) {
+  final NameMap<String, Object?> result = NameMap<String, Object?>();
+  eachWithHash(map, (String key, Object value, int hash) {
+    if (value is! Missing) result.putWithHash(key, hash, a2uiJson(value));
+  });
+  return result;
+}
+
+/// The entries of [map] with the hash of each key (see [NameMap]).
+List<(String, V, int)> _withHashes<V>(Map<String, V> map) {
+  final List<(String, V, int)> entries = <(String, V, int)>[];
+  eachWithHash(map, (String key, V value, int hash) {
+    entries.add((key, value, hash));
+  });
+  return entries;
+}

@@ -432,7 +432,7 @@
 - name: calls_back_into_a_template_under_analysis
   action: derive_catalog_schema
   features: [F-CRAFT-A2UI-02]
-  description: "A call to a template whose analysis is in progress, in the chain that led to the call, passes untyped values; each component's kinds follow from its own chain, whatever the order of analysis."
+  description: "A call back into a template whose kinds are being derived passes on that template's uses like any other call; each component's kinds are the same whatever the order of analysis."
   libraries:
     main: |
       import core;
@@ -442,6 +442,31 @@
     properties:
       A: {p: Child}
       B: {x: Child}
+- name: uses_flow_around_call_cycles
+  action: derive_catalog_schema
+  features: [F-CRAFT-A2UI-02]
+  description: "Calls may form cycles: an argument passed around a cycle takes the uses it meets anywhere on it, so a component's kinds do not depend on which template is analyzed first."
+  libraries:
+    main: |
+      import core;
+      export widget A = Column(children: [args.b, B(b: args.c)]);
+      export widget B = Box(child: A(b: args.b));
+  expect:
+    properties:
+      A: {b: Child, c: Child}
+      B: {b: Child}
+- name: a_passed_argument_takes_all_the_uses_of_the_parameter
+  action: derive_catalog_schema
+  features: [F-CRAFT-A2UI-02, F-CRAFT-A2UI-03]
+  description: "A whole argument passed to a template takes every use the template makes of the argument it is passed as; typed uses there that disagree make it disagree too."
+  libraries:
+    main: |
+      import core;
+      widget Both = Column(children: [Text(text: args.p), Slider(value: args.p)]);
+      export widget Caller = Column(children: [Both(p: args.a), Text(text: args.a), Box(child: Both(p: args.w))]);
+  expect:
+    properties:
+      Caller: {a: DynamicValue, w: DynamicValue}
 - name: unknown_calls_and_functions_take_values
   action: derive_catalog_schema
   features: [F-CRAFT-A2UI-02]

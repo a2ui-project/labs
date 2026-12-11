@@ -24,6 +24,7 @@ const Set<String> jsSkippedCases = <String>{
   'craft/craft_text_format.yaml#every_rfw_node_kind',
   'craft/craft_text_format.yaml#media_reference_in_switch',
   'craft/craft_text_format.yaml#integers_and_doubles_stay_distinct',
+  'craft/craft_text_format.yaml#integers_at_the_64_bit_limits',
   'craft/craft_binary_format.yaml#doubles',
   'craft/craft_binary_format.yaml#integer_and_inexact_double_are_distinct_cases',
   'craft/craft_binary_format.yaml#distinct_large_integers',
