@@ -29,12 +29,13 @@ repository.
 
 Before a task, read the skill in `.agents/skills/` that matches it:
 
-1. For writing or reviewing code: `coding-principles`.
-2. For preparing or reviewing a pull request: `pr-hygiene`.
-3. For READMEs, documentation, and PR descriptions: `natural-writing`.
-4. For writing or reviewing tests: `a2ui-test-quality-check`.
+1. For reviewing a `labs` pull request or running a pre-PR self-check against [REVIEW_GUIDELINES.md](REVIEW_GUIDELINES.md): `labs-review` (repo-local).
+2. For writing or reviewing code: `coding-principles`.
+3. For preparing or reviewing a pull request: `pr-hygiene`.
+4. For READMEs, documentation, and PR descriptions: `natural-writing`.
+5. For writing or reviewing tests: `a2ui-test-quality-check`.
 
-The skills come from A2UI, so some of their examples refer to A2UI's folders.
+Repo-local skills (such as `labs-review`) live directly in `.agents/skills/` alongside symlinks from `third_party/a2ui/.agents/skills/`, whose examples may refer to A2UI's folders.
 
 ## Checks
 
