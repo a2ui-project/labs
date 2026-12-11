@@ -19,23 +19,15 @@
  * `@font-face` rules, so without them a theme font family falls back to a system font.
  */
 
-/** A font face of the host theme (bridge protocol section 3.1). */
-export interface ThemeFontFace {
-  /** Family name, as the `--a2ui-font-family*` variables use it. */
-  readonly family: string;
-  /** A CSS `src` value, for example `url(data:font/woff2;base64,...) format("woff2")`, or a URL. */
-  readonly src: string;
-  /** CSS `font-weight` descriptor, for example `400` or `100 900`. */
-  readonly weight?: string;
-  /** CSS `font-style` descriptor, for example `italic`. */
-  readonly style?: string;
-}
+import type {ThemeFontFace} from '../shared/protocol.js';
+
+export type {ThemeFontFace};
 
 /** Longest time the first render and charts wait for fonts before using the fallback. */
 export const FONT_LOAD_TIMEOUT_MS = 2000;
 
 const loadedByFontSet = new WeakMap<FontFaceSet, Set<string>>();
-let ready: Promise<void> = Promise.resolve();
+const readyByFontSet = new WeakMap<FontFaceSet, Promise<void>>();
 
 function toFontFace(value: unknown): ThemeFontFace | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -78,8 +70,9 @@ export function loadFontFaces(
   fonts: FontFaceSet | undefined = globalThis.document?.fonts,
   timeoutMs: number = FONT_LOAD_TIMEOUT_MS,
 ): Promise<void> {
+  const currentReady = (fonts && readyByFontSet.get(fonts)) ?? Promise.resolve();
   if (!Array.isArray(faces) || !fonts || typeof FontFace === 'undefined') {
-    return ready;
+    return currentReady;
   }
   let loaded = loadedByFontSet.get(fonts);
   if (!loaded) {
@@ -103,20 +96,30 @@ export function loadFontFaces(
         ...(face.style !== undefined ? {style: face.style} : {}),
       });
       fonts.add(fontFace);
-      loads.push(fontFace.load().catch(warn));
+      loads.push(
+        fontFace.load().catch((error: unknown) => {
+          loaded.delete(key);
+          fonts.delete?.(fontFace);
+          warn(error);
+        }),
+      );
     } catch (error) {
+      loaded.delete(key);
       warn(error);
     }
   }
   if (loads.length > 0) {
-    const previous = ready;
     const current = withTimeout(Promise.all(loads), timeoutMs);
-    ready = Promise.all([previous, current]).then(() => undefined);
+    const nextReady = Promise.all([currentReady, current]).then(() => undefined);
+    readyByFontSet.set(fonts, nextReady);
+    return nextReady;
   }
-  return ready;
+  return currentReady;
 }
 
 /** Resolves when the theme fonts requested so far have loaded, failed or timed out. */
-export function whenFontsReady(): Promise<void> {
-  return ready;
+export function whenFontsReady(
+  fonts: FontFaceSet | undefined = globalThis.document?.fonts,
+): Promise<void> {
+  return (fonts && readyByFontSet.get(fonts)) ?? Promise.resolve();
 }

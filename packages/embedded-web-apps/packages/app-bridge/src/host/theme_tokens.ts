@@ -14,24 +14,9 @@
  * limitations under the License.
  */
 
-/** A font face of a theme font (bridge protocol section 3.1). */
-export interface ThemeFontFace {
-  /** Family name, as the `--a2ui-font-family*` variables use it. */
-  readonly family: string;
-  /** A CSS `src` value, for example `url(data:font/woff2;base64,...) format("woff2")`, or a URL. */
-  readonly src: string;
-  /** CSS `font-weight` descriptor, for example `400` or `100 900`. */
-  readonly weight?: string;
-  /** CSS `font-style` descriptor, for example `italic`. */
-  readonly style?: string;
-}
+import type {ThemeFontFace, ThemeTokens} from '../shared/protocol.js';
 
-/** Theme tokens sent to the app in `app/initialize` and `theme/changed` (bridge protocol 3.1). */
-export interface ThemeTokens {
-  readonly colorScheme: 'light' | 'dark';
-  readonly cssVars: Readonly<Record<string, string>>;
-  readonly fontFaces?: readonly ThemeFontFace[];
-}
+export type {ThemeFontFace, ThemeTokens};
 
 /** Additional variables and font faces {@link readThemeTokens} includes alongside `--a2ui-*`. */
 export interface ThemeOptions {
