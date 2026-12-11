@@ -93,9 +93,10 @@ enum MediaSource {
 /// [errorBuilder] may show something else.
 ///
 /// The builder outputs expanded in one frame share one budget (see the
-/// `craft_limits` blueprint, requirement 8): once they have reported the
-/// runtime's `maxSteps` steps or `maxNodes` nodes, an output shows what it
-/// showed before (nothing at first) and is expanded in a later frame.
+/// `craft_limits` blueprint, requirements 8 and 11): once they have reported
+/// the runtime's `maxSteps` steps, `maxNodes` nodes or `maxTextUnits` code
+/// units of text, an output shows what it showed before (nothing at first)
+/// and is expanded in a later frame.
 ///
 /// Firing a handler goes to the runtime; the events it gives go to
 /// [onEvent]. Every error of an expansion, of a builder's output or of a
@@ -332,10 +333,11 @@ class _CraftViewState extends State<CraftView> {
     _report(result.errors, of: null);
   }
 
-  /// The steps and nodes of the builder outputs expanded in this frame,
-  /// which share one budget (`craft_limits`, requirement 8).
+  /// The steps, nodes and text of the builder outputs expanded in this
+  /// frame, which share one budget (`craft_limits`, requirements 8 and 11).
   int _frameSteps = 0;
   int _frameNodes = 0;
+  int _frameText = 0;
   bool _frameBudgetResetScheduled = false;
 
   Widget _buildOutput(BuilderNode builder, Object key, Object? argument) =>
@@ -349,7 +351,9 @@ class _CraftViewState extends State<CraftView> {
   /// this frame have spent their budget.
   Widget? _expandOutput(BuilderNode builder, Object key, Object? argument) {
     final CraftLimits limits = widget.runtime.limits;
-    if (_frameSteps >= limits.maxSteps || _frameNodes >= limits.maxNodes) {
+    if (_frameSteps >= limits.maxSteps ||
+        _frameNodes >= limits.maxNodes ||
+        _frameText >= limits.maxTextUnits) {
       return null;
     }
     final Expansion output = widget.runtime.expandBuilder(
@@ -359,12 +363,14 @@ class _CraftViewState extends State<CraftView> {
     );
     _frameSteps += output.steps;
     _frameNodes += output.nodes;
+    _frameText += output.text;
     if (!_frameBudgetResetScheduled) {
       _frameBudgetResetScheduled = true;
       SchedulerBinding.instance.addPostFrameCallback((Duration _) {
         _frameBudgetResetScheduled = false;
         _frameSteps = 0;
         _frameNodes = 0;
+        _frameText = 0;
       });
     }
     for (final ExpansionError error in output.errors) {
@@ -479,6 +485,7 @@ class _NodeWidget extends StatelessWidget {
         render: view._render,
         fire: view._fire,
         build: view._buildOutput,
+        limits: view.widget.runtime.limits,
         report: (String message) => view._reportOnce(
           _ErrorKey('argument', node.path, message),
           PrimitiveArgumentError(node, message),

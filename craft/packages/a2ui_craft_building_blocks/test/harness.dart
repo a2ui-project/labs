@@ -41,7 +41,8 @@ class Rendered {
   ];
 }
 
-/// Renders [source] (after `import core;`) with the root `root`.
+/// Renders [source] (after `import core;`) with the root `root`, under
+/// [limits] (the defaults when null).
 Future<Rendered> render(
   WidgetTester tester,
   String source, {
@@ -49,8 +50,9 @@ Future<Rendered> render(
   Size frame = const Size(400, 600),
   TextDirection direction = TextDirection.ltr,
   double textScale = 1,
+  CraftLimits? limits,
 }) async {
-  final TemplateRegistry registry = TemplateRegistry();
+  final TemplateRegistry registry = TemplateRegistry(limits: limits);
   final PrimitiveWidgetLibrary blocks = craftBuildingBlocks();
   registry
     ..setPrimitiveLibrary(coreLibrary, blocks)

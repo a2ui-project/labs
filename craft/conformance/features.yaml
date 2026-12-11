@@ -630,6 +630,12 @@
   blueprintAnchor: blueprints/features/craft_limits.blueprint.md#10-budgets-of-entry-points
   claimedBy:
     - dart-craft
+- id: F-CRAFT-LIMIT-11
+  title: "Limits: text of an expansion"
+  specAnchor: blueprints/features/craft_limits.blueprint.md#11-text-of-an-expansion
+  blueprintAnchor: blueprints/features/craft_limits.blueprint.md#11-text-of-an-expansion
+  claimedBy:
+    - dart-craft
 - id: F-CRAFT-BLOCKS-01
   title: "Building Blocks: blocks and metadata"
   specAnchor: blueprints/features/craft_building_blocks.blueprint.md#1-blocks-and-metadata

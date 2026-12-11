@@ -1041,10 +1041,20 @@ sealed class Thunk {
 }
 
 class PrimitiveThunk extends Thunk {
-  PrimitiveThunk(this.name, this.arguments, super.site, super.call);
+  PrimitiveThunk(
+    this.name,
+    this.arguments,
+    this.textArguments,
+    super.site,
+    super.call,
+  );
 
   final FullyQualifiedWidgetName name;
   final Map<String, Object?> arguments;
+
+  /// The primitive's text arguments when the call was evaluated (see the
+  /// `craft_limits` blueprint, requirement 11).
+  final List<String> textArguments;
 }
 
 class TemplateThunk extends Thunk {
@@ -1108,6 +1118,7 @@ class Pass {
   int depth = 0;
   int stepCount = 0;
   int nodeCount = 0;
+  int textCount = 0;
 
   /// The subtrees being expanded, outermost first, while [reuse] is on.
   final List<Frame> frames = <Frame>[];
@@ -1192,11 +1203,18 @@ class Pass {
       <ExpansionError>[ExpansionError(node)],
       steps: stepCount,
       nodes: nodeCount,
+      text: textCount,
     );
   }
 
-  Expansion expansion(Object root) =>
-      Expansion(root, states, errors, steps: stepCount, nodes: nodeCount);
+  Expansion expansion(Object root) => Expansion(
+    root,
+    states,
+    errors,
+    steps: stepCount,
+    nodes: nodeCount,
+    text: textCount,
+  );
 
   ErrorNode fail(
     ExpansionPath path,
@@ -1244,7 +1262,13 @@ class Pass {
   Thunk thunk(ResolvedName resolved, Map<String, Object> arguments) {
     final Env env = Env(library: resolved.library);
     return resolved.isPrimitive
-        ? PrimitiveThunk(resolved.fullName, arguments, env, null)
+        ? PrimitiveThunk(
+            resolved.fullName,
+            arguments,
+            registry.primitiveTextArguments(resolved.fullName),
+            env,
+            null,
+          )
         : TemplateThunk(
             resolved,
             NameMap.mapped<String, Object, Argument>(
@@ -1277,9 +1301,13 @@ class Pass {
           failure.locate(thunk.site, thunk.call);
           rethrow;
         }
+        final NameMap<String, Object> placed = deeper(
+          () => _placeEntries(arguments, path),
+        );
+        _countText(thunk, placed);
         final WidgetNode node = WidgetNode(
           thunk.name,
-          deeper(() => _placeEntries(arguments, path)),
+          placed,
           NamePath.of(path),
         );
         _node();
@@ -1378,6 +1406,47 @@ class Pass {
       result.putWithHash(key, hash, place(value, at.child(key, hash)));
     });
     return result;
+  }
+
+  /// Counts the text that the primitive call [thunk] places in its text
+  /// arguments, [placed] (see the `craft_limits` blueprint, requirement 11):
+  /// the call fails when one of its strings is longer than `maxTextLength`,
+  /// and the expansion stops when its text exceeds `maxTextUnits`.
+  void _countText(PrimitiveThunk thunk, Map<String, Object> placed) {
+    int units = 0;
+    String? tooLong;
+    void visit(Object value) {
+      switch (value) {
+        case String():
+          if (value.length > limits.maxTextLength) tooLong ??= value;
+          units += value.length;
+        case List<Object>():
+          value.forEach(visit);
+        case Map<String, Object>():
+          value.values.forEach(visit);
+      }
+    }
+
+    for (final String name in thunk.textArguments) {
+      if (placed[name] case final Object value) visit(value);
+    }
+    if (tooLong != null) {
+      throw _failure(
+        ExpansionErrorKind.textTooLong,
+        '${_shortName(thunk.name)} is given a text of ${tooLong!.length} '
+        'code units; the limit is ${limits.maxTextLength}.',
+        thunk.site,
+        thunk.call,
+      );
+    }
+    textCount += units;
+    if (textCount > limits.maxTextUnits) {
+      throw Stop(
+        ExpansionErrorKind.textExceeded,
+        'The expansion places more than ${limits.maxTextUnits} code units '
+        'of text.',
+      );
+    }
   }
 
   /// Counts the nodes that a handler holds besides its own: the values of an
@@ -1749,7 +1818,13 @@ class Pass {
         );
       case WidgetCall(widget: final ResolvedName resolved):
         return resolved.isPrimitive
-            ? PrimitiveThunk(resolved.fullName, call.arguments, env, call)
+            ? PrimitiveThunk(
+                resolved.fullName,
+                call.arguments,
+                registry.primitiveTextArguments(resolved.fullName),
+                env,
+                call,
+              )
             : TemplateThunk(
                 resolved,
                 NameMap.mapped<String, Object?, Argument>(

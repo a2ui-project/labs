@@ -61,7 +61,9 @@ class PrimitiveWidgetLibrary extends PrimitiveLibrary {
 class PrimitiveArguments {
   /// Wraps [node]; [render] renders a node of the expansion, [fire] fires a
   /// handler with event arguments, [build] expands a builder's output, and
-  /// [report] reports a problem the primitive found in its arguments.
+  /// [report] reports a problem the primitive found in its arguments, and
+  /// [limits] are those of the runtime that expanded it (the defaults when
+  /// null).
   const PrimitiveArguments(
     this.node, {
     required Widget Function(Object node) render,
@@ -69,10 +71,12 @@ class PrimitiveArguments {
     required Widget Function(BuilderNode builder, Object key, Object? argument)
     build,
     void Function(String message)? report,
+    CraftLimits? limits,
   }) : _render = render,
        _fire = fire,
        _build = build,
-       _report = report;
+       _report = report,
+       _limits = limits;
 
   /// The primitive's node.
   final WidgetNode node;
@@ -82,6 +86,12 @@ class PrimitiveArguments {
   final Widget Function(BuilderNode builder, Object key, Object? argument)
   _build;
   final void Function(String message)? _report;
+  final CraftLimits? _limits;
+
+  /// The limits of the runtime that expanded the primitive, so that it can
+  /// keep what it gives back within them (such as a field's text within
+  /// `maxTextLength`).
+  CraftLimits get limits => _limits ?? CraftLimits.defaults;
 
   /// Reports a problem with the arguments to the host, as a
   /// `PrimitiveArgumentError` (see `CraftView.onError`).
