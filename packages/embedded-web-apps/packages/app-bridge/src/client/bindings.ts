@@ -48,6 +48,7 @@ const REGEX_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   'do',
 ]);
 const CLAUSE_PUNCT: ReadonlySet<string> = new Set([',', '*', '{', '}']);
+const CONTROL_HEADER_KEYWORDS: ReadonlySet<string> = new Set(['if', 'while', 'for', 'with']);
 
 type TokenKind = 'ident' | 'string' | 'punct' | 'other';
 
@@ -56,6 +57,7 @@ interface Token {
   readonly text: string;
   readonly start: number;
   readonly end: number;
+  readonly controlClose?: boolean;
 }
 
 interface BindingsStatement {
@@ -159,27 +161,40 @@ function scanRegexEnd(code: string, start: number): number {
   return -1;
 }
 
-function canStartRegex(prev: Token | undefined): boolean {
+function canStartRegex(prev: Token | undefined, prevPrev: Token | undefined): boolean {
   if (!prev) {
     return true;
   }
   if (prev.kind === 'punct') {
-    return prev.text !== ')' && prev.text !== ']';
+    if (prev.text === ')') {
+      return prev.controlClose === true;
+    }
+    return prev.text !== ']' && prev.text !== '++' && prev.text !== '--';
   }
-  return prev.kind === 'ident' && REGEX_PREFIX_KEYWORDS.has(prev.text);
+  return (
+    prev.kind === 'ident' && !isPropertyAccess(prevPrev) && REGEX_PREFIX_KEYWORDS.has(prev.text)
+  );
 }
 
-function scanWordOrPunct(code: string, pos: number, prev: Token | undefined): Token {
+function scanWordOrPunct(
+  code: string,
+  pos: number,
+  prev: Token | undefined,
+  prevPrev: Token | undefined,
+): Token {
   const ch = code[pos];
   if (ch === '"' || ch === "'") {
     const end = scanQuotedEnd(code, pos, ch);
     return {kind: 'string', text: code.slice(pos, end), start: pos, end};
   }
-  if (ch === '/' && canStartRegex(prev)) {
+  if (ch === '/' && canStartRegex(prev, prevPrev)) {
     const end = scanRegexEnd(code, pos);
     if (end !== -1) {
       return {kind: 'other', text: '', start: pos, end};
     }
+  }
+  if ((ch === '+' || ch === '-') && code[pos + 1] === ch) {
+    return {kind: 'punct', text: ch + ch, start: pos, end: pos + 2};
   }
   if (ch === '?' && code[pos + 1] === '.' && !(code[pos + 2] >= '0' && code[pos + 2] <= '9')) {
     return {kind: 'punct', text: '?.', start: pos, end: pos + 2};
@@ -241,6 +256,29 @@ function tryConsumeTemplate(
   return null;
 }
 
+function pushTokenWithParenState(
+  tokens: Token[],
+  parenControls: boolean[],
+  token: Token,
+  prev: Token | undefined,
+  prevPrev: Token | undefined,
+): void {
+  if (token.kind === 'punct' && token.text === '(') {
+    const isControlHeader =
+      prev?.kind === 'ident' &&
+      !isPropertyAccess(prevPrev) &&
+      CONTROL_HEADER_KEYWORDS.has(prev.text);
+    parenControls.push(isControlHeader);
+    tokens.push(token);
+    return;
+  }
+  if (token.kind === 'punct' && token.text === ')') {
+    tokens.push(parenControls.pop() ? {...token, controlClose: true} : token);
+    return;
+  }
+  tokens.push(token);
+}
+
 /**
  * Lightweight lexical pass over ES/TS source that skips comments, strings, template text and
  * regex literals while keeping code inside `${...}` template interpolations tokenized.
@@ -248,6 +286,7 @@ function tryConsumeTemplate(
 function tokenize(code: string): Token[] {
   const tokens: Token[] = [];
   const templateBraceDepths: number[] = [];
+  const parenControls: boolean[] = [];
   let pos = 0;
   while (pos < code.length) {
     pos = skipWhitespaceAndComments(code, pos);
@@ -259,8 +298,10 @@ function tokenize(code: string): Token[] {
       pos = nextPos;
       continue;
     }
-    const token = scanWordOrPunct(code, pos, tokens[tokens.length - 1]);
-    tokens.push(token);
+    const prev = tokens[tokens.length - 1];
+    const prevPrev = tokens[tokens.length - 2];
+    const token = scanWordOrPunct(code, pos, prev, prevPrev);
+    pushTokenWithParenState(tokens, parenControls, token, prev, prevPrev);
     pos = token.end;
   }
   return tokens;
@@ -283,6 +324,9 @@ function isPropertyAccess(token: Token | undefined): boolean {
 function isClauseToken(token: Token, braceDepth: number): boolean {
   if (token.kind === 'ident') {
     return braceDepth > 0 || (token.text !== 'import' && token.text !== 'export');
+  }
+  if (token.kind === 'string') {
+    return braceDepth > 0;
   }
   return token.kind === 'punct' && CLAUSE_PUNCT.has(token.text);
 }
@@ -350,36 +394,57 @@ function findBindingsStatements(tokens: readonly Token[]): BindingsStatement[] {
   return statements;
 }
 
+function specifierName(token: Token | undefined): string | undefined {
+  if (!token) {
+    return undefined;
+  }
+  return token.kind === 'string' ? token.text.slice(1, -1) : token.text;
+}
+
+function addNamedSpecifier(
+  keyword: 'import' | 'export',
+  group: readonly Token[],
+  names: string[],
+  objects: string[],
+): void {
+  const items = group.filter(token => token.kind === 'ident' || token.kind === 'string');
+  if (items.length === 0) {
+    return;
+  }
+  const hasTypePrefix =
+    items.length >= 2 &&
+    items[0].kind === 'ident' &&
+    items[0].text === 'type' &&
+    items[1].text !== 'as';
+  const start = hasTypePrefix ? 1 : 0;
+  const imported = specifierName(items[start]);
+  const hasAlias = items[start + 1]?.kind === 'ident' && items[start + 1].text === 'as';
+  const local = hasAlias && items[start + 2]?.kind === 'ident' ? items[start + 2].text : undefined;
+  if (imported === 'default') {
+    if (keyword === 'import' && local) {
+      objects.push(local);
+    }
+  } else if (imported) {
+    names.push(imported);
+  }
+}
+
 function readNamedSpecifiers(
+  keyword: 'import' | 'export',
   namedTokens: readonly Token[],
   names: string[],
   objects: string[],
 ): void {
   let group: Token[] = [];
-  const flush = () => {
-    const idents = group.filter(token => token.kind === 'ident');
-    group = [];
-    if (idents.length === 0) {
-      return;
-    }
-    const start =
-      idents.length >= 2 && idents[0].text === 'type' && idents[1].text !== 'as' ? 1 : 0;
-    const imported = idents[start]?.text;
-    const local = idents[start + 1]?.text === 'as' ? idents[start + 2]?.text : undefined;
-    if (imported === 'default' && local) {
-      objects.push(local);
-    } else if (imported) {
-      names.push(imported);
-    }
-  };
   for (const token of namedTokens) {
     if (token.kind === 'punct' && token.text === ',') {
-      flush();
+      addNamedSpecifier(keyword, group, names, objects);
+      group = [];
     } else {
       group.push(token);
     }
   }
-  flush();
+  addNamedSpecifier(keyword, group, names, objects);
 }
 
 /**
@@ -416,16 +481,18 @@ function readClauseTokens(
           (token, index) => index > openBrace && token.kind === 'punct' && token.text === '}',
         );
   if (openBrace !== -1 && closeBrace !== -1) {
-    readNamedSpecifiers(tokens.slice(openBrace + 1, closeBrace), names, objects);
+    readNamedSpecifiers(keyword, tokens.slice(openBrace + 1, closeBrace), names, objects);
   }
-  for (let i = 0; i + 2 < tokens.length; i++) {
-    if (
-      tokens[i].text === '*' &&
-      tokens[i + 1].kind === 'ident' &&
-      tokens[i + 1].text === 'as' &&
-      tokens[i + 2].kind === 'ident'
-    ) {
-      objects.push(tokens[i + 2].text);
+  if (keyword === 'import') {
+    for (let i = 0; i + 2 < tokens.length; i++) {
+      if (
+        tokens[i].text === '*' &&
+        tokens[i + 1].kind === 'ident' &&
+        tokens[i + 1].text === 'as' &&
+        tokens[i + 2].kind === 'ident'
+      ) {
+        objects.push(tokens[i + 2].text);
+      }
     }
   }
   return {names, objects};
@@ -460,7 +527,8 @@ function bindingNamesFromTokens(
 }
 
 /**
- * The function names an ES module takes from `a2ui:bindings`: named imports and re-exports
+ * The function names an ES module takes from `a2ui:bindings` via static `import` and `export ...
+ * from` declarations (dynamic `import()` is not supported): named imports and re-exports
  * (`{a, b as c}` gives `a` and `b`), and the members used on a namespace or default import
  * (`fns.a(...)`). Names that the module cannot export are left out.
  */
@@ -492,9 +560,10 @@ export function bindingsModuleSource(names: readonly string[]): string {
 }
 
 /**
- * Points the `a2ui:bindings` imports and re-exports of `code` at a bindings module made for it.
- * `toUrl` turns module source into a URL the frame can import (a blob URL in the browser). Code
- * that does not import the module is returned unchanged.
+ * Points the static `a2ui:bindings` `import` and `export ... from` declarations of `code` at a
+ * bindings module made for it (dynamic `import()` is not rewritten). `toUrl` turns module source
+ * into a URL the frame can import (a blob URL in the browser). Code without static bindings
+ * declarations is returned unchanged.
  */
 export function linkBindings(code: string, toUrl: (source: string) => string): string {
   const tokens = tokenize(code);

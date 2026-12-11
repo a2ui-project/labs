@@ -258,4 +258,33 @@ describe('linkBindings', () => {
       "`import { fake } from 'a2ui:bindings' ${fns.formatCurrency({value: ratio})}`",
     );
   });
+
+  it('distinguishes division after ++/--, keyword properties, and regexes after control headers', () => {
+    const code = [
+      'if (ok) /a`b/.test(s);',
+      'if (ok) /{/.test(s);',
+      "import * as fns from 'a2ui:bindings';",
+      'const x = a++ / fns.first() / 2;',
+      'const y = b-- / fns.second() / 2;',
+      'const z = obj.in / fns.third() / 2;',
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual(['first', 'second', 'third']);
+    const {linked} = link(code);
+    expect(linked).toContain(`import * as fns from '${BLOB}';`);
+  });
+
+  it('does not treat re-export aliases as local objects and supports string-literal specifiers', () => {
+    const code = [
+      "export * as ns from 'a2ui:bindings';",
+      "export { default as d, 'quotedFn' as aliasFn } from 'a2ui:bindings';",
+      'ns.unrelated();',
+      'd.alsoUnrelated();',
+    ].join('\n');
+
+    expect(bindingNames(code)).toEqual(['quotedFn']);
+    const {linked} = link(code);
+    expect(linked).toContain(`export * as ns from '${BLOB}';`);
+    expect(linked).toContain(`export { default as d, 'quotedFn' as aliasFn } from '${BLOB}';`);
+  });
 });

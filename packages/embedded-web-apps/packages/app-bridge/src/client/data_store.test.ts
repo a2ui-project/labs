@@ -385,4 +385,23 @@ describe('DataStore', () => {
     store.applyRemote('/a', true, 7);
     expect(store.get('/a')).toBe(7);
   });
+
+  it('rejects undefined elements and sparse holes inside arrays', async () => {
+    const transport = new ManualTransport();
+    const store = new DataStore(transport);
+
+    await expect(store.write('/list', [undefined])).rejects.toThrow('/0 is undefined');
+    await expect(store.write('/sparse', new Array(2))).rejects.toThrow('/0 is undefined');
+    expect(transport.sets).toEqual([]);
+  });
+
+  it('removes empty listener sets when the last watcher unsubscribes', () => {
+    const transport = new ManualTransport();
+    const store = new DataStore(transport);
+    const stop = store.watch('/transient', () => {});
+    stop();
+    const internalListeners = (store as unknown as {listeners: Map<string, Set<unknown>>})
+      .listeners;
+    expect(internalListeners.has('/transient')).toBe(false);
+  });
 });

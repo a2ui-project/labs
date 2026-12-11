@@ -10,7 +10,7 @@ This document is normative for the messages an embedded web app frame and its ho
 2. The **app** is the embedded web application running in the inner frame of the double-iframe sandbox, on top of a framework runtime built on `@a2ui-labs/app-bridge/client`. App code never posts messages itself; the runtime's `a2ui` module does it for the app.
 3. The **proxy** is the shared sandbox proxy page between them (`@a2ui/sandbox`). It loads the app document into an inner `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, so the app has an opaque origin), then relays every other message unchanged in both directions. The proxy checks origins: it accepts host messages only from the embedding origin, and app messages only from its inner frame.
 4. Every bridge message is a JSON-RPC 2.0 object sent with `postMessage`. The host posts to the proxy window with the proxy origin as the target. The app posts to `window.parent` with target `*`, since its own origin is opaque. The host MUST accept a message only when `event.source` is the proxy window and `event.origin` is the proxy origin. The app MUST accept a message only when `event.source` is `window.parent`.
-5. Messages with a `jsonrpc` value other than `"2.0"`, or a `method` outside this document, MUST be ignored by the receiver, apart from requests with an unknown method, which get a `-32601` error. This leaves room for the proxy's own handshake messages (`ui/notifications/sandbox-proxy-ready`, `a2ui_sandbox_proxy_ready`, `sandbox-init`), which are not part of this protocol.
+5. Messages with a `jsonrpc` value other than `"2.0"`, or a `method` outside this document, MUST be ignored by the receiver, apart from requests with an unknown method (which get a `-32601` error) and `a2ui_sandbox_proxy_ready` on the host, which resets the active bridge session and records the host ready timestamp (section 2, section 11). Other proxy handshake messages (`ui/notifications/sandbox-proxy-ready`, `sandbox-init`) are ignored by the bridge.
 
 ## 2. Lifecycle
 
@@ -50,11 +50,11 @@ All `params` and `result` values are JSON objects. Receivers MUST ignore unknown
 
 Params:
 
-| Field             | Type     | Meaning                                                                                                                              |
-| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `protocolVersion` | `"1"`    | Bridge protocol version the runtime speaks.                                                                                          |
-| `runtimeVersion`  | string   | Version of the runtime package.                                                                                                      |
-| `paths`           | string[] | Paths the app will read during its first render. Runtimes can collect these statically from the source before requesting a snapshot. |
+| Field             | Type     | Meaning                                                                                                                               |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocolVersion` | `"1"`    | Bridge protocol version the runtime speaks.                                                                                           |
+| `runtimeVersion?` | string   | Optional version of the runtime package.                                                                                              |
+| `paths?`          | string[] | Optional paths (default `[]`) the app will read during its first render. Runtimes can collect these statically before initialization. |
 
 Result:
 
@@ -76,11 +76,11 @@ Params `{path}`. Result `{value}`; `value` is absent when the path holds nothing
 
 ### 3.3. `data/set` (app to host, request)
 
-Params `{path, value, seq?}`. `seq` is an optional non-negative integer echoed in the result (defaulting to `0` when omitted); runtimes typically increment it with every write across all paths to correlate acknowledgements. Result `{seq, value}`, where `value` is the value at `path` after the write.
+Params `{path, value, seq?}`. `seq` is an optional non-negative integer echoed in the result (defaulting to `0` when omitted); runtimes typically increment it with every write across all paths to correlate acknowledgements. Result `{seq, value}`, where `value` is the value at `path` after the write (`value` is absent when the path holds nothing, such as after writing `null` on an A2UI v1.0 surface).
 
 1. The host MUST apply writes in the order it receives them. `postMessage` preserves order, so this is the order the app sent them.
 2. A write whose value equals the current value (by JSON structural equality) MUST succeed without touching the data model.
-3. The host MUST NOT send a `data/changed` for a path because of the app's own write (echo suppression). Other subscribers of the path (native components, other embedded web apps) are notified as usual.
+3. The host MUST NOT send a `data/changed` for the exact `path` written by `data/set` (echo suppression). Other subscribed paths whose value changes as a result (such as a subscribed parent or child path), and other subscribers of the path (native components, other embedded web apps), are notified as usual.
 4. `value` MUST be present (omitting `value` returns `-32602`). `value` MAY be `null`; on A2UI v1.0 surfaces, writing `null` clears the entry in `DataModel`.
 
 ### 3.4. `data/subscribe` and `data/unsubscribe` (app to host, request)
@@ -89,11 +89,11 @@ Params `{path}`. `data/subscribe` results in `{value}`, the current value (absen
 
 ### 3.5. `data/changed` (host to app, notification)
 
-Params `{path, value}`; `value` is absent when the path no longer holds anything. Sent for each subscribed path whose value changes for a reason other than the app's own write, at most once per data model notification. The host compares by JSON structural equality and MUST NOT send a value equal to the last one it sent for that path.
+Params `{path, value}`; `value` is absent when the path no longer holds anything. Sent for each subscribed path whose value changes other than an exact-path echo of the app's own `data/set` (subscribed parent or child paths are still notified), at most once per data model notification. The host compares by JSON structural equality and MUST NOT send a value equal to the last one it sent for that path.
 
 ### 3.6. `function/call` (app to host, request)
 
-Params `{name, args}`; `args` is an object of named arguments. Result `{value}`.
+Params `{name, args?}`; `args` is an optional object of named arguments (default `{}`). Result `{value}`.
 
 1. The host invokes the function with the invoker of the first catalog that declares `name`: the component's own catalog, then the surface's default catalog, then every catalog available to the surface. A name no catalog declares goes to the default catalog's invoker (or the component catalog's, on a surface without a default). This differs from `ComponentContextFrameHost` in `@a2ui/sandbox`, which only checks the component's catalog and the default, and so fails on surfaces without a default catalog. On a v1.0 surface whose message processor has an outbound listener, a function the renderer does not implement locally (undeclared, or declared schema-only) is routed to the agent with a `callAgentFunction` RPC.
 2. The host MUST await a promise result. A signal result is read once.
@@ -102,7 +102,7 @@ Params `{name, args}`; `args` is an object of named arguments. Result `{value}`.
 
 ### 3.7. `action/dispatch` (app to host, request)
 
-Params `{name, context}`. The host dispatches an A2UI `event` action of the component with that name and context, so action listeners see the embedded web app component as its source. Result `{}` once the dispatch resolves.
+Params `{name, context?}`; `context` is an optional object (default `{}`). The host dispatches an A2UI `event` action of the component with that name and context, so action listeners see the embedded web app component as its source. Result `{}` once the dispatch resolves.
 
 An action can tell the agent to book, buy or send something, so the host checks every request, in this order, before it dispatches:
 
@@ -153,17 +153,17 @@ Params `{colorScheme, cssVars, fontFaces?}`, same shape as `theme` in section 3.
 
 ## 4. Allowlists
 
-1. `dataPaths` (component property): a path is allowed if it equals an entry or starts with an entry followed by `/`. `/loan` allows `/loan` and `/loan/rate`, but not `/loans` or `/`. Relative paths are checked as written, before resolution.
+1. `dataPaths` (component property): empty entries and entries made solely of two or more slashes (`"//"`, `"///"`, …) allow nothing. `"/"` allows any absolute path starting with `"/"`. Any other entry ending in `"/"` allows paths starting with that entry (`"/loan/"` allows `"/loan/rate"`, not `"/loan"`). Otherwise a path is allowed if it equals the entry or starts with the entry followed by `"/"` (`"/loan"` allows `"/loan"` and `"/loan/rate"`, not `"/loans"` or `"/"`). Relative paths are checked as written, before resolution.
 2. `functions` (component property): a function is allowed if its name is in the list.
 3. `actions` (component property): an action is allowed if its name is in the list.
 4. An absent list allows nothing, the same as an empty one.
-5. A refused path results in error `-32011`, a refused function in error `-32012` and a refused action in error `-32017`. The host reads the allowlists on every request, so a property update applies at once.
+5. A refused path results in error `-32011`, a refused function in error `-32012` and a refused action in error `-32017`. The host reads the allowlists on every request (except `data/unsubscribe`, which only validates path syntax and forbidden segments so revoked paths can still unsubscribe), so a property update applies at once.
 6. `AppBridge` reports every refusal, including the payload, gesture and rate limit refusals of sections 3.7 and 8, to the page as a `denied` bridge event with the reason, the method, the refused path or name and the error code.
 
 ## 5. Ordering and consistency
 
 1. Requests are independent; the host MAY answer them out of order (a slow agent function does not hold back a `data/set`).
-2. `DataStore` updates its own cache before sending `data/set` (optimistic write), so subscribers update at once.
+2. `DataStore` posts `data/set` and updates its cache synchronously before awaiting the reply (optimistic write), so subscribers update at once while re-entrant writes from listeners stay in `seq` order on the wire.
 3. While a path has writes in flight, `DataStore` MUST ignore `data/changed` for it. When the last in-flight write for a path is acknowledged, the store sets the path to the `value` of that response. Since the host applies writes in arrival order, this value is the data model's state after the app's last write, including any change the host made in between.
 4. If the last in-flight write for a path fails, the store re-reads the path with `data/get` (the data model may hold an earlier write or a host change) and reports `ui/error` with phase `bridge`.
 5. A `data/get` or `data/subscribe` answer for a path that the app wrote after sending the request is dropped, so a slow read never undoes a newer write.
@@ -171,29 +171,29 @@ Params `{colorScheme, cssVars, fontFaces?}`, same shape as `theme` in section 3.
 ## 6. Timeouts
 
 1. `BridgeClient` MUST fail a request whose response does not arrive in time with error `-32013` and forget its id: a late response is ignored.
-2. Default timeouts: 10 seconds for `app/initialize`, `data/*` and `action/dispatch`; 30 seconds for `function/call`. Callers MAY override `timeoutMs` per call.
+2. Default timeouts: `BridgeClient` defaults to 10 seconds (`DEFAULT_REQUEST_TIMEOUT_MS`) for `app/initialize`, `data/*`, and `action/dispatch`, and 30 seconds (`DEFAULT_FUNCTION_CALL_TIMEOUT_MS`) for `function/call`. Callers MAY override `timeoutMs` per call.
 3. The host has no timeouts of its own. `callAgentFunction` has its own timeout in `@a2ui/web_core`'s `MessageProcessor` (30 seconds by default), and a timeout there arrives as a `-32010` error.
 
 ## 7. Errors
 
 Errors use the JSON-RPC `error` member: `{code, message, data?}`.
 
-| Code     | Name                 | When                                                                                          |
-| -------- | -------------------- | --------------------------------------------------------------------------------------------- |
-| `-32600` | Invalid request      | The message is not a valid JSON-RPC request.                                                  |
-| `-32601` | Method not found     | Unknown method.                                                                               |
-| `-32602` | Invalid params       | Missing or mistyped params, or a protocol version mismatch.                                   |
-| `-32603` | Internal error       | Unexpected host failure.                                                                      |
-| `-32001` | Payload rejected     | The message breaks the limits of section 8.                                                   |
-| `-32002` | Not initialized      | A request other than `app/initialize` arrived first.                                          |
-| `-32010` | Function failed      | The function threw, rejected or was refused by the invoker. `data.name` is the function name. |
-| `-32011` | Path not allowed     | The path is outside `dataPaths`. `data.path` is the path.                                     |
-| `-32012` | Function not allowed | The function is outside `functions`. `data.name` is the function name.                        |
-| `-32013` | Timeout              | Client-side only: no response in time.                                                        |
-| `-32014` | Action failed        | The action dispatch rejected.                                                                 |
-| `-32015` | Action needs gesture | `action/dispatch` arrived without user activation in the host (section 3.7). `data.name`.     |
-| `-32016` | Too many requests    | More than 5 `action/dispatch` requests in a second (section 3.7). `data.name`.                |
-| `-32017` | Action not allowed   | The action is outside `actions`. `data.name` is the action name.                              |
+| Code     | Name                 | When                                                                                                               |
+| -------- | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `-32600` | Invalid request      | The message is not a valid JSON-RPC request.                                                                       |
+| `-32601` | Method not found     | Unknown method.                                                                                                    |
+| `-32602` | Invalid params       | Missing or mistyped params, or a protocol version mismatch.                                                        |
+| `-32603` | Internal error       | Unexpected host failure.                                                                                           |
+| `-32001` | Payload rejected     | The message breaks the limits of section 8.                                                                        |
+| `-32002` | Not initialized      | A request other than `app/initialize` arrived first.                                                               |
+| `-32010` | Function failed      | The function threw, rejected or was refused by the invoker. `data.name` is the function name.                      |
+| `-32011` | Path not allowed     | The path is outside `dataPaths`. `data.path` is the path.                                                          |
+| `-32012` | Function not allowed | The function is outside `functions`. `data.name` is the function name.                                             |
+| `-32013` | Timeout              | Client-side only: no response in time.                                                                             |
+| `-32014` | Action failed        | The action dispatch rejected.                                                                                      |
+| `-32015` | Action needs gesture | `action/dispatch` arrived without user activation in the host (section 3.7). `data.name`.                          |
+| `-32016` | Too many requests    | `action/dispatch` rate limit (section 3.7) or `function/call` concurrency limit (section 8) exceeded. `data.name`. |
+| `-32017` | Action not allowed   | The action is outside `actions`. `data.name` is the action name.                                                   |
 
 `BridgeClient` turns an error response into a rejected promise with a `BridgeError` whose `message` is the error message and whose `code` property is the code.
 
@@ -225,10 +225,11 @@ The agent wrote the app, so it needs to learn when the app fails. For a `ui/erro
 
 1. The host MUST check every message from the app with `validateMessagePayload` from `@a2ui/sandbox` (at most 64 KB serialized, at most 10 levels of nesting, and no `__proto__`, `constructor` or `prototype` keys) and MUST reject non-JSON structured-clone values (`ArrayBuffer`, `Blob`, `Map`, `Set`, `Date`, `RegExp`, typed arrays, `BigInt`, non-finite numbers such as `NaN` and `Infinity`, and functions). A request that fails gets error `-32001`; a notification that fails is dropped and logged.
 2. Path segments MUST NOT be `__proto__`, `constructor` or `prototype` (after JSON pointer unescaping); the host answers `-32602` on `data/*` requests and lists such paths in `deniedPaths` on `app/initialize`.
-3. A session MAY hold at most 256 active subscribed paths (`data/subscribe` and `app/initialize`). Exceeding this limit fails with error `-32001`.
-4. Host-to-app messages have no size limit, since the host trusts its own data model.
-5. `ui/resize` heights are clamped by `FrameSizing`; `ui/log` and `ui/error` are each independently rate limited to 50 messages per second per frame, and the host drops the rest.
-6. Receivers MUST ignore unknown fields in `params` and `result` objects.
+3. A session MUST NOT hold more than 256 active subscribed paths (`data/subscribe` and `app/initialize`); exceeding this limit MUST fail with error `-32001`.
+4. A session MUST NOT have more than 32 concurrent in-flight `function/call` requests (and hosts MAY additionally rate-limit them per frame); exceeding this limit MUST fail with error `-32016`.
+5. Host-to-app messages have no size limit, since the host trusts its own data model.
+6. `ui/resize` heights are clamped by `FrameSizing`; `ui/log` and `ui/error` are each independently rate limited to 50 messages per second per frame, and the host drops the rest.
+7. Receivers MUST ignore unknown fields in `params` and `result` objects.
 
 ## 9. Modules available to the app
 
@@ -247,3 +248,5 @@ Runtimes are served under a versioned directory whose files have content hashes 
 
 1. **Page-wide user activation:** `navigator.userActivation.isActive` applies to the whole host page rather than to one embedded frame. A click or key press anywhere in the host page or in another frame temporarily activates `action/dispatch` for every embedded app on that page. Hosts MUST therefore treat the default-deny `actions` allowlist (section 4) and the per-frame rate limit (section 3.7) as the primary authorization boundary, and transient user activation as defense-in-depth against unattended background dispatches.
 2. **Advisory proxy-ready and render telemetry:** Because the outer proxy forwards messages from the untrusted inner frame, an app can post a forged `a2ui_sandbox_proxy_ready` envelope or fabricated `ui/rendered` timings. Hosts MUST treat `ready` and `rendered` events as advisory observability telemetry and MUST NOT use them for security decisions. Resetting the bridge session on `a2ui_sandbox_proxy_ready` only tears down that frame's own subscriptions and pending requests, so spoofing it cannot escalate privileges.
+3. **`function/call` resource and backend budget protection:** Unimplemented or schema-only catalog functions route to remote `callAgentFunction` RPCs with 30-second default timeouts, so unbounded calls from a buggy render loop or hostile frame can exhaust host resources or backend agent budgets. Hosts MUST enforce the default-deny `functions` allowlist (section 4) and the per-session in-flight concurrency cap (section 8), and MAY apply additional per-frame rate limits.
+4. **Untrusted `ui/error` text forwarded to the agent:** `AgentErrorReporter` forwards inner-frame `ui/error` messages (section 7.1) into the renderer-to-agent error channel, where untrusted data rendered by the app or crafted error strings can reach an LLM. Agents and hosts MUST treat `APP_ERROR` `message` text as untrusted diagnostic data rather than instructions, relying on the 1000-character truncation, once-per-document cap, and 3-per-minute rate limit as defense-in-depth.

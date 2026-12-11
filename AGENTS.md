@@ -10,6 +10,8 @@ Each top-level folder is a separate area or project:
    - `samples/typescript-starter/`: the TypeScript starter project. Read its own
      `AGENTS.md` before working in it.
    - `samples/flutter-starter/`: the Flutter starter project.
+4. `packages/`: reusable libraries and workspaces:
+   - `packages/embedded-web-apps/`: libraries for running embedded agent-generated web apps (`README.md`).
 
 ## The A2UI submodule
 

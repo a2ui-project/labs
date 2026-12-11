@@ -42,7 +42,7 @@ describe('watchContentHeight', () => {
     expect(onHeight).not.toHaveBeenCalled();
   });
 
-  it('coalesces observations per frame, includes margins plus 4px buffer, and deduplicates', () => {
+  it('coalesces observations per frame, rounds margins and subpixel rect height, and deduplicates', () => {
     let disconnected = false;
     class FakeResizeObserver {
       static callback: ResizeObserverCallback | undefined;
@@ -85,7 +85,7 @@ describe('watchContentHeight', () => {
       rafQueue.delete(id);
       cb(0);
     }
-    expect(heights).toEqual([224]);
+    expect(heights).toEqual([220]);
 
     // Same height is not re-reported.
     FakeResizeObserver.callback?.([], {} as ResizeObserver);
@@ -93,10 +93,11 @@ describe('watchContentHeight', () => {
       rafQueue.delete(id);
       cb(16);
     }
-    expect(heights).toEqual([224]);
+    expect(heights).toEqual([220]);
 
-    // 'auto' margins treat as 0 rather than NaN.
+    // 'auto' margins treat as 0 rather than NaN, and fractional rect height rounds up without +4 buffer.
     scrollHeight = 310;
+    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({height: 310.2} as DOMRect);
     element.style.marginTop = 'auto';
     element.style.marginBottom = 'auto';
     FakeResizeObserver.callback?.([], {} as ResizeObserver);
@@ -104,7 +105,7 @@ describe('watchContentHeight', () => {
       rafQueue.delete(id);
       cb(32);
     }
-    expect(heights).toEqual([224, 314]);
+    expect(heights).toEqual([220, 311]);
 
     // Queued RAF is cancelled when stopped before flush.
     scrollHeight = 400;
@@ -114,6 +115,6 @@ describe('watchContentHeight', () => {
     expect(disconnected).toBe(true);
     expect(cancelled).toHaveLength(1);
     expect(rafQueue.size).toBe(0);
-    expect(heights).toEqual([224, 314]);
+    expect(heights).toEqual([220, 311]);
   });
 });

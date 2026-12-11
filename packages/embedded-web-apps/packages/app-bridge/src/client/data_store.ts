@@ -49,6 +49,24 @@ function describeKind(value: unknown): string {
   return name ? `a ${name}` : 'an object that is not plain';
 }
 
+function visitNonJsonArray(
+  items: readonly unknown[],
+  pointer: string,
+  ancestors: Set<object>,
+): string | undefined {
+  for (let index = 0; index < items.length; index++) {
+    const childPointer = `${pointer}/${index}`;
+    if (!Object.hasOwn(items, index) || items[index] === undefined) {
+      return `${childPointer} is undefined`;
+    }
+    const found = visitNonJson(items[index], childPointer, ancestors);
+    if (found) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
 function visitNonJsonChildren(
   item: object,
   pointer: string,
@@ -60,18 +78,21 @@ function visitNonJsonChildren(
     return `${pointer || 'the value'} is ${describeKind(item)}`;
   }
   ancestors.add(item);
-  const entries = isArray
-    ? (item as unknown[]).map((child, index) => [String(index), child] as const)
-    : Object.entries(item);
-  for (const [key, child] of entries) {
-    const childPointer = `${pointer}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
-    const found = visitNonJson(child, childPointer, ancestors);
-    if (found) {
-      return found;
+  try {
+    if (isArray) {
+      return visitNonJsonArray(item as unknown[], pointer, ancestors);
     }
+    for (const [key, child] of Object.entries(item)) {
+      const childPointer = `${pointer}/${key.replace(/~/g, '~0').replace(/\//g, '~1')}`;
+      const found = visitNonJson(child, childPointer, ancestors);
+      if (found) {
+        return found;
+      }
+    }
+    return undefined;
+  } finally {
+    ancestors.delete(item);
   }
-  ancestors.delete(item);
-  return undefined;
 }
 
 function visitNonJson(item: unknown, pointer: string, ancestors: Set<object>): string | undefined {
@@ -192,6 +213,9 @@ export class DataStore {
     this.ensureHostSubscription(path);
     return () => {
       set.delete(listener);
+      if (set.size === 0 && this.listeners.get(path) === set) {
+        this.listeners.delete(path);
+      }
     };
   }
 
