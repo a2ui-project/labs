@@ -238,8 +238,9 @@ describe('VoiceController', () => {
     const floatFrame = new Float32Array(480).fill(0.25);
     workletPort.onmessage?.({data: floatFrame} as MessageEvent);
     expect(ws.sent).toHaveLength(1);
-    expect(ws.sent[0]).toBeInstanceOf(ArrayBuffer);
-    expect((ws.sent[0] as ArrayBuffer).byteLength).toBe(160 * 2);
+    expect(ws.sent[0]).toBeInstanceOf(Int16Array);
+    expect((ws.sent[0] as Int16Array).byteLength).toBe(160 * 2);
+    expect((ws.sent[0] as Int16Array)[0]).toBe(Math.round(0.25 * 0x7fff));
 
     ws.onmessage?.({
       data: JSON.stringify({
@@ -257,6 +258,74 @@ describe('VoiceController', () => {
     expect(sourceDisconnect).toHaveBeenCalledTimes(1);
     expect(workletDisconnect).toHaveBeenCalledTimes(1);
     expect(modes).toEqual(['gemini-live', 'idle']);
+  });
+
+  it('passes through ArrayBuffer and non-Float32 views without copying while downsampling Float32Array', async () => {
+    const workletPort: {onmessage: ((event: MessageEvent) => void) | null} = {
+      onmessage: null,
+    };
+
+    const controller = new VoiceController(
+      {
+        onTranscript: () => {},
+        onModeChange: () => {},
+        onError: () => {},
+      },
+      {
+        geminiLiveAvailable: true,
+        wsUrl: 'ws://127.0.0.1:8010/ws/voice',
+        webSocketCtor: FakeWebSocket,
+        speechRecognitionCtor: null,
+        mediaDevices: {
+          getUserMedia: vi.fn().mockResolvedValue({
+            getTracks: () => [{stop: vi.fn()}],
+          } as unknown as MediaStream),
+        },
+        audioContextCtor: class {
+          readonly sampleRate = 48000;
+          readonly audioWorklet = {addModule: vi.fn().mockResolvedValue(undefined)};
+          createMediaStreamSource() {
+            return {connect: vi.fn(), disconnect: vi.fn()};
+          }
+          close() {
+            return Promise.resolve();
+          }
+        },
+        audioWorkletNodeCtor: class {
+          readonly port = workletPort;
+          disconnect() {}
+        },
+      },
+    );
+
+    await controller.startLive();
+    const ws = FakeWebSocket.instances[0];
+    ws.emitOpen();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const floatFrame = new Float32Array(480).fill(0.5);
+    workletPort.onmessage?.({data: floatFrame} as MessageEvent);
+    expect(ws.sent).toHaveLength(1);
+    expect(ws.sent[0]).toBeInstanceOf(Int16Array);
+    expect((ws.sent[0] as Int16Array).length).toBe(160);
+    expect((ws.sent[0] as Int16Array)[0]).toBe(Math.round(0.5 * 0x7fff));
+
+    const pcmView = new Int16Array([10, 20, 30, 40]).subarray(1, 3);
+    workletPort.onmessage?.({data: pcmView} as MessageEvent);
+    expect(ws.sent).toHaveLength(2);
+    expect(ws.sent[1]).toBe(pcmView);
+
+    const rawBuffer = new Int16Array([50, 60]).buffer;
+    workletPort.onmessage?.({data: rawBuffer} as MessageEvent);
+    expect(ws.sent).toHaveLength(3);
+    expect(ws.sent[2]).toBe(rawBuffer);
+
+    workletPort.onmessage?.({data: new Int16Array(0)} as MessageEvent);
+    workletPort.onmessage?.({data: {unexpected: true}} as MessageEvent);
+    expect(ws.sent).toHaveLength(3);
+
+    controller.stop();
   });
 
   it('reports an error and returns to idle on 1008 when Web Speech is unavailable', async () => {

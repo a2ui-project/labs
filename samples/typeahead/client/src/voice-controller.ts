@@ -213,16 +213,18 @@ function combineSpeechResults(results: SpeechRecognitionResultListLike): {
   };
 }
 
-function encodeWorkletPayload(data: unknown, inputSampleRate: number): ArrayBuffer | null {
+function encodeWorkletPayload(
+  data: unknown,
+  inputSampleRate: number,
+): ArrayBuffer | ArrayBufferView | null {
   if (data instanceof ArrayBuffer) {
     return data;
   }
   if (data instanceof Float32Array) {
-    const pcm = downsampleToPcm16(data, inputSampleRate, TARGET_PCM_SAMPLE_RATE);
-    return pcm.buffer as ArrayBuffer;
+    return downsampleToPcm16(data, inputSampleRate, TARGET_PCM_SAMPLE_RATE);
   }
   if (ArrayBuffer.isView(data)) {
-    return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+    return data;
   }
   return null;
 }
