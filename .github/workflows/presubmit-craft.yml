@@ -13,11 +13,11 @@
 # limitations under the License.
 
 # Checks Craft (craft/): validates its blueprints and conformance suites,
-# analyzes its Dart packages and examples, compiles the engine and the
-# building blocks for the web (dart2js and dart2wasm) and runs the engine
-# tests compiled to JavaScript, checks that the Dart conformance harness runs
-# every case, with A2UI's conformance scripts, and times expansions
-# (craft-performance).
+# analyzes its Dart packages, examples and Craft Studio, compiles the engine
+# and the building blocks for the web (dart2js and dart2wasm) and runs the
+# engine tests compiled to JavaScript, checks that the Dart conformance
+# harness runs every case, with A2UI's conformance scripts, and times
+# expansions (craft-performance).
 # The tests themselves run on the VM in presubmit-test.yml.
 name: Presubmit Craft
 
@@ -47,9 +47,9 @@ jobs:
       - name: Validate the blueprints
         run: python3 craft/blueprints/validate.py
       - uses: ./third_party/a2ui/.github/actions/setup-dart
-      - name: Analyze the packages and examples
+      - name: Analyze the packages, examples and Craft Studio
         run: |
-          for package in craft/packages/*/ craft/examples/*/; do
+          for package in craft/packages/*/ craft/examples/*/ craft/studio/; do
             echo "::group::$package"
             (cd "$package" && flutter pub get && dart analyze --fatal-infos)
             echo "::endgroup::"
