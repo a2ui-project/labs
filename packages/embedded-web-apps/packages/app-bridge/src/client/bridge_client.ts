@@ -19,28 +19,18 @@
  * `postMessage` to the host, through the sandbox proxy (see `docs/bridge_protocol.md`).
  */
 
-/** Version of the bridge protocol this client speaks. */
-export const BRIDGE_PROTOCOL_VERSION = '1';
+import {
+  APP_INITIALIZE_METHOD,
+  AppBridgeErrorCode,
+  BRIDGE_PROTOCOL_VERSION,
+} from '../shared/protocol.js';
 
-/** JSON-RPC method name for the initial bridge handshake (section 3.1). */
-export const APP_INITIALIZE_METHOD = 'app/initialize';
+export {APP_INITIALIZE_METHOD, BRIDGE_PROTOCOL_VERSION};
 
 /** Error codes of the bridge protocol (section 7). */
 export const BridgeErrorCode = {
-  InvalidRequest: -32600,
-  MethodNotFound: -32601,
-  InvalidParams: -32602,
-  InternalError: -32603,
-  PayloadRejected: -32001,
-  NotInitialized: -32002,
-  FunctionFailed: -32010,
-  PathNotAllowed: -32011,
-  FunctionNotAllowed: -32012,
+  ...AppBridgeErrorCode,
   Timeout: -32013,
-  ActionFailed: -32014,
-  ActionNeedsUserGesture: -32015,
-  TooManyRequests: -32016,
-  ActionNotAllowed: -32017,
 } as const;
 
 /** A failed request: the message of the error response, with its code. */
@@ -57,6 +47,9 @@ export class BridgeError extends Error {
 
 /** Default timeout of a request, in milliseconds (section 6). */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+
+/** Default timeout of `function/call` requests, in milliseconds (section 6). */
+export const DEFAULT_FUNCTION_CALL_TIMEOUT_MS = 30_000;
 
 /** The window the app posts to, and the one whose messages it accepts. */
 export interface BridgePeer {
@@ -112,7 +105,9 @@ export class BridgeClient {
   request<R = Record<string, unknown>>(
     method: string,
     params: Record<string, unknown>,
-    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    timeoutMs = method === 'function/call'
+      ? DEFAULT_FUNCTION_CALL_TIMEOUT_MS
+      : DEFAULT_REQUEST_TIMEOUT_MS,
   ): Promise<R> {
     if (this.disposed) {
       return Promise.reject(
@@ -131,7 +126,13 @@ export class BridgeClient {
         );
       }, timeoutMs);
       this.pending.set(id, {resolve: value => resolve(value as R), reject, timer});
-      this.post({jsonrpc: '2.0', id, method, params});
+      try {
+        this.post({jsonrpc: '2.0', id, method, params});
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(error);
+      }
     });
   }
 
@@ -155,6 +156,7 @@ export class BridgeClient {
     }
     this.disposed = true;
     this.events.removeEventListener('message', this.listener);
+    this.handlers.clear();
     for (const [id, request] of this.pending) {
       clearTimeout(request.timer);
       request.reject(new BridgeError('The bridge was closed.', BridgeErrorCode.InternalError));
@@ -164,12 +166,18 @@ export class BridgeClient {
 
   private post(message: Record<string, unknown>): void {
     this.onTraffic?.({direction: 'out', message});
+    if (this.disposed) {
+      return;
+    }
     // The frame's own origin is opaque, and the proxy relays by window identity, so "*" is the
     // only target origin that reaches it.
     this.peer.postMessage(message, '*');
   }
 
   private handleMessage(event: MessageEvent): void {
+    if (this.disposed) {
+      return;
+    }
     if (event.source !== (this.peer as unknown)) {
       return;
     }
@@ -178,23 +186,34 @@ export class BridgeClient {
       return;
     }
     this.onTraffic?.({direction: 'in', message: data});
-    if (typeof data['method'] === 'string') {
-      if (data['id'] !== undefined) {
-        // The host never sends requests in version 1 of the protocol.
-        this.post({
-          jsonrpc: '2.0',
-          id: data['id'],
-          error: {
-            code: BridgeErrorCode.MethodNotFound,
-            message: `Unknown method ${data['method']}`,
-          },
-        });
-        return;
-      }
-      const handler = this.handlers.get(data['method']);
-      handler?.(isRecord(data['params']) ? data['params'] : {});
+    if (this.disposed) {
       return;
     }
+    if (typeof data['method'] === 'string') {
+      this.handleIncomingMethod(data, data['method']);
+      return;
+    }
+    this.handleResponse(data);
+  }
+
+  private handleIncomingMethod(data: Record<string, unknown>, method: string): void {
+    if (data['id'] !== undefined) {
+      // The host never sends requests in version 1 of the protocol.
+      this.post({
+        jsonrpc: '2.0',
+        id: data['id'],
+        error: {
+          code: BridgeErrorCode.MethodNotFound,
+          message: `Unknown method ${method}`,
+        },
+      });
+      return;
+    }
+    const handler = this.handlers.get(method);
+    handler?.(isRecord(data['params']) ? data['params'] : {});
+  }
+
+  private handleResponse(data: Record<string, unknown>): void {
     const id = data['id'];
     if (typeof id !== 'number') {
       return;

@@ -223,7 +223,7 @@ export async function start(options: StartOptions = {}): Promise<void> {
   client.onNotification('theme/changed', params => {
     // Fonts first: charts re-embed on the theme change and wait for them.
     void loadFontFaces(params['fontFaces'], doc.fonts);
-    applyTheme(params as ThemeTokens, doc.documentElement);
+    applyTheme(params as Partial<ThemeTokens>, doc.documentElement);
   });
   // The fonts load while the source is transpiled and imported; the first render waits for them.
   const fontsLoaded = loadFontFaces(init.theme?.fontFaces, doc.fonts);

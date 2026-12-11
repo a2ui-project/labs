@@ -15,8 +15,11 @@ import {configureEmbeddedWebApp, embeddedWebAppCatalog} from '@a2ui-labs/embedde
 import {MessageProcessor, basicCatalog} from '@a2ui/web_core/v1_0';
 
 // Optional: customize runtime/sandbox URLs, inlining, theme variables, or fonts.
+// By default, relative runtimeBaseUrl assets are inlined as data: URLs so opaque-origin frames
+// work without CORS headers or cookies; set inlineDataUrls: false only when runtime assets are
+// served publicly with `Access-Control-Allow-Origin: *`.
 configureEmbeddedWebApp({
-  inlineDataUrls: false,
+  themeVariables: ['--brand-accent'],
 });
 
 const processor = new MessageProcessor([basicCatalog, embeddedWebAppCatalog]);
@@ -24,7 +27,7 @@ const processor = new MessageProcessor([basicCatalog, embeddedWebAppCatalog]);
 
 ### Customizing a runtime catalog
 
-`catalogId` defaults to `EMBEDDED_WEB_APP_CATALOG_ID` and can be overridden when hosting multiple independent runtimes:
+`catalogId` defaults to `EMBEDDED_WEB_APP_CATALOG_ID` and can be overridden when hosting multiple independent runtimes. Note that `runtimeBaseUrl` here is a fallback: setting `runtimeBaseUrl` or `manifest` globally in `configureEmbeddedWebApp` overrides all catalogs, so leave those global fields unset when hosting multiple runtimes.
 
 ```ts
 import {createEmbeddedWebAppCatalog} from '@a2ui-labs/embedded-web-app';
@@ -49,7 +52,7 @@ export const customAppCatalog = createEmbeddedWebAppCatalog({
 Run from `packages/embedded-web-apps/`:
 
 ```bash
-yarn workspace @a2ui-labs/embedded-web-app run build
+yarn build
 yarn workspace @a2ui-labs/embedded-web-app run test
 yarn workspace @a2ui-labs/embedded-web-app run lint
 ```

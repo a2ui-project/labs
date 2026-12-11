@@ -1,0 +1,9 @@
+# The platform folders other than web/ are made by `flutter create` (see
+# README.md), so they match the Flutter version that builds the example.
+/android/
+/ios/
+/linux/
+/macos/
+/windows/
+/.metadata
+*.iml

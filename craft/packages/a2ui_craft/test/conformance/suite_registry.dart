@@ -16,4 +16,13 @@
 /// runs it.
 const Map<String, String> craftSuites = <String, String>{
   'craft/craft_text_format.yaml': 'text_format_test.dart',
+  'craft/craft_libraries_and_names.yaml': 'libraries_and_names_test.dart',
+  'craft/craft_binary_format.yaml': 'binary_format_test.dart',
+  'craft/craft_language_extensions.yaml': 'language_extensions_test.dart',
+  'craft/craft_functions.yaml': 'functions_test.dart',
+  'craft/craft_template_registry.yaml': 'template_registry_test.dart',
+  'craft/craft_runtime.yaml': 'runtime_test.dart',
+  'craft/craft_a2ui_integration.yaml': 'a2ui_integration_test.dart',
+  'craft/craft_media_context.yaml': 'media_context_test.dart',
+  'craft/craft_limits.yaml': 'limits_test.dart',
 };

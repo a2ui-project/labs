@@ -22,7 +22,7 @@ import {
   type AppBridgeEvent,
   type AppError,
 } from '@a2ui-labs/app-bridge/host';
-import {A2uiSandboxMessageType, resolveSandboxUrl} from '@a2ui/sandbox';
+import {A2uiSandboxMessageType, resolveSandboxUrl, type SandboxResource} from '@a2ui/sandbox';
 import {
   Catalog,
   ComponentContext,
@@ -702,17 +702,29 @@ describe('EmbeddedWebAppElement', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     resetEmbeddedWebAppConfig();
     configureEmbeddedWebApp({
-      runtimeBaseUrl: 'https://slow-old.example/rt/v1/',
+      runtimeBaseUrl: 'https://slow-old-ok.example/rt/v1/',
       inlineDataUrls: false,
     });
-    let resolveOld!: (response: Response) => void;
+    let resolveOldOk!: (response: Response) => void;
+    let resolveOldFail!: (response: Response) => void;
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
-      if (String(input).startsWith('https://slow-old.example/')) {
+      const url = String(input);
+      if (url.startsWith('https://slow-old-ok.example/')) {
         return new Promise<Response>(resolve => {
-          resolveOld = resolve;
+          resolveOldOk = resolve;
+        });
+      }
+      if (url.startsWith('https://slow-old-fail.example/')) {
+        return new Promise<Response>(resolve => {
+          resolveOldFail = resolve;
         });
       }
       return new Response(JSON.stringify(MANIFEST));
+    });
+
+    const errorEvents: AppError[] = [];
+    container.addEventListener(EMBEDDED_WEB_APP_ERROR_EVENT, event => {
+      errorEvents.push((event as CustomEvent<AppError>).detail);
     });
 
     setComponentProps({source: 'export default function App() {}'});
@@ -723,7 +735,16 @@ describe('EmbeddedWebAppElement', () => {
     const element = container.querySelector(A2uiEmbeddedWebApp.tagName) as EmbeddedWebAppElement;
     await element.updateComplete;
 
-    // Disconnect while old load is pending, reconfigure, and reconnect.
+    // Disconnect while first load is pending, start a second slow load that will fail, then
+    // disconnect again, reconfigure to the fast runtime, and reconnect.
+    element.remove();
+    configureEmbeddedWebApp({
+      runtimeBaseUrl: 'https://slow-old-fail.example/rt/v1/',
+      inlineDataUrls: false,
+    });
+    container.appendChild(element);
+    await element.updateComplete;
+
     element.remove();
     configureEmbeddedWebApp({
       runtimeBaseUrl: 'https://new-fast.example/rt/v1/',
@@ -733,8 +754,10 @@ describe('EmbeddedWebAppElement', () => {
     await flushMicrotasks();
     await element.updateComplete;
 
-    // Resolving the old request late must not overwrite the new runtime.
-    resolveOld(new Response('gone', {status: 500}));
+    // Resolving a stale valid response must not overwrite the new runtime, and rejecting another
+    // stale load must not dispatch a load error on the reconnected element.
+    resolveOldOk(new Response(JSON.stringify(MANIFEST)));
+    resolveOldFail(new Response('gone', {status: 500}));
     await flushMicrotasks();
     await element.updateComplete;
 
@@ -747,7 +770,125 @@ describe('EmbeddedWebAppElement', () => {
     );
     expect(resourceMsg).toBeDefined();
     expect(resourceMsg!['csp']).toEqual({resourceDomains: ['https://new-fast.example']});
+    expect(errorEvents).toEqual([]);
     expect(fetchSpy).toHaveBeenCalledWith('https://new-fast.example/rt/v1/manifest.json');
+  });
+
+  it('skips runtime loading and session startup when a pending update flushes after disconnect', async () => {
+    const messageListeners = new Set<EventListenerOrEventListenerObject>();
+    const origAdd = window.addEventListener.bind(window);
+    const origRemove = window.removeEventListener.bind(window);
+    vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'message' && listener) {
+        messageListeners.add(listener);
+      }
+      origAdd(type, listener, options);
+    });
+    vi.spyOn(window, 'removeEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'message' && listener) {
+        messageListeners.delete(listener);
+      }
+      origRemove(type, listener, options);
+    });
+
+    resetEmbeddedWebAppConfig();
+    configureEmbeddedWebApp({
+      runtimeBaseUrl: 'https://old.example/rt/v1/',
+      inlineDataUrls: false,
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify(MANIFEST)));
+
+    const {element} = await mountApp({source: 'export default function App() {}'});
+    expect(messageListeners.size).toBeGreaterThan(0);
+
+    // Queue an update, detach before Lit flushes updated(), and clear the runtime cache via
+    // reconfigure so a detached ensureRuntimeLoaded() call would visibly issue a fetch.
+    fetchSpy.mockClear();
+    setComponentProps({source: 'export default function AppV2() {}'});
+    expect(element.isUpdatePending).toBe(true);
+    element.remove();
+    configureEmbeddedWebApp({
+      runtimeBaseUrl: 'https://detached.example/rt/v1/',
+      inlineDataUrls: false,
+    });
+    await flushMicrotasks();
+    await element.updateComplete;
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(messageListeners.size).toBe(0);
+
+    // Reconnecting after another reconfigure fetches the newly configured runtime instead of
+    // reusing state populated while detached.
+    configureEmbeddedWebApp({
+      runtimeBaseUrl: 'https://reconnected.example/rt/v1/',
+      inlineDataUrls: false,
+    });
+    container.appendChild(element);
+    await flushMicrotasks();
+    await element.updateComplete;
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith('https://reconnected.example/rt/v1/manifest.json');
+  });
+
+  it('caches resolveResource across non-document prop updates and clears the cache on disconnect', async () => {
+    const {element, frame, postMessage} = await mountApp({
+      source: 'export default function App() {}',
+      height: 300,
+      dataPaths: ['/counter'],
+    });
+    const readResource = () =>
+      (element as unknown as {resolveResource(): SandboxResource | null}).resolveResource();
+
+    const firstResource = readResource();
+    expect(firstResource).not.toBeNull();
+    announceProxyReady(frame);
+    postMessage.mockClear();
+
+    // Changing non-document props reuses the exact cached SandboxResource reference.
+    setComponentProps({
+      source: 'export default function App() {}',
+      height: 450,
+      dataPaths: ['/counter', '/secret'],
+      functions: ['doubleValue'],
+      actions: ['save'],
+    });
+    await element.updateComplete;
+    expect(readResource()).toBe(firstResource);
+    expect(
+      postedMessages(postMessage).filter(
+        message => message['type'] === A2uiSandboxMessageType.SandboxResourceReady,
+      ),
+    ).toEqual([]);
+
+    // Changing a document prop (title, compiled, or source) invalidates the cache.
+    setComponentProps({
+      source: 'export default function App() {}',
+      title: 'Updated Chart',
+      height: 450,
+    });
+    await element.updateComplete;
+    const updatedResource = readResource();
+    expect(updatedResource).not.toBeNull();
+    expect(updatedResource).not.toBe(firstResource);
+    const doc = new DOMParser().parseFromString(updatedResource!.html!, 'text/html');
+    expect(JSON.parse(doc.getElementById(APP_CONFIG_ELEMENT_ID)!.textContent!)).toEqual({
+      source: 'export default function App() {}',
+      title: 'Updated Chart',
+    });
+
+    // Disconnecting drops the cached resource; reconnecting builds a fresh resource object.
+    element.remove();
+    expect(readResource()).toBeNull();
+    container.appendChild(element);
+    await flushMicrotasks();
+    await element.updateComplete;
+    const reconnectedResource = readResource();
+    expect(reconnectedResource).not.toBeNull();
+    expect(reconnectedResource).not.toBe(updatedResource);
+    expect(reconnectedResource).toEqual(updatedResource);
   });
 
   it('recovers after a synchronous fetch throw on initial connect', async () => {
@@ -814,15 +955,25 @@ describe('EmbeddedWebAppElement', () => {
       catalogId: defaultTagCatalogId,
       runtimeBaseUrl: '/a2ui-sandbox/default-tag-runtime/v1/',
     });
+    // A third custom catalog rendered via legacy ComponentContext (useNodeLayer: false).
+    const legacyCatalogId = 'https://example.com/legacy_custom_runtime/v1/catalog.json';
+    const legacyCatalog = createEmbeddedWebAppCatalog({
+      catalogId: legacyCatalogId,
+      componentName: 'LegacyCustomApp',
+      runtimeBaseUrl: '/a2ui-sandbox/legacy-custom-runtime/v1/',
+      errorCode: 'LEGACY_CUSTOM_ERROR',
+      componentLabel: 'LegacyCustomApp',
+    });
 
     processor.model.dispose();
-    processor = new MessageProcessor([customCatalog, defaultTagCatalog]);
+    processor = new MessageProcessor([customCatalog, defaultTagCatalog, legacyCatalog]);
     processor.processMessages([
       {version: '1.0', createSurface: {surfaceId: 'custom-surface', catalogId: customCatalogId}},
       {
         version: '1.0',
         createSurface: {surfaceId: 'default-tag-surface', catalogId: defaultTagCatalogId},
       },
+      {version: '1.0', createSurface: {surfaceId: 'legacy-surface', catalogId: legacyCatalogId}},
     ]);
     const customSurface = processor.model.getSurface('custom-surface')!;
     const surfaceErrors: Array<Record<string, unknown>> = [];
@@ -877,6 +1028,47 @@ describe('EmbeddedWebAppElement', () => {
     );
     expect(fetchSpy).toHaveBeenCalledWith(
       'http://localhost/a2ui-sandbox/default-tag-runtime/v1/manifest.json',
+    );
+
+    // Render third custom catalog via legacy ComponentContext (useNodeLayer: false) to exercise
+    // resolveCatalogApi()'s context.componentModel lookup path.
+    render(null, container);
+    const legacySurface = processor.model.getSurface('legacy-surface')!;
+    const legacyErrors: Array<Record<string, unknown>> = [];
+    legacySurface.onError.subscribe(error => {
+      legacyErrors.push(error);
+    });
+    const {element: legacyElement, frame: legacyFrame} = await mountApp(
+      {source: 'export default function App() {}'},
+      {
+        catalog: legacyCatalog,
+        componentName: 'LegacyCustomApp',
+        tagName: 'a2ui-legacy-custom-app',
+        targetSurface: legacySurface,
+        useNodeLayer: false,
+      },
+    );
+    expect(legacyElement.node).toBeUndefined();
+    expect(legacyElement.context).toBeDefined();
+    expect((legacyElement as unknown as {api?: unknown}).api).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://localhost/a2ui-sandbox/legacy-custom-runtime/v1/manifest.json',
+    );
+    announceProxyReady(legacyFrame);
+    fromFrame(legacyFrame, {
+      jsonrpc: '2.0',
+      method: 'ui/error',
+      params: {phase: 'render', message: 'legacy boom'},
+    });
+    expect(legacyErrors.length).toBe(1);
+    expect(legacyErrors[0]).toMatchObject({
+      code: 'LEGACY_CUSTOM_ERROR',
+      surfaceId: 'legacy-surface',
+      componentId: COMPONENT_ID,
+      phase: 'render',
+    });
+    expect(String(legacyErrors[0]['message'])).toContain(
+      `The LegacyCustomApp ${COMPONENT_ID} failed`,
     );
   });
 });

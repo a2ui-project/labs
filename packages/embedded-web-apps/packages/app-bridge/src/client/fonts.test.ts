@@ -36,10 +36,17 @@ class FakeFontFace {
   }
 }
 
-function fakeFontSet(): FontFaceSet & {added: unknown[]} {
+function fakeFontSet(): FontFaceSet & {added: unknown[]; deleted: unknown[]} {
   const added: unknown[] = [];
-  return {added, add: (face: unknown) => added.push(face)} as unknown as FontFaceSet & {
+  const deleted: unknown[] = [];
+  return {
+    added,
+    deleted,
+    add: (face: unknown) => added.push(face),
+    delete: (face: unknown) => deleted.push(face),
+  } as unknown as FontFaceSet & {
     added: unknown[];
+    deleted: unknown[];
   };
 }
 
@@ -91,9 +98,38 @@ describe('loadFontFaces', () => {
     expect(settled).toBe(true);
 
     FakeFontFace.loadResult = () => Promise.reject(new Error('bad font'));
-    await loadFontFaces([{family: 'Broken Test', src: 'data:b'}], fakeFontSet());
-    await whenFontsReady();
+    const brokenFonts = fakeFontSet();
+    await loadFontFaces([{family: 'Broken Test', src: 'data:b'}], brokenFonts);
+    await whenFontsReady(brokenFonts);
     expect(warn).toHaveBeenCalledWith('Font "Broken Test" failed to load:', expect.any(Error));
+  });
+
+  it('evicts failed fonts so a later call can retry, and isolates readiness per FontFaceSet', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fonts = fakeFontSet();
+    FakeFontFace.loadResult = () => Promise.reject(new Error('transient'));
+    await loadFontFaces([{family: 'Retry Font', src: 'data:r'}], fonts);
+    expect(fonts.deleted).toHaveLength(1);
+
+    FakeFontFace.loadResult = () => Promise.resolve();
+    await loadFontFaces([{family: 'Retry Font', src: 'data:r'}], fonts);
+    expect(fonts.added).toHaveLength(2);
+
+    const slowFonts = fakeFontSet();
+    const fastFonts = fakeFontSet();
+    let finishSlow!: () => void;
+    FakeFontFace.loadResult = () =>
+      new Promise<void>(resolve => {
+        finishSlow = resolve;
+      });
+    const slowPromise = loadFontFaces([{family: 'Slow', src: 'data:s'}], slowFonts, 5000);
+    FakeFontFace.loadResult = () => Promise.resolve();
+    await expect(
+      loadFontFaces([{family: 'Fast', src: 'data:f'}], fastFonts, 5000),
+    ).resolves.toBeUndefined();
+    await expect(whenFontsReady(fastFonts)).resolves.toBeUndefined();
+    finishSlow();
+    await slowPromise;
   });
 
   it('does nothing without a font set or FontFace', async () => {
