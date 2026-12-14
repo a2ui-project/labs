@@ -302,6 +302,11 @@ export class ReactAppTransformer {
     this.typeErrors = typeErrors;
   }
 
+  /** Whether this transformer was configured with a `compile` callback or compiler instance. */
+  get hasCompiler(): boolean {
+    return this.compileFn !== undefined;
+  }
+
   /** The functions an app may call, once {@link transformCatalogs} has run. */
   get declaredFunctions(): ReadonlySet<string> | undefined {
     return this.declaredFunctionsSet;
@@ -395,9 +400,15 @@ export class ReactAppTransformer {
   /**
    * Returns `component` with missing allowlists filled in from string-literal
    * uses in `source`, or `component` unchanged if nothing can be added.
+   *
+   * When `options.functions` is provided, only function names in that set are
+   * copied into `functions`, matching {@link process}.
    */
-  static fillAllowlists(component: Readonly<Record<string, unknown>>): Record<string, unknown> {
-    const additions = computeAllowlistAdditions(component);
+  static fillAllowlists(
+    component: Readonly<Record<string, unknown>>,
+    options?: {readonly functions?: ReadonlySet<string> | undefined},
+  ): Record<string, unknown> {
+    const additions = computeAllowlistAdditions(component, undefined, options?.functions);
     if (additions === undefined) {
       return component as Record<string, unknown>;
     }

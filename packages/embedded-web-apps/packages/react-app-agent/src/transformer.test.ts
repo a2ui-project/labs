@@ -636,6 +636,46 @@ describe('ReactAppTransformer', () => {
     const filledGenerics = ReactAppTransformer.fillAllowlists(withGenericsAndDefaultBindings);
     expect(filledGenerics['dataPaths']).toEqual(['/vals']);
     expect(filledGenerics['functions']).toEqual(['lookupRate', 'queryItems']);
+
+    // Optional `functions` filter keeps only declared functions, matching `process()`.
+    const withUndeclared = {
+      id: 'a',
+      component: 'EmbeddedWebApp',
+      source: makeSource(
+        "  useData('/n', 0);\n  callFunction('formatCurrency', {});\n  callFunction('undeclaredFn', {});",
+        'useData, callFunction',
+      ),
+    };
+    const filtered = ReactAppTransformer.fillAllowlists(withUndeclared, {
+      functions: new Set(['formatCurrency']),
+    });
+    expect(filtered['dataPaths']).toEqual(['/n']);
+    expect(filtered['functions']).toEqual(['formatCurrency']);
+
+    const onlyUndeclared = {
+      id: 'a',
+      component: 'EmbeddedWebApp',
+      source: makeSource("  callFunction('undeclaredFn', {});", 'callFunction'),
+    };
+    const filteredNone = ReactAppTransformer.fillAllowlists(onlyUndeclared, {
+      functions: new Set(['formatCurrency']),
+    });
+    expect(filteredNone).toBe(onlyUndeclared);
+    expect(Object.hasOwn(filteredNone, 'functions')).toBe(false);
+  });
+
+  it('reports whether a compiler is configured via hasCompiler', () => {
+    expect(new ReactAppTransformer().hasCompiler).toBe(false);
+    expect(
+      new ReactAppTransformer({
+        compile: () => ({ok: true, compiled: 'export default 1;', diagnostics: []}),
+      }).hasCompiler,
+    ).toBe(true);
+    expect(
+      new ReactAppTransformer({
+        compile: {compile: () => ({ok: true, compiled: 'export default 1;', diagnostics: []})},
+      }).hasCompiler,
+    ).toBe(true);
   });
 
   it('fills missing allowlists from literal uses without mutating input messages', () => {
