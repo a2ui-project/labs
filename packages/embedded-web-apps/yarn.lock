@@ -63,6 +63,7 @@ __metadata:
     "@a2ui/web_core": "npm:^0.17.0"
     "@types/node": "npm:^22"
     "@types/react": "npm:^19.2.17"
+    "@types/react-dom": "npm:^19.2.3"
     eslint: "npm:^9.20.0"
     prettier: "npm:3.8.4"
     sucrase: "npm:^3.35.1"

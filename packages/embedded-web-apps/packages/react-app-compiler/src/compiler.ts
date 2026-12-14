@@ -123,8 +123,17 @@ const COMPAT_FILE = resolve(VIRTUAL_DIR, 'compat.d.ts');
 const EMPTY_BINDINGS = 'export {};\n';
 const MAX_TYPE_DIAGNOSTICS = 30;
 
+function defaultCaseSensitive(): boolean {
+  return ts.sys.useCaseSensitiveFileNames;
+}
+
 function resolveFromVirtualRoot(target: string): string {
   return resolve(VIRTUAL_ROOT, target);
+}
+
+function toPathKey(target: string, caseSensitive: boolean = defaultCaseSensitive()): string {
+  const normalized = resolveFromVirtualRoot(target);
+  return caseSensitive ? normalized : normalized.toLowerCase();
 }
 
 let cachedDefaultTypings: string | undefined;
@@ -160,20 +169,30 @@ export interface AllowedDirs {
 }
 
 /** Builds an {@link AllowedDirs} set from directory paths (internal helper for tests too). */
-export function buildAllowedDirs(dirs: Iterable<string>): AllowedDirs {
+export function buildAllowedDirs(
+  dirs: Iterable<string>,
+  caseSensitive: boolean = defaultCaseSensitive(),
+): AllowedDirs {
   const resolved = new Set<string>();
   const real = new Set<string>();
   for (const dir of dirs) {
     const normalized = resolveFromVirtualRoot(dir);
-    resolved.add(normalized);
-    real.add(safeRealpath(normalized) ?? normalized);
+    resolved.add(toPathKey(normalized, caseSensitive));
+    const realPath = safeRealpath(normalized) ?? normalized;
+    real.add(toPathKey(realPath, caseSensitive));
   }
   return {resolved: [...resolved], real: [...real]};
 }
 
-function resolveAllowedDirs(reactTypes: string, settings: ts.CompilerOptions): AllowedDirs {
+function resolveAllowedDirs(
+  reactTypes: string,
+  reactDomTypes: string,
+  settings: ts.CompilerOptions,
+  caseSensitive: boolean,
+): AllowedDirs {
   const dirs = new Set<string>([
     resolve(reactTypes),
+    resolve(reactDomTypes),
     resolve(dirname(ts.getDefaultLibFilePath(settings))),
   ]);
   const reactRequire = createRequire(join(reactTypes, 'package.json'));
@@ -184,30 +203,48 @@ function resolveAllowedDirs(reactTypes: string, settings: ts.CompilerOptions): A
       // Optional peer/transitive type package not present.
     }
   }
-  return buildAllowedDirs(dirs);
+  return buildAllowedDirs(dirs, caseSensitive);
 }
 
 /** Returns whether `target` (resolved against the virtual root) is equal to or inside one of `allowedDirs`. */
-export function isUnderDir(target: string, allowedDirs: readonly string[]): boolean {
-  const normalized = resolveFromVirtualRoot(target);
-  return allowedDirs.some(dir => normalized === dir || normalized.startsWith(withTrailingSep(dir)));
+export function isUnderDir(
+  target: string,
+  allowedDirs: readonly string[],
+  caseSensitive: boolean = defaultCaseSensitive(),
+): boolean {
+  const key = toPathKey(target, caseSensitive);
+  return allowedDirs.some(dir => {
+    const dirKey = toPathKey(dir, caseSensitive);
+    return key === dirKey || key.startsWith(withTrailingSep(dirKey));
+  });
 }
 
 /** Returns whether `target` exists under `allowedDirs.resolved` and its realpath stays under `allowedDirs.real`. */
-export function isAllowedExistingPath(target: string, allowedDirs: AllowedDirs): boolean {
+export function isAllowedExistingPath(
+  target: string,
+  allowedDirs: AllowedDirs,
+  caseSensitive: boolean = defaultCaseSensitive(),
+): boolean {
   const normalized = resolveFromVirtualRoot(target);
-  if (!isUnderDir(normalized, allowedDirs.resolved)) {
+  if (!isUnderDir(normalized, allowedDirs.resolved, caseSensitive)) {
     return false;
   }
   const real = safeRealpath(normalized);
-  return real !== undefined && isUnderDir(real, allowedDirs.real);
+  return real !== undefined && isUnderDir(real, allowedDirs.real, caseSensitive);
 }
 
 /** Returns whether `target` is a strict ancestor of (or equal to) at least one directory in `allowedDirs`. */
-export function isAncestorOfAllowedDir(target: string, allowedDirs: readonly string[]): boolean {
-  const normalized = resolveFromVirtualRoot(target);
-  const prefix = withTrailingSep(normalized);
-  return allowedDirs.some(dir => dir === normalized || dir.startsWith(prefix));
+export function isAncestorOfAllowedDir(
+  target: string,
+  allowedDirs: readonly string[],
+  caseSensitive: boolean = defaultCaseSensitive(),
+): boolean {
+  const key = toPathKey(target, caseSensitive);
+  const prefix = withTrailingSep(key);
+  return allowedDirs.some(dir => {
+    const dirKey = toPathKey(dir, caseSensitive);
+    return dirKey === key || dirKey.startsWith(prefix);
+  });
 }
 
 /**
@@ -247,12 +284,19 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
   /** The `a2ui` module declarations loaded into this compiler instance. */
   readonly typings: string;
 
-  private readonly files: Map<string, {text: string; version: number}>;
+  private readonly files: Map<string, {fileName: string; text: string; version: number}>;
   private readonly service: ts.LanguageService;
+  private readonly caseSensitive: boolean;
   private disposed = false;
 
   constructor(options: ReactAppCompilerOptions = {}) {
+    const caseSensitive = defaultCaseSensitive();
+    this.caseSensitive = caseSensitive;
+    const virtualRootKey = toPathKey(VIRTUAL_ROOT, caseSensitive);
+    const virtualDirKey = toPathKey(VIRTUAL_DIR, caseSensitive);
+
     const reactTypes = dirname(require.resolve('@types/react/package.json'));
+    const reactDomTypes = dirname(require.resolve('@types/react-dom/package.json'));
     const compilerOptions: ts.CompilerOptions = {
       ...TYPE_CHECK_OPTIONS,
       lib: [...TYPE_CHECK_LIBS],
@@ -261,9 +305,16 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
       paths: {
         react: [join(reactTypes, 'index.d.ts')],
         'react/jsx-runtime': [join(reactTypes, 'jsx-runtime.d.ts')],
+        'react-dom': [join(reactDomTypes, 'index.d.ts')],
+        'react-dom/client': [join(reactDomTypes, 'client.d.ts')],
       },
     };
-    const allowedDirs = resolveAllowedDirs(reactTypes, compilerOptions);
+    const allowedDirs = resolveAllowedDirs(
+      reactTypes,
+      reactDomTypes,
+      compilerOptions,
+      caseSensitive,
+    );
     const typingsText =
       options.typings !== undefined
         ? options.typings
@@ -272,28 +323,38 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
           : readDefaultTypings();
     this.typings = typingsText;
 
-    const files = new Map<string, {text: string; version: number}>([
-      [TYPINGS_FILE, {text: typingsText, version: 1}],
-      [COMPAT_FILE, {text: COMPAT_DECLARATIONS, version: 1}],
-      [BINDINGS_FILE, {text: EMPTY_BINDINGS, version: 1}],
-      [APP_FILE, {text: '', version: 0}],
+    const files = new Map<string, {fileName: string; text: string; version: number}>([
+      [
+        toPathKey(TYPINGS_FILE, caseSensitive),
+        {fileName: TYPINGS_FILE, text: typingsText, version: 1},
+      ],
+      [
+        toPathKey(COMPAT_FILE, caseSensitive),
+        {fileName: COMPAT_FILE, text: COMPAT_DECLARATIONS, version: 1},
+      ],
+      [
+        toPathKey(BINDINGS_FILE, caseSensitive),
+        {fileName: BINDINGS_FILE, text: EMPTY_BINDINGS, version: 1},
+      ],
+      [toPathKey(APP_FILE, caseSensitive), {fileName: APP_FILE, text: '', version: 0}],
     ]);
     this.files = files;
 
     const readAllowedFile = (name: string): string | undefined => {
       const normalized = resolveFromVirtualRoot(name);
-      const virtual = files.get(normalized);
+      const virtual = files.get(toPathKey(normalized, caseSensitive));
       if (virtual !== undefined) {
         return virtual.text;
       }
-      return isAllowedExistingPath(normalized, allowedDirs)
+      return isAllowedExistingPath(normalized, allowedDirs, caseSensitive)
         ? ts.sys.readFile(normalized)
         : undefined;
     };
 
     const host: ts.LanguageServiceHost = {
-      getScriptFileNames: () => [...files.keys()],
-      getScriptVersion: name => String(files.get(resolveFromVirtualRoot(name))?.version ?? 0),
+      useCaseSensitiveFileNames: () => caseSensitive,
+      getScriptFileNames: () => [...files.values()].map(entry => entry.fileName),
+      getScriptVersion: name => String(files.get(toPathKey(name, caseSensitive))?.version ?? 0),
       getScriptSnapshot: name => {
         const text = readAllowedFile(name);
         return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
@@ -304,43 +365,48 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
       fileExists: name => {
         const normalized = resolveFromVirtualRoot(name);
         return (
-          files.has(normalized) ||
-          (isAllowedExistingPath(normalized, allowedDirs) && ts.sys.fileExists(normalized))
+          files.has(toPathKey(normalized, caseSensitive)) ||
+          (isAllowedExistingPath(normalized, allowedDirs, caseSensitive) &&
+            ts.sys.fileExists(normalized))
         );
       },
       readFile: readAllowedFile,
       readDirectory: (path, extensions, exclude, include, depth) => {
         const normalized = resolveFromVirtualRoot(path);
-        if (!isAllowedExistingPath(normalized, allowedDirs)) {
+        if (!isAllowedExistingPath(normalized, allowedDirs, caseSensitive)) {
           return [];
         }
         return ts.sys
           .readDirectory(normalized, extensions, exclude, include, depth)
-          .filter(entry => isAllowedExistingPath(entry, allowedDirs));
+          .filter(entry => isAllowedExistingPath(entry, allowedDirs, caseSensitive));
       },
       directoryExists: name => {
         const normalized = resolveFromVirtualRoot(name);
-        if (normalized === VIRTUAL_ROOT || normalized === VIRTUAL_DIR) {
+        const key = toPathKey(normalized, caseSensitive);
+        if (key === virtualRootKey || key === virtualDirKey) {
           return true;
         }
-        if (isUnderDir(normalized, allowedDirs.resolved)) {
+        if (isUnderDir(normalized, allowedDirs.resolved, caseSensitive)) {
           return (
-            isAllowedExistingPath(normalized, allowedDirs) && ts.sys.directoryExists(normalized)
+            isAllowedExistingPath(normalized, allowedDirs, caseSensitive) &&
+            ts.sys.directoryExists(normalized)
           );
         }
         return (
-          isAncestorOfAllowedDir(normalized, allowedDirs.resolved) &&
+          isAncestorOfAllowedDir(normalized, allowedDirs.resolved, caseSensitive) &&
           ts.sys.directoryExists(normalized)
         );
       },
       getDirectories: name => {
         const normalized = resolveFromVirtualRoot(name);
-        if (!isAllowedExistingPath(normalized, allowedDirs)) {
+        if (!isAllowedExistingPath(normalized, allowedDirs, caseSensitive)) {
           return [];
         }
         return ts.sys
           .getDirectories(normalized)
-          .filter(entry => isAllowedExistingPath(join(normalized, entry), allowedDirs));
+          .filter(entry =>
+            isAllowedExistingPath(join(normalized, entry), allowedDirs, caseSensitive),
+          );
       },
     };
     this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
@@ -387,11 +453,16 @@ export class ReactAppCompiler implements ReactAppCompilerLike {
   }
 
   private setFile(name: string, text: string): void {
-    const current = this.files.get(name);
+    const key = toPathKey(name, this.caseSensitive);
+    const current = this.files.get(key);
     if (current !== undefined && current.text === text) {
       return;
     }
-    this.files.set(name, {text, version: (current?.version ?? 0) + 1});
+    this.files.set(key, {
+      fileName: current?.fileName ?? name,
+      text,
+      version: (current?.version ?? 0) + 1,
+    });
   }
 
   private typeCheck(source: string, bindings: string | undefined): CompileDiagnostic[] {

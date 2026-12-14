@@ -232,6 +232,36 @@ describe('ReactAppCompiler', () => {
     expect(result.ok).toBe(true);
   });
 
+  it('type-checks imports from react-dom and react-dom/client', () => {
+    const valid = compiler.compile(
+      'import { createPortal, flushSync } from "react-dom";\n' +
+        'import { createRoot } from "react-dom/client";\n' +
+        'export default function App() {\n' +
+        '  const mount = (el: HTMLElement) => {\n' +
+        '    flushSync(() => { createRoot(el).render(<span />); });\n' +
+        '  };\n' +
+        '  void mount;\n' +
+        '  return createPortal(<p>portal</p>, document.body);\n' +
+        '}\n',
+    );
+
+    expect(valid.diagnostics).toEqual([]);
+    expect(valid.ok).toBe(true);
+    expect(valid.compiled).toContain('from "react-dom"');
+    expect(valid.compiled).toContain('from "react-dom/client"');
+
+    // Verify real `@types/react-dom` declarations are checked (wrong container type fails).
+    const badPortal = compiler.compile(
+      'import { createPortal } from "react-dom";\n' +
+        'export default function App() {\n' +
+        '  return createPortal(<p>portal</p>, "not-a-container");\n' +
+        '}\n',
+    );
+    expect(badPortal.ok).toBe(false);
+    expect(badPortal.diagnostics).toHaveLength(1);
+    expect(badPortal.diagnostics[0]).toEqual(expect.objectContaining({phase: 'type', code: 2345}));
+  });
+
   it('accepts interfaces as data model types and rejects Dates and functions', () => {
     const good = compiler.compile(
       'import { setData, useData } from "a2ui";\n' +
@@ -388,6 +418,20 @@ describe('ReactAppCompiler', () => {
     // Relative paths resolve against virtual '/', never process.cwd().
     expect(isUnderDir('package.json', allowed.resolved)).toBe(false);
     expect(isUnderDir(allowedDir, allowed.resolved)).toBe(true);
+
+    // Case-insensitive matching folds path case while case-sensitive matching stays strict.
+    const upperAllowedDir = allowedDir.toUpperCase();
+    const upperLegitFile = legitFile.toUpperCase();
+    const upperRoot = root.toUpperCase();
+    const ciAllowed = buildAllowedDirs([allowedDir], false);
+    expect(isUnderDir(upperLegitFile, ciAllowed.resolved, false)).toBe(true);
+    expect(isUnderDir(upperLegitFile, [allowedDir], false)).toBe(true);
+    expect(isUnderDir(upperLegitFile, allowed.resolved, true)).toBe(false);
+    expect(isAncestorOfAllowedDir(upperRoot, ciAllowed.resolved, false)).toBe(true);
+    expect(isAncestorOfAllowedDir(upperAllowedDir, ciAllowed.resolved, false)).toBe(true);
+    expect(isAncestorOfAllowedDir(upperRoot, allowed.resolved, true)).toBe(false);
+    expect(isAllowedExistingPath(legitFile, ciAllowed, false)).toBe(true);
+    expect(isAllowedExistingPath(escapedFileLink, ciAllowed, false)).toBe(false);
   });
 
   it('reuses the warm language service across compiles', () => {
@@ -461,6 +505,10 @@ describe('ReactAppCompiler', () => {
       vi.doMock('typescript', () => ({
         default: {
           ...actualTs,
+          sys: {
+            ...actualTs.sys,
+            useCaseSensitiveFileNames: false,
+          },
           createLanguageService: (host: ts.LanguageServiceHost) => {
             capturedHost = host;
             return {dispose() {}} as unknown as ts.LanguageService;
@@ -482,6 +530,7 @@ describe('ReactAppCompiler', () => {
       const winCompiler = new WinReactAppCompiler({typings: inlineTypings});
       try {
         expect(capturedHost).toBeDefined();
+        expect(capturedHost!.useCaseSensitiveFileNames?.()).toBe(false);
         expect(capturedHost!.getCurrentDirectory()).toBe('C:\\');
         expect(capturedHost!.getCompilationSettings().baseUrl).toBe('C:\\');
         expect(capturedHost!.getScriptFileNames()).toEqual([
@@ -491,12 +540,17 @@ describe('ReactAppCompiler', () => {
           'C:\\react-app\\App.tsx',
         ]);
         expect(capturedHost!.fileExists?.('C:/react-app/App.tsx')).toBe(true);
+        expect(capturedHost!.fileExists?.('c:/REACT-APP/app.tsx')).toBe(true);
         expect(capturedHost!.fileExists?.('/react-app/App.tsx')).toBe(true);
         expect(capturedHost!.getScriptVersion('C:/react-app/a2ui.d.ts')).toBe('1');
+        expect(capturedHost!.getScriptVersion('c:/REACT-APP/A2UI.D.TS')).toBe('1');
         expect(capturedHost!.readFile?.('C:/react-app/a2ui.d.ts')).toBe(inlineTypings);
+        expect(capturedHost!.readFile?.('c:/react-app/A2UI.d.ts')).toBe(inlineTypings);
         expect(capturedHost!.directoryExists?.('C:/')).toBe(true);
+        expect(capturedHost!.directoryExists?.('c:/')).toBe(true);
         expect(capturedHost!.directoryExists?.('/')).toBe(true);
         expect(capturedHost!.directoryExists?.('C:/react-app')).toBe(true);
+        expect(capturedHost!.directoryExists?.('c:/REACT-APP')).toBe(true);
         expect(capturedHost!.directoryExists?.('/react-app')).toBe(true);
         expect(capturedHost!.directoryExists?.('C:/other')).toBe(false);
       } finally {

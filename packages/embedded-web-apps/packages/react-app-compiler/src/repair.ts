@@ -25,7 +25,6 @@
 
 import {
   ALLOWED_MODULES,
-  EMBEDDED_WEB_APP_CATALOG_ID,
   EMBEDDED_WEB_APP_COMPONENT,
   ReactAppTransformer,
   checkReactApp,
@@ -48,7 +47,7 @@ const COMPONENT_ENVELOPES: readonly ReactAppComponentEnvelope[] = [
 ];
 
 const FENCE_RE =
-  /(?<fence>`{3,})(?:tsx|ts|typescript|jsx|js|javascript)?[ \t]*\r?\n([\s\S]*?)\k<fence>/;
+  /(?<fence>`{3,})(?:tsx|ts|typescript|jsx|js|javascript)?[ \t]*\r?\n([\s\S]*?)(?<!`)\k<fence>(?!`)/;
 const RAW_STRING_RE = /r"""([\s\S]*?)"""/;
 const LICENSE_HEADER_RE = /^\s*\/\*(?:(?!\*\/)[\s\S])*?Copyright(?:(?!\*\/)[\s\S])*?\*\/\s*/;
 
@@ -351,7 +350,7 @@ function checkCandidate(
     Object.entries(sourceComponent).filter(([key]) => key !== 'compiled'),
   );
   base['source'] = candidate;
-  const filled = ReactAppTransformer.fillAllowlists(base);
+  const filled = ReactAppTransformer.fillAllowlists(base, {functions});
   return checkReactApp(filled, {functions}).map(diagnostic => diagnostic.message);
 }
 
@@ -453,7 +452,9 @@ export async function repairReactApp(
     let ok = false;
 
     if (candidate === null) {
-      currentProblems = ['The reply had no code block. Reply with one ```tsx block.'];
+      const missingBlock = 'The reply had no code block. Reply with one ```tsx block.';
+      currentProblems =
+        currentProblems[0] === missingBlock ? currentProblems : [missingBlock, ...currentProblems];
     } else {
       const structuralProblems = checkCandidate(candidate, component, declaredFunctions, title);
       const compileStarted = performance.now();
@@ -524,68 +525,6 @@ function slotKey(
   return `${messageIndex}:${envelope}:${componentIndex}`;
 }
 
-function hasCompilableOwnedReactApp(
-  messages: readonly AgentToRendererMessage[],
-  surfaceCatalogs: ReactAppTransformOptions['surfaceCatalogs'],
-): boolean {
-  const knownSurfaces = new Map<string, string | null>(
-    surfaceCatalogs === undefined
-      ? []
-      : surfaceCatalogs instanceof Map
-        ? surfaceCatalogs
-        : Object.entries(surfaceCatalogs),
-  );
-  for (const raw of messages) {
-    const msg = raw as unknown as Record<string, unknown>;
-    const deleted = msg['deleteSurface'];
-    if (isRecord(deleted) && typeof deleted['surfaceId'] === 'string') {
-      knownSurfaces.delete(deleted['surfaceId']);
-    }
-    const created = msg['createSurface'];
-    if (isRecord(created) && typeof created['surfaceId'] === 'string') {
-      const catalogId = typeof created['catalogId'] === 'string' ? created['catalogId'] : null;
-      knownSurfaces.set(created['surfaceId'], catalogId);
-    }
-    for (const envelope of COMPONENT_ENVELOPES) {
-      const body = msg[envelope];
-      if (!isRecord(body)) {
-        continue;
-      }
-      const surfaceId = typeof body['surfaceId'] === 'string' ? body['surfaceId'] : undefined;
-      const components = body['components'];
-      if (!Array.isArray(components)) {
-        continue;
-      }
-      for (const component of components) {
-        if (!isRecord(component) || component['component'] !== EMBEDDED_WEB_APP_COMPONENT) {
-          continue;
-        }
-        const source = component['source'];
-        if (typeof source !== 'string' || !source.trim()) {
-          continue;
-        }
-        const rawCatalogId = component['@catalogId'] ?? component['catalogId'];
-        if (rawCatalogId !== undefined && rawCatalogId !== null) {
-          if (rawCatalogId === EMBEDDED_WEB_APP_CATALOG_ID) {
-            return true;
-          }
-          continue;
-        }
-        if (surfaceId === undefined) {
-          return true;
-        }
-        if (knownSurfaces.has(surfaceId)) {
-          const surfaceCatalog = knownSurfaces.get(surfaceId);
-          if (surfaceCatalog === null || surfaceCatalog === EMBEDDED_WEB_APP_CATALOG_ID) {
-            return true;
-          }
-        }
-      }
-    }
-  }
-  return false;
-}
-
 /**
  * Compiles all React `EmbeddedWebApp` components in `messages` and repairs every component
  * that fails structural checks, transpilation, or type-checking.
@@ -600,6 +539,10 @@ export async function compileAndRepair(
 ): Promise<CompileAndRepairResult> {
   const maxAttempts = options.maxAttempts ?? 2;
   assertValidMaxAttempts(maxAttempts);
+
+  if (options.transformer !== undefined && !options.transformer.hasCompiler) {
+    throw new Error('compileAndRepair requires a ReactAppTransformer configured with `compile`.');
+  }
 
   if (
     options.transformer !== undefined &&
@@ -622,13 +565,6 @@ export async function compileAndRepair(
     messages,
     options.surfaceCatalogs !== undefined ? {surfaceCatalogs: options.surfaceCatalogs} : undefined,
   );
-  if (
-    options.transformer !== undefined &&
-    processed.compiles.length === 0 &&
-    hasCompilableOwnedReactApp(messages, options.surfaceCatalogs)
-  ) {
-    throw new Error('compileAndRepair requires a ReactAppTransformer configured with `compile`.');
-  }
 
   const failing = processed.compiles.filter(
     item => !item.ok && !item.diagnostics.some(d => d.code === 'compile_unavailable'),
@@ -720,7 +656,9 @@ export async function compileAndRepair(
           source: repair.source,
         };
         delete updated['compiled'];
-        updated = ReactAppTransformer.fillAllowlists(updated);
+        updated = ReactAppTransformer.fillAllowlists(updated, {
+          functions: transformer.declaredFunctions,
+        });
         if (repair.ok && repair.compiled !== null && repair.compiled.length > 0) {
           updated['compiled'] = repair.compiled;
         }

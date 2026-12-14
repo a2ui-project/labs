@@ -190,6 +190,12 @@ describe('repairPrompt, repairSystemInstruction, and extractSource', () => {
     expect(extractSource('Here:\n````tsx\nconst x = ```a```;\nexport default App;\n````')).toBe(
       'const x = ```a```;\nexport default App;\n',
     );
+    // A longer backtick run inside a triple-backtick reply must not close the block early.
+    expect(
+      extractSource(
+        '```tsx\nconst fence = "````";\nexport default function App() { return <p>{fence}</p>; }\n```',
+      ),
+    ).toBe('const fence = "````";\nexport default function App() { return <p>{fence}</p>; }\n');
     expect(extractSource('```ts\r\nexport default function App() { return null; }\r\n```')).toBe(
       'export default function App() { return null; }\n',
     );
@@ -475,6 +481,110 @@ describe('repairReactApp and compileAndRepair', () => {
     expect(syntaxRepair.compiled).toBe(twoErrorsInitial.compiled);
   });
 
+  it('preserves prior diagnostics without duplicating the missing-block instruction across prose-only replies', async () => {
+    const initialProblem = "1:43 TS2304 Cannot find name 'oops'.";
+    const fixedSource = 'export default function App() { return <p>ok</p>; }\n';
+    const replies = [
+      'Just prose on attempt 1.',
+      'Still no block on attempt 2.',
+      `\`\`\`tsx\n${fixedSource}\`\`\``,
+    ];
+    let index = 0;
+    const prompts: string[] = [];
+
+    const result = await repairReactApp(
+      'export default function App() { return <p>{oops}</p>; }\n',
+      [initialProblem],
+      {
+        generate: async (prompt, _sys) => {
+          prompts.push(prompt);
+          return replies[index++];
+        },
+        compiler,
+        maxAttempts: 3,
+      },
+    );
+
+    const missingBlock = 'The reply had no code block. Reply with one ```tsx block.';
+    expect(result.ok).toBe(true);
+    expect(result.attempts).toHaveLength(3);
+    expect(result.attempts[0].problems).toEqual([initialProblem]);
+    expect(result.attempts[1].problems).toEqual([missingBlock, initialProblem]);
+    expect(result.attempts[2].problems).toEqual([missingBlock, initialProblem]);
+    expect(prompts[1]).toContain(missingBlock);
+    expect(prompts[1]).toContain(initialProblem);
+    expect(prompts[2].split(missingBlock)).toHaveLength(2);
+  });
+
+  it('matches processComponent by not duplicating unknown_function or persisting undeclared functions on write-back', async () => {
+    const bindings = reactAppBindings(CATALOGS);
+    const transformer = new ReactAppTransformer({compile: compiler, bindings});
+    transformer.transformCatalogs(CATALOGS);
+
+    const threeErrorsSource =
+      'import { Text } from "a2ui";\n' +
+      'export default function App() { return <Text>{missingOne} {missingTwo} {missingThree}</Text>; }\n';
+    const onlyUndeclaredFnSource =
+      'import { callFunction, useData } from "a2ui";\n' +
+      'export default function App() {\n' +
+      '  const [count] = useData<number>("/counter/value", 0);\n' +
+      '  callFunction("undeclaredFn", {});\n' +
+      '  return <p>{count}</p>;\n' +
+      '}\n';
+
+    const messagesWithoutFunctions = appMessages(threeErrorsSource);
+    delete appOf(messagesWithoutFunctions)['functions'];
+    const {messages: improved, repairs} = await compileAndRepair(messagesWithoutFunctions, {
+      transformer,
+      compiler,
+      generate: async () => `\`\`\`tsx\n${onlyUndeclaredFnSource}\`\`\``,
+      maxAttempts: 1,
+    });
+
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0].ok).toBe(false);
+    // Matches processComponent: 1 unknown_function + 1 missing_allowlist (not 2 unknown_function).
+    expect(repairs[0].problems).toHaveLength(2);
+    expect(
+      repairs[0].problems.filter(problem =>
+        problem.includes("isn't a function the catalogs declare"),
+      ),
+    ).toHaveLength(1);
+    expect(repairs[0].source).toBe(onlyUndeclaredFnSource);
+
+    const updatedApp = appOf(improved);
+    expect(updatedApp['source']).toBe(onlyUndeclaredFnSource);
+    expect(updatedApp['dataPaths']).toEqual(['/counter/value']);
+    expect(Object.hasOwn(updatedApp, 'functions')).toBe(false);
+    expect(Object.hasOwn(updatedApp, 'compiled')).toBe(false);
+
+    // When a candidate calls both a declared and an undeclared function, write-back persists only the declared one.
+    const mixedFnSource =
+      'import { callFunction } from "a2ui";\n' +
+      'export default function App() {\n' +
+      '  callFunction("estimateTravelTime", { stops: [] });\n' +
+      '  callFunction("undeclaredFn", {});\n' +
+      '  return null;\n' +
+      '}\n';
+    const {messages: mixedImproved, repairs: mixedRepairs} = await compileAndRepair(
+      messagesWithoutFunctions,
+      {
+        transformer,
+        compiler,
+        generate: async () => `\`\`\`tsx\n${mixedFnSource}\`\`\``,
+        maxAttempts: 1,
+      },
+    );
+    expect(mixedRepairs).toHaveLength(1);
+    expect(mixedRepairs[0].ok).toBe(false);
+    expect(
+      mixedRepairs[0].problems.filter(problem =>
+        problem.includes("isn't a function the catalogs declare"),
+      ),
+    ).toHaveLength(1);
+    expect(appOf(mixedImproved)['functions']).toEqual(['estimateTravelTime']);
+  });
+
   it('swaps partially improved candidates and omits compiled unless repair succeeds', async () => {
     const twoErrorsSource =
       'import { Text } from "a2ui";\n' +
@@ -746,7 +856,8 @@ describe('repairReactApp and compileAndRepair', () => {
     expect(generateSpy).not.toHaveBeenCalled();
     expect(typeof appOf(passing.messages)['compiled']).toBe('string');
 
-    // Transformer without `compile` throws when messages contain a compilable owned ReactApp.
+    // Transformer without `compile` fails fast before process() even on turns with no EmbeddedWebApp
+    // or multi-turn updateComponents referencing a previously created surface.
     const unconfiguredTransformer = new ReactAppTransformer({bindings});
     await expect(
       compileAndRepair(appMessages(TYPED_APP), {
@@ -756,16 +867,36 @@ describe('repairReactApp and compileAndRepair', () => {
       }),
     ).rejects.toThrow(/configured with `compile`/);
 
-    // Transformer without `compile` does not throw when messages contain no ReactApp.
     const noAppMessages: AgentToRendererMessage[] = [
       {version: '1.0', createSurface: {surfaceId: 's'}} as unknown as AgentToRendererMessage,
     ];
-    const noAppResult = await compileAndRepair(noAppMessages, {
-      transformer: unconfiguredTransformer,
-      compiler,
-      generate: generateSpy,
-    });
-    expect(noAppResult.repairs).toEqual([]);
+    await expect(
+      compileAndRepair(noAppMessages, {
+        transformer: unconfiguredTransformer,
+        compiler,
+        generate: generateSpy,
+      }),
+    ).rejects.toThrow(/configured with `compile`/);
+    expect(unconfiguredTransformer.lastResult).toBeUndefined();
+
+    // Multi-turn updateComponents after an earlier createSurface also throws.
+    unconfiguredTransformer.process(noAppMessages);
+    const followUpTurn: AgentToRendererMessage[] = [
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 's',
+          components: [{id: 'app', component: EMBEDDED_WEB_APP_COMPONENT, source: TYPED_APP}],
+        },
+      } as unknown as AgentToRendererMessage,
+    ];
+    await expect(
+      compileAndRepair(followUpTurn, {
+        transformer: unconfiguredTransformer,
+        compiler,
+        generate: generateSpy,
+      }),
+    ).rejects.toThrow(/configured with `compile`/);
 
     // Conflicting `bindings` passed alongside `transformer` throws.
     await expect(
