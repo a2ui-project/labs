@@ -1,0 +1,225 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Express multi-line string eval dataset.
+- name: code_snippet_in_text
+  description:
+    A TypeScript snippet with template literals, escapes and a regex shown verbatim in a Text
+    as a Markdown code block.
+  catalog: catalogs/basic/v1/catalog.json
+  messages:
+    - role: user
+      content: I'm writing docs for our SDK.
+    - role: assistant
+      content: Happy to help. What do you want to show?
+    - role: user
+      content:
+        "Show this exact TypeScript function in a card, inside a markdown code block, with a heading\
+        \ 'Greeting helper' above it. Keep every character of the code as is:\n\nfunction greet(name: string):\
+        \ string {\n  const greeting = `Hello, ${name}!`;\n  console.log(\"greeting:\\t\" + greeting + \"\
+        \\n\");\n  return greeting.replace(/\\s+/g, \" \");\n}"
+  target:
+    A Card (or Column) with a heading 'Greeting helper' and a Text whose value is a Markdown ```ts
+    (or ```typescript) code block containing the function exactly as given, including the template literal,
+    the \t and \n escape sequences as literal backslash characters, and the regex. Penalize any changed
+    character in the code.
+  tags:
+    - express_multiline
+    - code
+  assertions:
+    required_components:
+      - Text
+  expect:
+    multiline: true
+    literals:
+      - const greeting = `Hello, ${name}!`;
+      - console.log("greeting:\t" + greeting + "\n");
+      - return greeting.replace(/\s+/g, " ");
+  dataset: express_multiline_v1_0
+- name: markdown_multi_paragraph
+  description: Multi-paragraph Markdown with a list and quotes in one Text.
+  catalog: catalogs/basic/v1/catalog.json
+  messages:
+    - role: user
+      content:
+        'Write release notes for version 2.4 in one text block with three paragraphs: a short intro,
+        a bulleted list of three fixes (one of them is ''the "Save" button no longer double-submits''),
+        and a closing line thanking contributors. Put it in a card titled ''Release 2.4''.'
+  target:
+    'A Card with a ''Release 2.4'' heading and one Text holding Markdown with three paragraphs separated
+    by blank lines: an intro, a bulleted list of three fixes including the quoted "Save" button fix, and
+    a thank-you line. Penalize splitting the notes into many Text components or losing the quotes.'
+  tags:
+    - express_multiline
+    - markdown
+  assertions:
+    required_components:
+      - Text
+  expect:
+    multiline: true
+    literals:
+      - '"Save"'
+  dataset: express_multiline_v1_0
+- name: regex_validation_check
+  description: A TextField with a regex check full of backslashes.
+  catalog: catalogs/basic/v1/catalog.json
+  messages:
+    - role: user
+      content:
+        Add a US ZIP code field bound to /address/zip that only accepts 12345 or 12345-6789, using
+        exactly the regex ^\d{5}(-\d{4})?$ and the error message 'Enter a 5-digit ZIP, optionally followed
+        by -1234'.
+  target:
+    A TextField bound to /address/zip with a regex check using exactly ^\d{5}(-\d{4})?$ (single
+    backslashes in the compiled value) and the given error message. Penalize doubled or missing backslashes.
+  tags:
+    - express_multiline
+    - regex
+  assertions:
+    required_components:
+      - TextField
+    required_bindings:
+      - /address/zip
+  expect:
+    literals:
+      - ^\d{5}(-\d{4})?$
+  dataset: express_multiline_v1_0
+- name: quote_block_ending_in_quote
+  description: A multi-line quote whose value ends with a double quote, so it cannot be a raw string.
+  catalog: catalogs/basic/v1/catalog.json
+  messages:
+    - role: user
+      content: 'Show this testimonial in a card, keeping the line break and the quotes exactly:
+
+
+        Our team shipped in half the time.
+
+        As our lead put it: "Just ship it"'
+  target:
+    A Card with a Text whose value is the two-line testimonial, ending with the closing double quote
+    after 'Just ship it'. Penalize a lost line break or quotes.
+  tags:
+    - express_multiline
+    - quotes
+  assertions:
+    required_components:
+      - Text
+  expect:
+    multiline: true
+    literals:
+      - '"Just ship it"'
+  dataset: express_multiline_v1_0
+- name: python_snippet_with_docstring
+  description: "A Python snippet with ''' docstrings, # comments and escapes."
+  catalog: catalogs/basic/v1/catalog.json
+  messages:
+    - role: user
+      content:
+        "Show this helper verbatim in a markdown python code block inside a card titled 'CSV helper':\n\
+        \ndef parse(line):\n    '''Split a CSV line.'''\n    # Tabs count as separators too.\n    return\
+        \ [cell.strip() for cell in line.replace(\"\\t\", \",\").split(\",\")]"
+  target:
+    'A Card titled ''CSV helper'' with a Text holding a ```python code block with the function exactly
+    as given: the '''''' docstring, the # comment and the "\t" escape as a literal backslash-t. Penalize
+    changed characters.'
+  tags:
+    - express_multiline
+    - code
+  assertions:
+    required_components:
+      - Text
+  expect:
+    multiline: true
+    literals:
+      - "'''Split a CSV line.'''"
+      - "# Tabs count as separators too."
+      - line.replace("\t", ",")
+  dataset: express_multiline_v1_0
+- name: sql_snippet_with_comments
+  description: A SQL snippet with -- comments and doubled single quotes.
+  catalog: catalogs/basic/v1/catalog.json
+  messages:
+    - role: user
+      content:
+        "Put this query in a card as a markdown sql code block, verbatim, with a caption 'Run in\
+        \ the reporting DB':\n\n-- Orders from O'Brien in 2025\nSELECT id, amount\nFROM orders\nWHERE customer\
+        \ = 'O''Brien'\n  AND created_at >= DATE '2025-01-01';"
+  target:
+    A Card with the caption and a Text holding a ```sql block with the query exactly as given, including
+    the -- comment and 'O''Brien'. Penalize changed characters.
+  tags:
+    - express_multiline
+    - code
+  assertions:
+    required_components:
+      - Text
+  expect:
+    multiline: true
+    literals:
+      - -- Orders from O'Brien in 2025
+      - WHERE customer = 'O''Brien'
+  dataset: express_multiline_v1_0
+- name: code_containing_a2ui_tags
+  description: Code that contains the <a2ui> and </a2ui> sentinel tags inside a string value.
+  catalog: catalogs/basic/v1/catalog.json
+  messages:
+    - role: user
+      content:
+        "For our protocol docs, show this XML example verbatim in a markdown xml code block in a\
+        \ card titled 'Raw envelope':\n\n<a2ui>\n  <surface id=\"demo\"/>\n</a2ui>"
+  target:
+    A Card titled 'Raw envelope' with a Text holding an ```xml block with the three lines exactly
+    as given, including the <a2ui> and </a2ui> tags. Penalize a truncated payload or altered tags.
+  tags:
+    - express_multiline
+    - code
+    - sentinel
+  assertions:
+    required_components:
+      - Text
+  expect:
+    multiline: true
+    literals:
+      - <surface id="demo"/>
+      - </a2ui>
+  dataset: express_multiline_v1_0
+- name: react_app_counter_source
+  description: A small ReactApp request, to check the TSX source is written as a raw triple-quoted string.
+  catalogs:
+    - path: catalogs/basic/v1/catalog.json
+    - path: ../src/assets/catalog.json
+  messages:
+    - role: user
+      content:
+        'Make a click counter app with + and - buttons that keeps the count at /counter/value, and
+        a native text under it showing ''Count: <value>''. Inside the app, give the + button a tooltip (the
+        title attribute) whose JavaScript string is ''Click to add\none'', written with the \n escape.'
+  target:
+    A ReactApp whose source reads and writes /counter/value with useData and renders + and - buttons,
+    plus a native Text bound to /counter/value (directly or via formatString). The source is valid TSX.
+    Penalize a counter built only from native components.
+  tags:
+    - express_multiline
+    - react_app
+  assertions:
+    required_components:
+      - ReactApp
+      - Text
+    required_bindings:
+      - /counter/value
+  expect:
+    multiline: true
+    literals:
+      - Click to add\none
+  dataset: express_multiline_v1_0

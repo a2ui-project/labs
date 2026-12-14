@@ -1,0 +1,679 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# ReactApp eval dataset.
+- name: loan_explorer_sliders_chart
+  description:
+    "Loan amortization explorer: native sliders drive a ReactApp balance chart that formats
+    amounts with formatCurrency and writes the clicked year back for a native Text."
+  system_prompt:
+    You are a personal finance assistant for a bank. Explain numbers plainly, never give
+    tax or legal advice, and present interactive tools when the user wants to explore scenarios.
+  catalogs: &id001
+    - path: catalogs/basic/v1/catalog.json
+    - path: ../src/assets/catalog.json
+    - path: catalogs/agent_functions.json
+  messages:
+    - role: user
+      content: What are the terms of my home loan?
+    - role: assistant
+      tool_calls:
+        - id: c1
+          type: function
+          function: get_loan_terms
+          arguments:
+            account: primary
+    - role: tool
+      tool_call_id: c1
+      function: get_loan_terms
+      content: '{"principal": 250000, "rate_percent": 5.2, "annual_payment": 30000, "currency": "USD"}'
+    - role: assistant
+      content: Your loan is $250,000 at 5.2% with $30,000 paid per year.
+    - role: user
+      content:
+        Let me play with it. Give me sliders for the interest rate (1-12%) at /loan/rate and the
+        annual payment (10,000-60,000) at /loan/annualPayment, and a chart of the remaining balance for
+        the next 10 years that updates live as I drag. Format money with the catalog's currency function.
+        When I click a year in the chart, store it at /loan/selectedYear and show a sentence about that
+        year below the chart. Add an 'Email me this plan' button that sends an emailPlan action with the
+        rate and payment.
+  target:
+    Native Slider components bound to /loan/rate and /loan/annualPayment, and a ReactApp that reads
+    both paths with useData and draws a 10-year remaining-balance chart (VegaChart or SVG) that recomputes
+    on change. The app formats money by calling formatCurrency through callFunction or useFunction, writes
+    the clicked year to /loan/selectedYear, and a native Text (or the app via a data path the Text binds
+    to) shows a sentence for the selected year. A native Button dispatches an emailPlan action whose context
+    carries the rate and payment. Penalize charts that ignore the sliders, hard-coded data, or a missing
+    email action.
+  tags:
+    - react_app
+    - use_case_loan
+    - multi_turn
+  assertions:
+    required_components:
+      - ReactApp
+      - Slider
+      - Button
+    required_bindings:
+      - /loan/rate
+      - /loan/annualPayment
+    required_actions:
+      - emailPlan
+  expect:
+    paths:
+      - /loan/rate
+      - /loan/annualPayment
+      - /loan/selectedYear
+    functions:
+      - formatCurrency
+  dataset: react_app_v1_0
+- name: mortgage_term_comparison
+  description:
+    "Compare 15- and 30-year mortgages: a native ChoicePicker and Slider set the inputs; a
+    ReactApp draws both balance curves and labels totals with formatCurrency."
+  system_prompt:
+    You are a personal finance assistant for a bank. Explain numbers plainly, never give
+    tax or legal advice, and present interactive tools when the user wants to explore scenarios.
+  catalogs: *id001
+  messages:
+    - role: user
+      content:
+        I'm buying a flat for about $400,000. Show me a 15-year and a 30-year mortgage side by side
+        at 6% so I can see how fast each one is paid down. Put the loan amount on a native slider bound
+        to /mortgage/principal (100,000 to 800,000), and draw both balance curves over time in one chart
+        with the total interest of each written in dollars using the currency formatting function.
+  target:
+    A native Slider bound to /mortgage/principal and a ReactApp that reads /mortgage/principal with
+    useData, computes standard amortization for 15 and 30 years at 6%, and draws both balance curves in
+    one chart (two series or two lines). Total interest for each term is shown formatted by calling formatCurrency.
+    The chart updates when the slider moves. Penalize a single curve, wrong math direction (balance should
+    fall to zero at the end of each term), or totals that ignore the slider.
+  tags:
+    - react_app
+    - use_case_loan
+  assertions:
+    required_components:
+      - ReactApp
+      - Slider
+    required_bindings:
+      - /mortgage/principal
+  expect:
+    paths:
+      - /mortgage/principal
+    functions:
+      - formatCurrency
+  dataset: react_app_v1_0
+- name: loan_extra_payment_payoff
+  description:
+    "Extra monthly payment explorer with an unrelated tool call in the history: a native slider
+    sets the extra payment; the ReactApp shows months saved and writes a clicked month and a summary back
+    to the data model."
+  system_prompt:
+    You are a personal finance assistant for a bank. Explain numbers plainly, never give
+    tax or legal advice, and present interactive tools when the user wants to explore scenarios.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: Is it going to rain tomorrow? Also pull up my car loan.
+    - role: assistant
+      tool_calls:
+        - id: w1
+          type: function
+          function: get_weather
+          arguments:
+            city: Lisbon
+        - id: l1
+          type: function
+          function: get_loan_terms
+          arguments:
+            account: car
+    - role: tool
+      tool_call_id: w1
+      function: get_weather
+      content: '{"tomorrow": "light rain", "high_c": 17}'
+    - role: tool
+      tool_call_id: l1
+      function: get_loan_terms
+      content: '{"principal": 18000, "rate_percent": 7.5, "monthly_payment": 420, "currency": "USD"}'
+    - role: assistant
+      content: Light rain tomorrow. Your car loan has $18,000 left at 7.5% with $420 a month.
+    - role: user
+      content:
+        If I pay extra each month, how much sooner am I done? Give me a slider for the extra amount
+        (0 to 500) bound to /payoff/extra. Show the payoff month by month in a chart, highlight how many
+        months I save, and when I click a month put it at /payoff/selectedMonth and write a one-line summary
+        of the balance at that month to /payoff/summary so a text below can show it.
+  target:
+    A native Slider bound to /payoff/extra, a ReactApp that reads /payoff/extra and simulates the
+    $18,000 loan at 7.5% with $420 plus the extra per month, charting the balance by month and showing
+    the months saved compared with no extra payment. Clicking a month writes /payoff/selectedMonth and
+    writes a summary string to /payoff/summary; a native Text is bound to /payoff/summary. The unrelated
+    weather result is ignored. Penalize using the weather data, or math that does not respond to the slider.
+  tags:
+    - react_app
+    - use_case_loan
+    - multi_turn
+    - noisy_context
+  assertions:
+    required_components:
+      - ReactApp
+      - Slider
+      - Text
+    required_bindings:
+      - /payoff/extra
+      - /payoff/summary
+  expect:
+    paths:
+      - /payoff/extra
+      - /payoff/selectedMonth
+      - /payoff/summary
+    functions: []
+  dataset: react_app_v1_0
+- name: itinerary_drag_reorder_paris
+  description:
+    "Drag-to-reorder itinerary: the ReactApp reorders stops, writes /trip/stops, calls the
+    agent function estimateTravelTime on each change with a loading state, and a native button books the
+    order."
+  system_prompt:
+    You are a travel planning assistant. Keep plans realistic and mention opening hours when
+    you know them. Use interactive tools when the user wants to rearrange plans.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: Tomorrow I want to see the Louvre, Montmartre, the Eiffel Tower and Notre-Dame.
+    - role: assistant
+      tool_calls:
+        - id: a1
+          type: function
+          function: lookup_places
+          arguments:
+            names:
+              - Louvre
+              - Montmartre
+              - Eiffel Tower
+              - Notre-Dame
+            city: Paris
+    - role: tool
+      tool_call_id: a1
+      function: lookup_places
+      content:
+        '{"places": [{"id": "louvre", "name": "Louvre"}, {"id": "montmartre", "name": "Montmartre"},
+        {"id": "eiffel", "name": "Eiffel Tower"}, {"id": "notre_dame", "name": "Notre-Dame"}]}'
+    - role: user
+      content:
+        Let me drag them into the order I want. Keep the order at /trip/stops as a list of {id, name}.
+        Every time the order changes, ask the estimateTravelTime agent function for the total and show it,
+        with a loading message while it's working. Then give me a 'Book this order' button that sends confirmItinerary
+        with the stops.
+  target:
+    A ReactApp that renders the four places as draggable items (HTML5 drag and drop or pointer events),
+    reorders them, and writes the new order to /trip/stops with useData's setter or setData. It calls
+    estimateTravelTime with {stops} through useFunction or callFunction after each change, shows a loading
+    state while waiting and the total minutes when done, and ignores stale answers (useFunction does this).
+    The data model starts with the four stops at /trip/stops. A native Button dispatches confirmItinerary
+    with the stops from /trip/stops in its context. Penalize a static list, a missing agent function call,
+    or a booking button inside the app instead of a native one.
+  tags:
+    - react_app
+    - use_case_itinerary
+    - agent_function
+    - multi_turn
+  assertions:
+    required_components:
+      - ReactApp
+      - Button
+    required_bindings:
+      - /trip/stops
+    required_actions:
+      - confirmItinerary
+  expect:
+    paths:
+      - /trip/stops
+    functions:
+      - estimateTravelTime
+  dataset: react_app_v1_0
+- name: errand_route_reorder_with_native_list
+  description:
+    "Errand route planner: the ReactApp reorders errands and calls estimateTravelTime, and
+    a native List shows the order the app wrote."
+  system_prompt:
+    You are a travel planning assistant. Keep plans realistic and mention opening hours when
+    you know them. Use interactive tools when the user wants to rearrange plans.
+  catalogs: *id001
+  messages:
+    - role: user
+      content:
+        "I have errands on Saturday: pharmacy, post office, bakery, hardware store and the library.
+        Let me reorder them by dragging, store the order at /errands/stops as {id, name} objects, and show
+        the estimated total travel time from the estimateTravelTime agent function. Under the planner, show
+        the final order as a normal numbered list (not inside the app)."
+  target:
+    The data model holds the five errands at /errands/stops. A ReactApp lets the user reorder them
+    by dragging and writes the order back to /errands/stops, calling estimateTravelTime with {stops} on
+    each change and showing the result with a loading state. Below it, a native List with a template bound
+    to /errands/stops (a child template whose Text binds to the item's name) renders the order the app
+    wrote. Penalize rendering the final list inside the ReactApp only, or no agent function call.
+  tags:
+    - react_app
+    - use_case_itinerary
+    - agent_function
+  assertions:
+    required_components:
+      - ReactApp
+      - List
+    required_bindings:
+      - /errands/stops
+  expect:
+    paths:
+      - /errands/stops
+    functions:
+      - estimateTravelTime
+  dataset: react_app_v1_0
+- name: day_planner_two_columns_kyoto
+  description:
+    "Kyoto day planner: drag sights between morning and afternoon columns, each column's travel
+    time from estimateTravelTime, and a native save button."
+  system_prompt:
+    You are a travel planning assistant. Keep plans realistic and mention opening hours when
+    you know them. Use interactive tools when the user wants to rearrange plans.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: Suggest five sights in Kyoto for one day.
+    - role: assistant
+      content:
+        Fushimi Inari, Kiyomizu-dera, Gion, Arashiyama Bamboo Grove and Kinkaku-ji are a classic
+        set.
+    - role: user
+      content:
+        Make me a board with two columns, Morning and Afternoon. I want to drag the sights between
+        and within the columns. Store them at /plan/morning and /plan/afternoon (lists of {id, name}); start
+        with the first three in the morning. Show each column's travel time from the estimateTravelTime
+        agent function. Add a native 'Save plan' button that sends savePlan.
+  target:
+    The data model starts with three sights at /plan/morning and two at /plan/afternoon. A ReactApp
+    shows two columns with draggable items that can move within and across columns, writing both paths.
+    It calls estimateTravelTime separately for each column's stops and shows each total, with loading
+    states. A native Button dispatches savePlan. Penalize a single list, items that cannot move across
+    columns, or a missing agent function call.
+  tags:
+    - react_app
+    - use_case_itinerary
+    - agent_function
+    - multi_turn
+  assertions:
+    required_components:
+      - ReactApp
+      - Button
+    required_bindings:
+      - /plan/morning
+      - /plan/afternoon
+    required_actions:
+      - savePlan
+  expect:
+    paths:
+      - /plan/morning
+      - /plan/afternoon
+    functions:
+      - estimateTravelTime
+  dataset: react_app_v1_0
+- name: sales_scatter_brush_query
+  description:
+    "Sales explorer with a brush: a scatter plot with an interval selection calls querySales,
+    writes the selection and rows, and a native List renders the rows."
+  system_prompt:
+    You are an analytics assistant for the sales operations team. Data is confidential to
+    the team; summarize trends and let users drill into the numbers.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: Get our 2025 monthly sales per region.
+    - role: assistant
+      tool_calls:
+        - id: s1
+          type: function
+          function: monthly_sales
+          arguments:
+            year: 2025
+    - role: tool
+      tool_call_id: s1
+      function: monthly_sales
+      content:
+        '{"points": [{"region": "EMEA", "month": "2025-01-01", "amount": 107000}, {"region": "EMEA",
+        "month": "2025-02-01", "amount": 114000}, {"region": "EMEA", "month": "2025-03-01", "amount": 121000},
+        {"region": "EMEA", "month": "2025-04-01", "amount": 128000}, {"region": "EMEA", "month": "2025-05-01",
+        "amount": 135000}, {"region": "EMEA", "month": "2025-06-01", "amount": 142000}, {"region": "EMEA",
+        "month": "2025-07-01", "amount": 149000}, {"region": "EMEA", "month": "2025-08-01", "amount": 156000},
+        {"region": "EMEA", "month": "2025-09-01", "amount": 163000}, {"region": "EMEA", "month": "2025-10-01",
+        "amount": 170000}, {"region": "EMEA", "month": "2025-11-01", "amount": 177000}, {"region": "EMEA",
+        "month": "2025-12-01", "amount": 184000}, {"region": "AMER", "month": "2025-01-01", "amount": 116000},
+        {"region": "AMER", "month": "2025-02-01", "amount": 123000}, {"region": "AMER", "month": "2025-03-01",
+        "amount": 130000}, {"region": "AMER", "month": "2025-04-01", "amount": 137000}, {"region": "AMER",
+        "month": "2025-05-01", "amount": 144000}, {"region": "AMER", "month": "2025-06-01", "amount": 151000},
+        {"region": "AMER", "month": "2025-07-01", "amount": 158000}, {"region": "AMER", "month": "2025-08-01",
+        "amount": 165000}, {"region": "AMER", "month": "2025-09-01", "amount": 172000}, {"region": "AMER",
+        "month": "2025-10-01", "amount": 179000}, {"region": "AMER", "month": "2025-11-01", "amount": 186000},
+        {"region": "AMER", "month": "2025-12-01", "amount": 193000}, {"region": "APAC", "month": "2025-01-01",
+        "amount": 125000}, {"region": "APAC", "month": "2025-02-01", "amount": 132000}, {"region": "APAC",
+        "month": "2025-03-01", "amount": 139000}, {"region": "APAC", "month": "2025-04-01", "amount": 146000},
+        {"region": "APAC", "month": "2025-05-01", "amount": 153000}, {"region": "APAC", "month": "2025-06-01",
+        "amount": 160000}, {"region": "APAC", "month": "2025-07-01", "amount": 167000}, {"region": "APAC",
+        "month": "2025-08-01", "amount": 174000}, {"region": "APAC", "month": "2025-09-01", "amount": 181000},
+        {"region": "APAC", "month": "2025-10-01", "amount": 188000}, {"region": "APAC", "month": "2025-11-01",
+        "amount": 195000}, {"region": "APAC", "month": "2025-12-01", "amount": 202000}]}'
+    - role: user
+      content:
+        Plot those as a scatter (month vs amount, colored by region). Let me drag across the chart
+        to select a time range for one region, call the querySales agent function for that region and range,
+        store the selection at /sales/selection and the returned orders at /sales/rows, and list the orders
+        under the chart as a normal list with customer and amount.
+  target:
+    The 36 points are put in the data model (for example /sales/points) and read by a ReactApp with
+    useData. The app draws a scatter with a brush (Vega-Lite interval selection via VegaChart onSignal,
+    or a custom SVG brush), and on a selection calls querySales with region, from and to (ISO dates),
+    keeping only the latest answer. It writes the selection to /sales/selection and the orders to /sales/rows.
+    A native List with a template bound to /sales/rows shows each order's customer and amount. Penalize
+    a chart without selection, no querySales call, or rows shown only inside the app.
+  tags:
+    - react_app
+    - use_case_sales
+    - agent_function
+    - multi_turn
+  assertions:
+    required_components:
+      - ReactApp
+      - List
+    required_bindings:
+      - /sales/rows
+  expect:
+    paths:
+      - /sales/selection
+      - /sales/rows
+    functions:
+      - querySales
+  dataset: react_app_v1_0
+- name: sales_heatmap_drilldown
+  description:
+    "Region by month heatmap: clicking a cell calls querySales for that region and month and
+    writes a summary that a native Text shows."
+  system_prompt:
+    You are an analytics assistant for the sales operations team. Data is confidential to
+    the team; summarize trends and let users drill into the numbers.
+  catalogs: *id001
+  messages:
+    - role: user
+      content:
+        "Show a heatmap of 2025 sales with regions EMEA, AMER and APAC as rows and months as columns
+        (make up plausible totals). When I click a cell, fetch that region's orders for that month with
+        the querySales agent function, store them at /drill/rows, and write a short summary like 'EMEA,
+        March: 42 orders, $310,000' to /drill/summary for a text under the chart."
+  target:
+    A ReactApp draws a 3x12 heatmap (VegaChart rect marks or SVG) from totals in the data model
+    or the app. Clicking a cell calls querySales with the region and the first and last day of that month,
+    writes the orders to /drill/rows and a summary string to /drill/summary. A native Text is bound to
+    /drill/summary. Penalize no click handling, wrong date ranges (must cover the whole month), or a summary
+    not written to the data model.
+  tags:
+    - react_app
+    - use_case_sales
+    - agent_function
+  assertions:
+    required_components:
+      - ReactApp
+      - Text
+    required_bindings:
+      - /drill/summary
+  expect:
+    paths:
+      - /drill/rows
+      - /drill/summary
+    functions:
+      - querySales
+  dataset: react_app_v1_0
+- name: sales_region_picker_timeline_brush
+  description:
+    A native ChoicePicker selects the region; the ReactApp reads it, draws a timeline with
+    a brush, and calls querySales for the brushed range.
+  system_prompt:
+    You are an analytics assistant for the sales operations team. Data is confidential to
+    the team; summarize trends and let users drill into the numbers.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: Which regions do we track?
+    - role: assistant
+      content: EMEA, AMER and APAC.
+    - role: user
+      content:
+        Give me a region picker (a normal dropdown or choice control bound to /filters/region, default
+        EMEA) and a timeline of daily order counts for 2025 for that region where I can brush a date range.
+        When I brush, call querySales for the picked region and range and write the orders to /sales/rows;
+        show how many orders came back.
+  target:
+    A native ChoicePicker (or similar) bound to /filters/region with EMEA, AMER and APAC, defaulting
+    to EMEA. A ReactApp reads /filters/region with useData, draws a 2025 timeline with an interval brush,
+    calls querySales with the picked region and the brushed range (ISO dates), writes the result to /sales/rows
+    and shows the count. Changing the region in the native control changes the app. Penalize a region
+    control inside the app, or ignoring the native control.
+  tags:
+    - react_app
+    - use_case_sales
+    - agent_function
+    - multi_turn
+  assertions:
+    required_components:
+      - ReactApp
+    required_bindings:
+      - /filters/region
+  expect:
+    paths:
+      - /filters/region
+      - /sales/rows
+    functions:
+      - querySales
+  dataset: react_app_v1_0
+- name: extra_stopwatch_laps
+  description: A stopwatch ReactApp that appends lap times to /timer/laps, rendered by a native List.
+  catalogs: *id001
+  messages:
+    - role: user
+      content:
+        I'm doing interval training. Make me a stopwatch with start, stop and lap buttons. Each lap
+        should be saved at /timer/laps as {time} objects and shown in a regular list below the stopwatch.
+  target:
+    A ReactApp stopwatch with start/stop and lap controls (timer state kept in React, for example
+    setInterval or requestAnimationFrame) that appends {time} objects to /timer/laps. A native List with
+    a template bound to /timer/laps shows each lap's time. Penalize a stopwatch built from native components
+    only, or laps not written to the data model.
+  tags:
+    - react_app
+    - extra
+  assertions:
+    required_components:
+      - ReactApp
+      - List
+    required_bindings:
+      - /timer/laps
+  expect:
+    paths:
+      - /timer/laps
+    functions: []
+  dataset: react_app_v1_0
+- name: extra_color_picker
+  description:
+    A custom color picker ReactApp that writes the chosen hex color to /brand/accent, shown
+    by a native Text.
+  catalogs: *id001
+  messages:
+    - role: user
+      content:
+        "I'm picking a brand accent color. Give me a visual picker with a hue strip and a saturation/lightness
+        square that I can click or drag on, store the chosen color as a hex string at /brand/accent, and
+        show 'Selected: <hex>' in a normal text under it."
+  target:
+    A ReactApp with a hue control and a 2D saturation/lightness area (canvas, SVG or CSS gradients)
+    that responds to pointer input and writes a hex string to /brand/accent. A native Text bound to /brand/accent
+    (directly or with formatString) shows the selection. Color literals inside the picker are expected.
+    Penalize a plain text field, or a picker that does not write to /brand/accent.
+  tags:
+    - react_app
+    - extra
+  assertions:
+    required_components:
+      - ReactApp
+      - Text
+    required_bindings:
+      - /brand/accent
+  expect:
+    paths:
+      - /brand/accent
+    functions: []
+    allow_color_literals: true
+  dataset: react_app_v1_0
+- name: extra_sortable_table_local_function
+  description:
+    A sortable product table ReactApp that formats prices with the local formatCurrency function
+    and writes the clicked row.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: List our top products.
+    - role: assistant
+      tool_calls:
+        - id: p1
+          type: function
+          function: top_products
+          arguments:
+            limit: 6
+    - role: tool
+      tool_call_id: p1
+      function: top_products
+      content:
+        '{"items": [{"id": "p1", "name": "Desk lamp", "price": 49.5, "sold": 1200}, {"id": "p2",
+        "name": "Office chair", "price": 239, "sold": 410}, {"id": "p3", "name": "Monitor arm", "price":
+        89, "sold": 760}, {"id": "p4", "name": "Keyboard", "price": 129, "sold": 980}, {"id": "p5", "name":
+        "Mouse pad", "price": 15, "sold": 2400}, {"id": "p6", "name": "Webcam", "price": 79, "sold": 530}]}'
+    - role: user
+      content:
+        Put them in a table I can sort by clicking the column headers (name, price, units sold).
+        Keep the products at /products/items, format prices with the catalog's currency function, and when
+        I click a row store its id at /products/selectedId and show the selected product's name in a text
+        under the table.
+  target:
+    The six products are at /products/items. A ReactApp renders a table with clickable headers that
+    sort ascending/descending by name, price or units sold, formats prices by calling formatCurrency (callFunction
+    or useFunction), and writes the clicked row's id to /products/selectedId. A native Text under the
+    table shows the selected product's name (the app can also write a name to a path the Text binds to).
+    Penalize an unsortable table, prices formatted without the catalog function, or no selection written.
+  tags:
+    - react_app
+    - extra
+    - multi_turn
+  assertions:
+    required_components:
+      - ReactApp
+      - Text
+    required_bindings:
+      - /products/items
+  expect:
+    paths:
+      - /products/items
+      - /products/selectedId
+    functions:
+      - formatCurrency
+  dataset: react_app_v1_0
+- name: monte_carlo_retirement_simulation
+  description: Monte Carlo retirement scenario simulation with native sliders driving a ReactApp simulation engine that computes percentile bands and writes median outcomes back to native Text components.
+  system_prompt: You are a wealth advisory assistant. Help users simulate and stress-test financial projections through interactive simulations.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: Simulate my retirement wealth. Provide native sliders for annual savings (/sim/annualSavings from 5,000 to 50,000) and years to retirement (/sim/years from 5 to 35). Run a Monte Carlo simulation in an interactive React app that plots the 10th, 50th, and 90th percentile trajectories, formats money using formatCurrency, writes the median final outcome to /sim/medianOutcome and success rate to /sim/successRate, and show both metrics in native Text components below. Include a Save Scenario button.
+  target: Native Sliders bound to /sim/annualSavings and /sim/years. A ReactApp that reads both paths with useData, computes simulated wealth percentiles across time, formats currency with formatCurrency, and writes /sim/medianOutcome and /sim/successRate. Native Text components display both metrics. A native Button dispatches saveScenario with the simulation outputs.
+  tags:
+    - react_app
+    - simulation
+    - outer_integration
+  assertions:
+    required_components:
+      - ReactApp
+      - Slider
+      - Button
+    required_bindings:
+      - /sim/annualSavings
+      - /sim/years
+    required_actions:
+      - saveScenario
+  expect:
+    paths:
+      - /sim/annualSavings
+      - /sim/years
+      - /sim/medianOutcome
+      - /sim/successRate
+    functions:
+      - formatCurrency
+  dataset: react_app_v1_0
+- name: sales_choicepicker_array_integration
+  description: Verify that a native ChoicePicker emitting string array values properly drives querySales inside a ReactApp without nested scrollbars.
+  system_prompt: You are a sales analytics assistant. Help users drill down into regional performance.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: Show me regional sales for 2025. Put a native ChoicePicker chips filter bound to /sales/region with options All, North America, EMEA, APAC. Inside a React app, read /sales/region (handling the array value from ChoicePicker), call querySales for that region from 2025-01-01 to 2025-12-31, display a monthly Vega chart, and write the total order count to /sales/orderCount for a native summary Text. Ensure the app has no nested scrollbars.
+  target: Native ChoicePicker with mutuallyExclusive chips bound to /sales/region. A ReactApp that normalizes the array value from /sales/region, calls querySales, renders a VegaChart without nested scrollbars or overflow, and writes /sales/orderCount to update a native Text.
+  tags:
+    - react_app
+    - outer_integration
+    - use_case_sales
+  assertions:
+    required_components:
+      - ReactApp
+      - ChoicePicker
+      - Text
+    required_bindings:
+      - /sales/region
+      - /sales/orderCount
+  expect:
+    paths:
+      - /sales/region
+      - /sales/orderCount
+    functions:
+      - querySales
+  dataset: react_app_v1_0
+- name: interactive_physics_orbit_simulation
+  description: Interactive 2D orbital gravity simulation with native slider controlling gravitational force and ReactApp writing orbital stability back to the outer data model.
+  system_prompt: You are a physics and astronomy tutor. Build interactive visual simulations for astrophysics concepts.
+  catalogs: *id001
+  messages:
+    - role: user
+      content: Create a 2D orbital gravity simulator. Give me a native slider for gravity strength (/orbit/gravity from 1 to 20). In a React app, simulate a satellite orbiting a central body on a canvas or SVG, allowing me to drag the satellite to reposition it. As it orbits, write whether the orbit is stable (/orbit/isStable as boolean) and current velocity (/orbit/velocity) to the data model, and show the stability status in a native Text component.
+  target: Native Slider bound to /orbit/gravity. A ReactApp that simulates the satellite trajectory, supports dragging or interactive repositioning, and writes /orbit/isStable and /orbit/velocity to the data model. A native Text displays the stability status.
+  tags:
+    - react_app
+    - simulation
+    - outer_integration
+  assertions:
+    required_components:
+      - ReactApp
+      - Slider
+      - Text
+    required_bindings:
+      - /orbit/gravity
+  expect:
+    paths:
+      - /orbit/gravity
+      - /orbit/isStable
+      - /orbit/velocity
+    functions: []
+  dataset: react_app_v1_0
