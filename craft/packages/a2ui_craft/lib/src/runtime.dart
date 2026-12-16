@@ -893,6 +893,24 @@ class Stop implements Exception {
   final String message;
 }
 
+/// The references of a payload, at any depth and each once as written,
+/// whether one reads `event`, and the units of walking them: one per
+/// reference and per part.
+class _Payload {
+  _Payload(this.references)
+    : readsEvent = references.any((Reference r) => r is EventArgReference),
+      units = references.fold(
+        0,
+        (int n, Reference r) => n + 1 + r.parts.length,
+      );
+
+  factory _Payload.of(Object payload) => _Payload(Pass._references(payload));
+
+  final List<Reference> references;
+  final bool readsEvent;
+  final int units;
+}
+
 /// A builder placed at a position of depth [depth].
 class _PlacedBuilder {
   _PlacedBuilder(this.builder, this.depth, this.path);
@@ -1558,20 +1576,15 @@ class Pass {
     Env env,
     Object Function(Pass pass) evaluate,
   ) {
-    final List<Reference> references = switch (payload) {
-      null || bool() || num() || String() => const <Reference>[],
-      _ => _referencesIn[payload] ??= _references(payload),
+    final _Payload? found = switch (payload) {
+      null || bool() || num() || String() => null,
+      _ => _payloads[payload] ??= _Payload.of(payload),
     };
-    if (!references.any((Reference r) => r is EventArgReference)) {
-      return evaluate(this);
-    }
+    if (found == null || !found.readsEvent) return evaluate(this);
+    final List<Reference> references = found.references;
     // Walking the references, and their parts, is a step per 16 (see the
     // `craft_limits` blueprint, requirement 8).
-    int units = 0;
-    for (final Reference r in references) {
-      units += 1 + r.parts.length;
-    }
-    _charge(units ~/ 16);
+    _charge(found.units ~/ 16);
     void read(String key, Argument argument, int hash) {
       try {
         readArgument(env.arguments, key, hash, argument);
@@ -1603,9 +1616,8 @@ class Pass {
     );
   }
 
-  /// The references in each payload, at any depth.
-  static final Expando<List<Reference>> _referencesIn =
-      Expando<List<Reference>>();
+  /// What [_payload] needs of each payload, found once.
+  static final Expando<_Payload> _payloads = Expando<_Payload>();
 
   /// The references in [node] and in its children, at any depth, each
   /// once. A `let` binding's value can be at many places in a payload, so

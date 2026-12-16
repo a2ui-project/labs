@@ -125,6 +125,19 @@ widget Root = Column(children: [
     );
   });
 
+  test('a payload that reads no event is not walked for its references', () {
+    // The references sit in a switch case that is never taken, so
+    // evaluating the payload takes no step for them.
+    final String refs = List<String>.filled(90000, 'data.a').join(',');
+    final CraftRuntime runtime = runtimeOf('''
+import core;
+widget Root = Column(children: [
+  ...for i in ${itemsOf(9000)}: Button(onPressed: event "e" {k: switch 1 {1: 0, default: [$refs]}}),
+]);
+''');
+    within(750, runtime.expand);
+  });
+
   test('reading bare args counts the arguments', () {
     final CraftRuntime runtime = loopIn(
       const Loop(
