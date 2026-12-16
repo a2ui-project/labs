@@ -173,7 +173,7 @@ import 'model.dart';
 DynamicMap parseDataFile(String file, {CraftLimits? limits}) {
   final CraftLimits checked = limits ?? CraftLimits.defaults;
   _checkSourceSize(file, checked);
-  final parser = _Parser(_tokenize(file), null, checked);
+  final parser = _Parser(_Tokenizer(file), null, checked);
   return parser.readDataFile();
 }
 
@@ -642,7 +642,7 @@ RemoteWidgetLibrary parseLibraryFile(
   final CraftLimits checked = limits ?? CraftLimits.defaults;
   _checkSourceSize(file, checked);
   final parser = _Parser(
-    _tokenize(file),
+    _Tokenizer(file),
     sourceIdentifier,
     checked,
     lineStarts: sourceIdentifier == null ? null : _lineStarts(file),
@@ -653,9 +653,10 @@ RemoteWidgetLibrary parseLibraryFile(
 /// Rejects [file] when its UTF-8 form is longer than `maxSourceBytes`, at the
 /// line and column of the first character that does not fit.
 void _checkSourceSize(String file, CraftLimits limits) {
-  // A UTF-16 code unit never takes less than one byte in UTF-8.
-  if (file.length <= limits.maxSourceBytes &&
-      utf8Length(file) <= limits.maxSourceBytes) {
+  // Every UTF-16 code unit encodes to 1..3 UTF-8 bytes.
+  if (file.length <= limits.maxSourceBytes ~/ 3 ||
+      (file.length <= limits.maxSourceBytes &&
+          utf8Length(file) <= limits.maxSourceBytes)) {
     return;
   }
   var bytes = 0;
@@ -695,12 +696,21 @@ void _checkSourceSize(String file, CraftLimits limits) {
 /// characters (Unicode code points) that the tokenizer reads; CR LF, CR and LF
 /// each end a line.
 List<int> _lineStarts(String file) {
-  final List<int> characters = file.runes.toList();
   final List<int> starts = <int>[0];
-  for (int i = 0; i < characters.length; i += 1) {
-    final int c = characters[i];
-    if (c == 0x0A || (c == 0x0D && characters.elementAtOrNull(i + 1) != 0x0A)) {
-      starts.add(i + 1);
+  final int len = file.length;
+  int runeIndex = 0;
+  for (int pos = 0; pos < len; pos += 1) {
+    final int c = file.codeUnitAt(pos);
+    if (c >= 0xD800 && c <= 0xDBFF && pos + 1 < len) {
+      final int low = file.codeUnitAt(pos + 1);
+      if (low >= 0xDC00 && low <= 0xDFFF) {
+        pos += 1;
+      }
+    }
+    runeIndex += 1;
+    if (c == 0x0A ||
+        (c == 0x0D && (pos + 1 >= len || file.codeUnitAt(pos + 1) != 0x0A))) {
+      starts.add(runeIndex);
     }
   }
   return starts;
@@ -941,45 +951,89 @@ String _describeRune(int current) {
   return 'U+${current.toRadixString(16).toUpperCase().padLeft(4, "0")}';
 }
 
-Iterable<_Token> _tokenize(String file) sync* {
-  final List<int> characters = file.runes.toList();
-  var start = 0;
-  var index = 0;
-  var line = 1;
-  var column = 1;
-  var lineStart = true;
-  final buffer = <int>[];
-  final buffer2 = <int>[];
+/// Pull-based tokenizer that scans UTF-16 code units directly (combining
+/// surrogate pairs into Unicode code points) without allocating a full rune
+/// list or a `sync*` generator state machine.
+class _Tokenizer implements Iterator<_Token> {
+  _Tokenizer(this._file) : _length = _file.length;
+
+  final String _file;
+  final int _length;
+  int _pos = 0;
+  int _prevChar = -1;
+  int start = 0;
+  int index = 0;
+  int line = 1;
+  int column = 1;
+  bool lineStart = true;
+  final List<int> buffer = <int>[];
+  final List<int> buffer2 = <int>[];
   _TokenizerMode mode = _TokenizerMode.main;
-  while (true) {
-    final int current;
-    if (index >= characters.length) {
-      current = -1;
+
+  late _Token _current;
+  _Token? _queued;
+  bool _hasCurrent = false;
+  bool _done = false;
+
+  @override
+  _Token get current => _current;
+
+  void _emit(_Token token) {
+    if (!_hasCurrent) {
+      _current = token;
+      _hasCurrent = true;
     } else {
-      current = characters[index];
-      if (current == 0x0D ||
-          (current == 0x0A && (index == 0 || characters[index - 1] != 0x0D))) {
-        // CR LF is one line break; its LF does not start another line.
-        line += 1;
-        column = 1;
-        lineStart = true;
-      } else if (current != 0x0A) {
-        // A line break, and the line's first character after it, are at
-        // column 1 (where RFW reports a line break at column 0).
-        if (lineStart) {
-          lineStart = false;
-        } else {
-          column += 1;
-        }
-      }
+      _queued = token;
     }
-    index += 1;
+  }
+
+  @override
+  bool moveNext() {
+    if (_queued case final _Token queued) {
+      _current = queued;
+      _queued = null;
+      return true;
+    }
+    if (_done) return false;
+    _hasCurrent = false;
+    while (true) {
+      final int current;
+      if (_pos >= _length) {
+        current = -1;
+      } else {
+        int unit = _file.codeUnitAt(_pos++);
+        if (unit >= 0xD800 && unit <= 0xDBFF && _pos < _length) {
+          final int low = _file.codeUnitAt(_pos);
+          if (low >= 0xDC00 && low <= 0xDFFF) {
+            _pos += 1;
+            unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+          }
+        }
+        current = unit;
+        if (current == 0x0D ||
+            (current == 0x0A && (index == 0 || _prevChar != 0x0D))) {
+          // CR LF is one line break; its LF does not start another line.
+          line += 1;
+          column = 1;
+          lineStart = true;
+        } else if (current != 0x0A) {
+          // A line break, and the line's first character after it, are at
+          // column 1 (where RFW reports a line break at column 0).
+          if (lineStart) {
+            lineStart = false;
+          } else {
+            column += 1;
+          }
+        }
+        _prevChar = current;
+      }
+      index += 1;
     switch (mode) {
       case _TokenizerMode.main:
         switch (current) {
           case -1:
-            yield _EofToken(line, column, start, index);
-            return;
+            _emit(_EofToken(line, column, start, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
@@ -995,7 +1049,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _SymbolToken(current, line, column, start, index);
+            _emit(_SymbolToken(current, line, column, start, index));
             start = index;
           case 0x22: // U+0022 QUOTATION MARK character (")
             assert(buffer.isEmpty);
@@ -1124,13 +1178,13 @@ Iterable<_Token> _tokenize(String file) sync* {
         assert(buffer.length == 1 && buffer[0] == 0x30);
         switch (current) {
           case -1:
-            yield _IntegerToken(0, line, column, start, index - 1);
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            _emit(_IntegerToken(0, line, column, start, index - 1));
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(0, line, column, start, index - 1);
+            _emit(_IntegerToken(0, line, column, start, index - 1));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.main;
@@ -1144,9 +1198,9 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(0, line, column, start, index - 1);
+            _emit(_IntegerToken(0, line, column, start, index - 1));
             buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
@@ -1183,25 +1237,25 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.minusInteger: // "-0"
         switch (current) {
           case -1:
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            ));
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.main;
@@ -1215,15 +1269,15 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
@@ -1256,26 +1310,26 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.integer: // "00", "1", "-00"
         switch (current) {
           case -1:
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.main;
@@ -1289,15 +1343,15 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
@@ -1329,26 +1383,26 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.integerOnly:
         switch (current) {
           case -1:
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.main;
@@ -1362,25 +1416,25 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 10),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.dot1;
@@ -1436,25 +1490,25 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.fraction: // "0.0", "-0.0", "00.0", "1.0", "-00.0"
         switch (current) {
           case -1:
-            yield _DoubleToken(
+            _emit(_DoubleToken(
               double.parse(String.fromCharCodes(buffer)),
               line,
               column,
               start,
               index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            ));
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _DoubleToken(
+            _emit(_DoubleToken(
               double.parse(String.fromCharCodes(buffer)),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.main;
@@ -1468,15 +1522,15 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _DoubleToken(
+            _emit(_DoubleToken(
               double.parse(String.fromCharCodes(buffer)),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x30: // U+0030 DIGIT ZERO character (0)
@@ -1567,25 +1621,25 @@ Iterable<_Token> _tokenize(String file) sync* {
           .exponent: // "0e0", "-0e0", "00e0", "1e0", "-00e0", "0.0e0", "-0.0e0", "00.0e0", "1.0e0", "-00.0e0", "0e-0", "-0e-0", "00e-0", "1e-0", "-00e-0", "0.0e-0", "-0.0e-0", "00.0e-0", "1.0e-0", "-00.0e-0"
         switch (current) {
           case -1:
-            yield _DoubleToken(
+            _emit(_DoubleToken(
               double.parse(String.fromCharCodes(buffer)),
               line,
               column,
               start,
               index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            ));
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _DoubleToken(
+            _emit(_DoubleToken(
               double.parse(String.fromCharCodes(buffer)),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.main;
@@ -1599,15 +1653,15 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _DoubleToken(
+            _emit(_DoubleToken(
               double.parse(String.fromCharCodes(buffer)),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x30: // U+0030 DIGIT ZERO character (0)
@@ -1672,25 +1726,25 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.hex:
         switch (current) {
           case -1:
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 16),
               line,
               column,
               start,
               index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            ));
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 16),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.main;
@@ -1704,15 +1758,15 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(
+            _emit(_IntegerToken(
               int.parse(String.fromCharCodes(buffer), radix: 16),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x30: // U+0030 DIGIT ZERO character (0)
@@ -1749,22 +1803,22 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.dot1: // "."
         switch (current) {
           case -1:
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            _emit(_SymbolToken(0x2E, line, column, start, index - 1));
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
+            _emit(_SymbolToken(0x2E, line, column, start, index - 1));
             start = index;
             mode = _TokenizerMode.main;
           case 0x22: // U+0022 QUOTATION MARK character (")
-            yield _SymbolToken(0x2E, line, column, start, index);
+            _emit(_SymbolToken(0x2E, line, column, start, index));
             assert(buffer.isEmpty);
             start = index;
             mode = _TokenizerMode.doubleQuote;
           case 0x27: // U+0027 APOSTROPHE character (')
-            yield _SymbolToken(0x2E, line, column, start, index);
+            _emit(_SymbolToken(0x2E, line, column, start, index));
             assert(buffer.isEmpty);
             start = index;
             mode = _TokenizerMode.quote;
@@ -1778,8 +1832,8 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(0x2E, line, column, start, index - 1));
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
@@ -1794,7 +1848,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x37: // U+0037 DIGIT SEVEN character (7)
           case 0x38: // U+0038 DIGIT EIGHT character (8)
           case 0x39: // U+0039 DIGIT NINE character (9)
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
+            _emit(_SymbolToken(0x2E, line, column, start, index - 1));
             assert(buffer.isEmpty);
             start = index - 1;
             mode = _TokenizerMode.integerOnly;
@@ -1852,7 +1906,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x79: // U+0079 LATIN SMALL LETTER Y character
           case 0x7A: // U+007A LATIN SMALL LETTER Z character
           case 0x5F: // U+005F LOW LINE character (_)
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
+            _emit(_SymbolToken(0x2E, line, column, start, index - 1));
             assert(buffer.isEmpty);
             start = index - 1;
             mode = _TokenizerMode.identifier;
@@ -1874,13 +1928,13 @@ Iterable<_Token> _tokenize(String file) sync* {
               column,
             );
           case 0x2E: // U+002E FULL STOP character (.)
-            yield _SymbolToken(
+            _emit(_SymbolToken(
               _SymbolToken.tripleDot,
               line,
               column,
               start,
               index,
-            );
+            ));
             start = index;
             mode = _TokenizerMode.main;
           default:
@@ -1894,25 +1948,25 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.identifier:
         switch (current) {
           case -1:
-            yield _IdentifierToken(
+            _emit(_IdentifierToken(
               String.fromCharCodes(buffer),
               line,
               column,
               start,
               index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
+            ));
+            _emit(_EofToken(line, column, index - 1, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
-            yield _IdentifierToken(
+            _emit(_IdentifierToken(
               String.fromCharCodes(buffer),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.main;
@@ -1926,25 +1980,25 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IdentifierToken(
+            _emit(_IdentifierToken(
               String.fromCharCodes(buffer),
               line,
               column,
               start,
               index - 1,
-            );
+            ));
             buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
+            _emit(_SymbolToken(current, line, column, index - 1, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
-            yield _IdentifierToken(
+            _emit(_IdentifierToken(
               String.fromCharCodes(buffer),
               line,
               column,
               start,
               index,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.dot1;
@@ -2036,13 +2090,13 @@ Iterable<_Token> _tokenize(String file) sync* {
               column,
             );
           case 0x27: // U+0027 APOSTROPHE character (')
-            yield _StringToken(
+            _emit(_StringToken(
               String.fromCharCodes(buffer),
               line,
               column,
               start,
               index,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.endQuote;
@@ -2270,13 +2324,13 @@ Iterable<_Token> _tokenize(String file) sync* {
               column,
             );
           case 0x22: // U+0022 QUOTATION MARK character (")
-            yield _StringToken(
+            _emit(_StringToken(
               String.fromCharCodes(buffer),
               line,
               column,
               start,
               index,
-            );
+            ));
             buffer.clear();
             start = index;
             mode = _TokenizerMode.endQuote;
@@ -2491,8 +2545,8 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.endQuote:
         switch (current) {
           case -1:
-            yield _EofToken(line, column, start, index);
-            return;
+            _emit(_EofToken(line, column, start, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
           case 0x20: // U+0020 SPACE character
@@ -2508,7 +2562,7 @@ Iterable<_Token> _tokenize(String file) sync* {
           case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
           case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
           case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _SymbolToken(current, line, column, start, index);
+            _emit(_SymbolToken(current, line, column, start, index));
             start = index;
             mode = _TokenizerMode.main;
           case 0x2E: // U+002E FULL STOP character (.)
@@ -2544,8 +2598,8 @@ Iterable<_Token> _tokenize(String file) sync* {
       case _TokenizerMode.comment:
         switch (current) {
           case -1:
-            yield _EofToken(line, column, start, index);
-            return;
+            _emit(_EofToken(line, column, start, index));
+            _done = true; return _hasCurrent;
           case 0x0A: // U+000A LINE FEED (LF)
           case 0x0D: // U+000D CARRIAGE RETURN (CR)
             start = index;
@@ -2586,6 +2640,53 @@ Iterable<_Token> _tokenize(String file) sync* {
             mode = _TokenizerMode.blockComment;
         }
     }
+      if (_hasCurrent) return true;
+    }
+  }
+}
+
+/// Pull-based iterator that merges two adjacent `:` tokens into one `::` token.
+class _QualifierMerger implements Iterator<_Token> {
+  _QualifierMerger(this._source);
+
+  final Iterator<_Token> _source;
+  late _Token _current;
+  _Token? _buffered;
+
+  @override
+  _Token get current => _current;
+
+  @override
+  bool moveNext() {
+    final _Token first;
+    if (_buffered case final _Token buffered) {
+      first = buffered;
+      _buffered = null;
+    } else if (_source.moveNext()) {
+      first = _source.current;
+    } else {
+      return false;
+    }
+    if (first is _SymbolToken && first.symbol == _SymbolToken.colon) {
+      if (_source.moveNext()) {
+        final _Token next = _source.current;
+        if (next is _SymbolToken &&
+            next.symbol == _SymbolToken.colon &&
+            next.start == first.end) {
+          _current = _SymbolToken(
+            _SymbolToken.doubleColon,
+            first.line,
+            first.column,
+            first.start,
+            next.end,
+          );
+          return true;
+        }
+        _buffered = next;
+      }
+    }
+    _current = first;
+    return true;
   }
 }
 
@@ -2597,12 +2698,12 @@ Iterable<_Token> _tokenize(String file) sync* {
 /// Test library files can be parsed by using [readLibraryFile].
 class _Parser {
   _Parser(
-    Iterable<_Token> source,
+    Iterator<_Token> source,
     this.sourceIdentifier,
     this._limits, {
     List<int>? lineStarts,
   }) : _lineStarts = lineStarts,
-       _source = _mergeQualifiers(source).iterator..moveNext();
+       _source = _QualifierMerger(source)..moveNext();
 
   /// See [_lineStarts]; null when source locations are not tracked.
   final List<int>? _lineStarts;
@@ -2654,39 +2755,6 @@ class _Parser {
     final T result = read();
     _depth -= 1;
     return result;
-  }
-
-  /// Merges two adjacent `:` tokens into one `::` token, so the parser can
-  /// tell `core::Button` from a `key: value` separator without lookahead.
-  static Iterable<_Token> _mergeQualifiers(Iterable<_Token> source) sync* {
-    _SymbolToken? pendingColon;
-    for (final _Token token in source) {
-      final bool isColon =
-          token is _SymbolToken && token.symbol == _SymbolToken.colon;
-      if (pendingColon != null) {
-        if (isColon && token.start == pendingColon.end) {
-          yield _SymbolToken(
-            _SymbolToken.doubleColon,
-            pendingColon.line,
-            pendingColon.column,
-            pendingColon.start,
-            token.end,
-          );
-          pendingColon = null;
-          continue;
-        }
-        yield pendingColon;
-        pendingColon = null;
-      }
-      if (isColon) {
-        pendingColon = token;
-      } else {
-        yield token;
-      }
-    }
-    if (pendingColon != null) {
-      yield pendingColon;
-    }
   }
 
   final Iterator<_Token> _source;
@@ -3092,7 +3160,8 @@ class _Parser {
       return result;
     } else if (_source.current is _StringToken) {
       final String result = (_source.current as _StringToken).value;
-      if (utf8Length(result) > _limits.maxStringBytes) {
+      if (result.length > _limits.maxStringBytes ~/ 3 &&
+          utf8Length(result) > _limits.maxStringBytes) {
         _limitError(
           CraftLimit.maxStringBytes,
           'A string longer than ${_limits.maxStringBytes} bytes',
@@ -3518,19 +3587,19 @@ class _Parser {
     return value;
   }
 
-  Iterable<WidgetDeclaration> _readWidgetDeclarations() sync* {
-    var count = 0;
+  List<WidgetDeclaration> _readWidgetDeclarations() {
+    final List<WidgetDeclaration> declarations = <WidgetDeclaration>[];
     while (_foundIdentifier('widget') || _foundIdentifier('export')) {
-      count += 1;
-      if (count > _limits.maxDeclarations) {
+      if (declarations.length >= _limits.maxDeclarations) {
         _limitError(
           CraftLimit.maxDeclarations,
           'More than ${_limits.maxDeclarations} declarations',
           _source.current,
         );
       }
-      yield _readWidgetDeclaration();
+      declarations.add(_readWidgetDeclaration());
     }
+    return declarations;
   }
 
   Import _readImport() {
@@ -3544,10 +3613,12 @@ class _Parser {
     return _withSourceRange(Import(LibraryName(parts)), start);
   }
 
-  Iterable<Import> _readImports() sync* {
+  List<Import> _readImports() {
+    final List<Import> imports = <Import>[];
     while (_foundIdentifier('import')) {
-      yield _readImport();
+      imports.add(_readImport());
     }
+    return imports;
   }
 
   DynamicMap readDataFile() {
@@ -3558,8 +3629,8 @@ class _Parser {
 
   RemoteWidgetLibrary readLibraryFile() {
     final result = RemoteWidgetLibrary(
-      _readImports().toList(),
-      _readWidgetDeclarations().toList(),
+      _readImports(),
+      _readWidgetDeclarations(),
     );
     if (result.widgets.isEmpty) {
       _expectEof('keywords "import" or "widget", or end of file');
