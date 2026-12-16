@@ -445,6 +445,58 @@ void main() {
     expect(registry.offeredComponents(_core), <String>['Text']);
   });
 
+  test('host functions need a library that can qualify them', () {
+    final TemplateRegistry registry = TemplateRegistry();
+    final int revision = registry.revision;
+    for (final List<String> parts in <List<String>>[
+      <String>[],
+      <String>['a', ''],
+      <String>['core'],
+      <String>['a b'],
+      <String>['state'],
+    ]) {
+      for (final Map<String, LocalFunction> functions
+          in <Map<String, LocalFunction>>[
+            <String, LocalFunction>{},
+            <String, LocalFunction>{
+              'f': LocalFunction(
+                arguments: const <String, FunctionArgType>{},
+                implementation: (_) => 1,
+              ),
+            },
+          ]) {
+        expect(
+          () => registry.setHostFunctions(LibraryName(parts), functions),
+          throwsArgumentError,
+          reason: '$parts',
+        );
+      }
+    }
+    expect(registry.revision, revision);
+  });
+
+  test('host functions keep the library name as registered', () {
+    final List<String> parts = <String>['fmt'];
+    final TemplateRegistry registry = TemplateRegistry()
+      ..setHostFunctions(LibraryName(parts), <String, LocalFunction>{
+        'hi': LocalFunction(
+          arguments: const <String, FunctionArgType>{},
+          implementation: (_) => 'hello',
+        ),
+      });
+    parts[0] = 'evil';
+    registry.setHostFunctions(
+      const LibraryName(<String>['other']),
+      const <String, LocalFunction>{},
+    );
+    const LibraryName evil = LibraryName(<String>['evil']);
+    expect(registry.functionsFor(evil).contains('evil::hi'), isFalse);
+    expect(
+      registry.removeHostFunctions(const LibraryName(<String>['fmt'])),
+      isTrue,
+    );
+  });
+
   test('a dependency declaration is copied at registration', () {
     final Set<LibraryName> optional = <LibraryName>{};
     final List<HostRequirement> requires = <HostRequirement>[];
