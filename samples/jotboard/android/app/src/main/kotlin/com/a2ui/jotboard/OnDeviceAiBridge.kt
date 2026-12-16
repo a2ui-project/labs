@@ -52,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -82,6 +83,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val decisionClient: DecisionMaker by lazy { DecisionMaking.getClient() }
     private val promptClient: GenerativeModel by lazy { Generation.getClient() }
+    private var promptDownloadStarted = false
     private var speechRecognizer: SpeechRecognizer? = null
 
     fun dispose() {
@@ -463,8 +465,29 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     val structuredReady = runCatching {
                         promptClient.isStructuredOutputFeatureAvailable()
                     }.getOrDefault(false)
-                    val baseReady = promptClient.checkStatus() == FeatureStatus.AVAILABLE
-                    structuredReady || baseReady
+                    val promptStatus = promptClient.checkStatus()
+                    Log.i(
+                        TAG,
+                        "promptClient status=$promptStatus structuredReady=$structuredReady",
+                    )
+                    if (promptStatus == FeatureStatus.DOWNLOADABLE && !isOffline && !promptDownloadStarted) {
+                        promptDownloadStarted = true
+                        scope.launch(Dispatchers.IO) {
+                            Log.i(TAG, "Starting promptClient.download()...")
+                            runCatching {
+                                promptClient.download().collect { dlStatus ->
+                                    Log.i(TAG, "promptClient.download: $dlStatus")
+                                }
+                            }.onFailure { err ->
+                                Log.e(TAG, "promptClient.download failed", err)
+                                promptDownloadStarted = false
+                            }
+                        }
+                    }
+                    structuredReady ||
+                        promptStatus == FeatureStatus.AVAILABLE ||
+                        promptStatus == FeatureStatus.DOWNLOADABLE ||
+                        promptStatus == FeatureStatus.DOWNLOADING
                 }.getOrDefault(false)
 
                 Pair(dStatus, pAvail)
