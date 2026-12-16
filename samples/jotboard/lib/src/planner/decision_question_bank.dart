@@ -166,11 +166,62 @@ abstract final class DecisionQuestionBank {
         'cap=${summary.budgetCap?.toStringAsFixed(2) ?? 'none'} '
         'over=${summary.isOverBudget} near=${summary.isNearBudget}',
       );
+      if (summary.expenses.isNotEmpty) {
+        final items = summary.expenses
+            .take(6)
+            .map((e) => '${e.label} (\$${e.cost.toStringAsFixed(2)})')
+            .join(', ');
+        buf.writeln('Expenses: $items');
+      }
+    }
+    if (summary.events.isNotEmpty) {
+      final eventLines = summary.events
+          .take(6)
+          .map((e) {
+            final start = e.start.toIso8601String().substring(0, 16);
+            final end = e.end.toIso8601String().substring(11, 16);
+            final loc = e.location != null ? ' @ ${e.location}' : '';
+            return '${e.title} ($start-$end$loc)';
+          })
+          .join('; ');
+      buf.writeln('Schedule events: $eventLines');
     }
     if (summary.overlappingEventTitles.isNotEmpty) {
       buf.writeln(
         'overlaps: ${summary.overlappingEventTitles.take(4).join('; ')}',
       );
+    }
+    if (summary.options.isNotEmpty) {
+      final optionLines = summary.options
+          .take(4)
+          .map((o) {
+            final attrs = o.attributes.entries
+                .take(3)
+                .map((e) => '${e.key}: ${e.value}')
+                .join(', ');
+            return attrs.isEmpty ? o.name : '${o.name} ($attrs)';
+          })
+          .join(' vs ');
+      buf.writeln('Comparison options: $optionLines');
+    }
+    if (summary.assignments.isNotEmpty) {
+      final assignLines = summary.assignments
+          .take(6)
+          .map((a) {
+            final tags = a.dietaryTags.isEmpty
+                ? ''
+                : ' [${a.dietaryTags.join(', ')}]';
+            return '${a.person} bringing ${a.item}$tags';
+          })
+          .join('; ');
+      buf.writeln('Assignments: $assignLines');
+    }
+    if (summary.tasks.isNotEmpty) {
+      final taskLines = summary.tasks
+          .take(6)
+          .map((t) => t.owner != null ? '${t.label} (${t.owner})' : t.label)
+          .join('; ');
+      buf.writeln('Tasks: $taskLines');
     }
     if (summary.risks.isNotEmpty) {
       final topRisk = summary.risks.first;
