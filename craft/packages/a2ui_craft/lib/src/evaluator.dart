@@ -320,7 +320,7 @@ class _Evaluation {
         key = functionKey;
     }
     final LocalFunction function = evaluator.functions[key]!;
-    checkCallArguments(call, function.arguments.keys.toSet());
+    checkCallArgumentMap(call, function.arguments);
     return invokeFunction(
       key,
       function,
@@ -344,6 +344,24 @@ void checkCallArguments(ConstructorCall call, Set<String> parameters) {
         EvaluationErrorKind.invalidArgument,
         '${call.name} has no argument named $argument. '
         '${parameters.isEmpty ? 'It takes none.' : 'It takes ${parameters.join(', ')}.'}',
+      );
+    }
+  }
+}
+
+/// Throws an [EvaluationException] of kind
+/// [EvaluationErrorKind.invalidArgument] when [call] passes an argument that
+/// is not a key of [parameters].
+void checkCallArgumentMap(
+  ConstructorCall call,
+  Map<String, Object?> parameters,
+) {
+  for (final String argument in call.arguments.keys) {
+    if (!parameters.containsKey(argument)) {
+      throw EvaluationException(
+        EvaluationErrorKind.invalidArgument,
+        '${call.name} has no argument named $argument. '
+        '${parameters.isEmpty ? 'It takes none.' : 'It takes ${parameters.keys.join(', ')}.'}',
       );
     }
   }

@@ -27,7 +27,7 @@ export 'src/a2ui_catalog.dart';
 export 'src/a2ui_props.dart';
 export 'src/canonical_json.dart';
 export 'src/dependencies.dart';
-export 'src/evaluator.dart' hide checkCallArguments;
+export 'src/evaluator.dart' hide checkCallArgumentMap, checkCallArguments;
 export 'src/expansion.dart';
 export 'src/functions.dart';
 export 'src/limits.dart';

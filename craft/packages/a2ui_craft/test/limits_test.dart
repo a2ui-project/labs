@@ -683,4 +683,41 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
     expect(output.errors, isEmpty);
     expect((output.root as WidgetNode).arguments['b'], <Object>[1, 2, 3]);
   });
+
+  test('scalar primitive arguments still charge maxNodes exactly', () {
+    // Each Text(a: 1, b: "two", c: true, d: 3.5) is 5 nodes (4 scalars + 1 widget).
+    // List(children: [Text, Text]) is 1 (List) + 1 (children list) + 2*5 = 12 nodes.
+    const String source =
+        'import core;\n'
+        'widget root = List(children: [...for x in data.xs: '
+        'Text(a: 1, b: "two", c: true, d: 3.5)]);';
+    final Map<String, Object?> data = <String, Object?>{
+      'xs': <int>[1, 2],
+    };
+    final TemplateRegistry exact = _registry(
+      source,
+      limits: CraftLimits(maxNodes: 12),
+    );
+    final Expansion ok = CraftRuntime(
+      exact,
+      library: _main,
+      widget: 'root',
+      data: data,
+    ).expand();
+    expect(ok.errors, isEmpty);
+    expect(ok.nodes, 12);
+
+    final TemplateRegistry short = _registry(
+      source,
+      limits: CraftLimits(maxNodes: 10),
+    );
+    final Expansion stopped = CraftRuntime(
+      short,
+      library: _main,
+      widget: 'root',
+      data: data,
+    ).expand();
+    expect(stopped.errors.single.node.kind, ExpansionErrorKind.nodesExceeded);
+    expect(stopped.nodes, 11);
+  });
 }
