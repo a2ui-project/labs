@@ -66,6 +66,8 @@
 #   build: path     expands the output of the builder at path for the key
 #                   `key` and the argument `arg` (a data file); expect checks
 #                   that output like an expansion.
+#   keep: path      tells the runtime that the builder at path has only the
+#                   outputs of the keys `keys` (requirement 11).
 #   runnable: path  expect {runnable: whether the value at path does
 #                   anything when fired}.
 # After a fire, data, args or register step the root is expanded again and
@@ -2102,6 +2104,48 @@
 
 # updates
 
+- name: a_builder_drops_the_state_of_keys_it_no_longer_has
+  action: expand_template
+  features: [F-CRAFT-RT-11]
+  description: "When the host says that a builder has only some keys, the instances in the outputs of other keys are dropped: their handlers fail with unknownState and an output expanded again for such a key starts from its initial state. The outputs of the keys kept keep their state, whether or not they are expanded again."
+  libraries:
+    main: |
+      import core;
+      widget Counter { n: 0 } = Button(onPressed: set state.n = add(a: state.n, b: 1));
+      widget root = List(builder: (item) => Counter());
+  expect:
+    tree: {$: widget, name: "core::List", args: {builder: {$: builder}}}
+  steps:
+    - build: [builder]
+      key: a
+      arg: "{ }"
+      expect:
+        states: [{at: [builder, a], widget: "main::Counter", value: {"n": {$: int, value: 0}}}]
+    - build: [builder]
+      key: 1
+      arg: "{ }"
+      expect:
+        states: [{at: [builder, 1], widget: "main::Counter", value: {"n": {$: int, value: 0}}}]
+    - fire: [builder, a, onPressed]
+      expect: {}
+    - fire: [builder, 1, onPressed]
+      expect: {}
+    - keep: [builder]
+      keys: [1, c]
+      expect: {}
+    - fire: [builder, a, onPressed]
+      expect:
+        fire_errors: [unknownState]
+    - build: [builder]
+      key: a
+      arg: "{ }"
+      expect:
+        states: [{at: [builder, a], widget: "main::Counter", value: {"n": {$: int, value: 0}}}]
+    - build: [builder]
+      key: 1
+      arg: "{ }"
+      expect:
+        states: [{at: [builder, 1], widget: "main::Counter", value: {"n": {$: int, value: 1}}}]
 - name: data_and_argument_updates_expand_again
   action: expand_template
   features: [F-CRAFT-RT-13]

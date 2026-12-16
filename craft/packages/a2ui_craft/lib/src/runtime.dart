@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'package:meta/meta.dart' show visibleForTesting;
+
 import 'evaluator.dart';
 import 'expansion.dart';
 import 'functions.dart';
@@ -203,6 +205,18 @@ class CraftRuntime {
   CraftLimitException? _dataLimit;
   MediaContext? _media;
   final Map<Object, StateInstance> _instances = <Object, StateInstance>{};
+
+  /// The keys whose outputs were expanded, by the path of their builder, so
+  /// that [keepBuilderKeys] finds the keys a builder no longer has without
+  /// walking every instance.
+  final Map<PathKey, NameMap<Object, bool>> _outputKeys =
+      <PathKey, NameMap<Object, bool>>{};
+
+  /// How many instances and builder paths the runtime keeps, for tests that
+  /// check that they stay bounded.
+  @visibleForTesting
+  ({int instances, int builders}) get retained =>
+      (instances: _instances.length, builders: _outputKeys.length);
   final List<void Function()> _listeners = <void Function()>[];
 
   /// Each declaration's initial state, converted once and shared by its
@@ -362,7 +376,64 @@ class CraftRuntime {
             key.parts.length - 2,
           ),
     );
+    // A builder in a kept output is below a builder of the root.
+    _outputKeys.removeWhere(
+      (PathKey builder, _) =>
+          !builders.isAtOrBelow(builder.parts, builder.hashes),
+    );
     return pass.expansion(root);
+  }
+
+  /// Tells the runtime that [builder] has only the outputs of [keys] (such
+  /// as the keys of a list's items), so that it drops the state of the
+  /// instances in its outputs for other keys: an output expanded again for
+  /// such a key starts from its initial state (see the `craft_runtime`
+  /// blueprint, requirement 11). The outputs of [keys] keep their state,
+  /// whether or not the host expands them again.
+  ///
+  /// Throws an [ArgumentError] when a key is neither a string nor an
+  /// integer.
+  void keepBuilderKeys(BuilderNode builder, Iterable<Object> keys) {
+    final NameMap<Object, bool> kept = NameMap<Object, bool>();
+    for (final Object key in keys) {
+      if (key is! String && key is! int) {
+        throw ArgumentError.value(key, 'keys', 'Must be strings or integers');
+      }
+      kept[key] = true;
+    }
+    final NamePath at = (builder.closure as _PlacedBuilder).path;
+    final NameMap<Object, bool>? expanded =
+        _outputKeys[PathKey(0, at, at.hashes)];
+    if (expanded == null) return;
+    final NameMap<Object, bool> gone = NameMap<Object, bool>();
+    for (final Object key in expanded.keys.toList()) {
+      final int hash = keyHash(key);
+      if (kept.getWithHash(key, hash) == null) {
+        gone.putWithHash(key, hash, true);
+        expanded.remove(key);
+      }
+    }
+    if (gone.isEmpty) return;
+    final int length = at.length;
+    // Whether the first [count] parts of [key] are a path in a gone output.
+    bool inGone(PathKey key, int count) {
+      if (count <= length) return false;
+      for (int i = 0; i < length; i += 1) {
+        if (key.hashes[i] != at.hashes[i] || key.parts[i] != at[i]) {
+          return false;
+        }
+      }
+      return gone.getWithHash(key.parts[length], key.hashes[length]) != null;
+    }
+
+    // The parts of an instance's key are its path, then its widget name.
+    _instances.removeWhere(
+      (Object key, _) => inGone(key as PathKey, key.parts.length - 2),
+    );
+    // And the keys recorded for the builders in those outputs.
+    _outputKeys.removeWhere(
+      (PathKey builder, _) => inGone(builder, builder.parts.length),
+    );
   }
 
   /// Expands the output of [builder] for the argument [argument], at the
@@ -378,7 +449,11 @@ class CraftRuntime {
     final Pass pass = Pass(this);
     final _PlacedBuilder placed = builder.closure as _PlacedBuilder;
     final _Builder closure = placed.builder;
-    final NamePath path = placed.path.child(key, keyHash(key));
+    final int hash = keyHash(key);
+    final NamePath path = placed.path.child(key, hash);
+    (_outputKeys[PathKey(0, placed.path, placed.path.hashes)] ??=
+            NameMap<Object, bool>())
+        .putWithHash(key, hash, true);
     final Object root;
     try {
       final Object value;
@@ -588,6 +663,18 @@ final class _PathTrie {
 
   final NameMap<Object, _PathTrie> _children = NameMap<Object, _PathTrie>();
   bool _end = false;
+
+  /// Whether one of the paths is [parts], whose hashes are [hashes], or a
+  /// prefix of it.
+  bool isAtOrBelow(List<Object> parts, List<int> hashes) {
+    _PathTrie? node = this;
+    for (int i = 0; i < parts.length; i += 1) {
+      if (node!._end) return true;
+      node = node._children.getWithHash(parts[i], hashes[i]);
+      if (node == null) return false;
+    }
+    return node!._end;
+  }
 
   /// Whether one of the paths is a proper prefix of the first [length] parts
   /// of [parts], whose hashes are [hashes].

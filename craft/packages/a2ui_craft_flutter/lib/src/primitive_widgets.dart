@@ -60,18 +60,22 @@ class PrimitiveWidgetLibrary extends PrimitiveLibrary {
 /// have their own accessors.
 class PrimitiveArguments {
   /// Wraps [node]; [render] renders a node of the expansion, [fire] fires a
-  /// handler with event arguments, [build] expands a builder's output, and
-  /// [report] reports a problem the primitive found in its arguments.
+  /// handler with event arguments, [build] expands a builder's output, [keep]
+  /// tells the runtime which keys a builder still has (see
+  /// `CraftRuntime.keepBuilderKeys`), and [report] reports a problem the
+  /// primitive found in its arguments.
   const PrimitiveArguments(
     this.node, {
     required Widget Function(Object node) render,
     required void Function(Object handler, Map<String, Object?> arguments) fire,
     required Widget Function(BuilderNode builder, Object key, Object? argument)
     build,
+    void Function(BuilderNode builder, Iterable<Object> keys)? keep,
     void Function(String message)? report,
   }) : _render = render,
        _fire = fire,
        _build = build,
+       _keep = keep,
        _report = report;
 
   /// The primitive's node.
@@ -81,6 +85,7 @@ class PrimitiveArguments {
   final void Function(Object handler, Map<String, Object?> arguments) _fire;
   final Widget Function(BuilderNode builder, Object key, Object? argument)
   _build;
+  final void Function(BuilderNode builder, Iterable<Object> keys)? _keep;
   final void Function(String message)? _report;
 
   /// Reports a problem with the arguments to the host, as a
@@ -144,4 +149,12 @@ class PrimitiveArguments {
         ),
         _ => null,
       };
+
+  /// Tells the runtime that the builder in the argument [name] has only the
+  /// outputs of [keys] (such as the keys of a list's items), so that the
+  /// state in the outputs of other keys is dropped; does nothing when the
+  /// argument is no builder.
+  void keepBuilderKeys(String name, Iterable<Object> keys) {
+    if (this[name] case final BuilderNode builder) _keep?.call(builder, keys);
+  }
 }
