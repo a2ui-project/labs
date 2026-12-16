@@ -109,6 +109,22 @@ final class LocalNotebookRepository {
     return updated;
   }
 
+  Future<Notebook> deleteNote(String notebookId, String noteId) async {
+    final notebooks = List<Notebook>.of(await loadNotebooks());
+    final idx = notebooks.indexWhere((n) => n.id == notebookId);
+    if (idx < 0) {
+      throw StateError('Unknown notebook id: $notebookId');
+    }
+    final updatedNotes = notebooks[idx].notes
+        .where((n) => n.id != noteId)
+        .toList();
+    final updated = notebooks[idx].copyWith(notes: updatedNotes);
+    notebooks[idx] = updated;
+    _cache = notebooks;
+    await _writeAtomic(notebooks);
+    return updated;
+  }
+
   Future<Notebook> updateTaskStatus(
     String notebookId,
     String taskId,

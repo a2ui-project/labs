@@ -159,5 +159,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Test malformed note'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
+
+    // Clear the error SnackBar and scroll up past the FAB so the last note's
+    // delete button is unobstructed in the 800x600 test viewport.
+    ScaffoldMessenger.of(tester.element(find.byType(Scaffold)))
+        .clearSnackBars();
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).last, const Offset(0, -300));
+    await tester.pumpAndSettle();
+
+    // Deleting the note removes it and recomposes the dashboard cleanly.
+    final deleteBtn = find.byTooltip('Delete note').last;
+    await tester.tap(deleteBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('Test malformed note'), findsNothing);
   });
 }

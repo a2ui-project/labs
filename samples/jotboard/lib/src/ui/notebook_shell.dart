@@ -156,7 +156,10 @@ class _NotebookShellState extends State<NotebookShell> {
     await _recompose(replaceSurface: true);
   }
 
-  Future<void> _recompose({required bool replaceSurface}) async {
+  Future<void> _recompose({
+    required bool replaceSurface,
+    bool forceRefresh = false,
+  }) async {
     final notebook = _activeNotebook;
     if (notebook == null || notebook.notes.isEmpty) {
       setState(() {
@@ -175,7 +178,7 @@ class _NotebookShellState extends State<NotebookShell> {
 
     try {
       final summary = _reducer.reduce(notebook);
-      final plan = await _planner.plan(summary);
+      final plan = await _planner.plan(summary, forceRefresh: forceRefresh);
       final hasSurface =
           _processor.model.getSurface(A2uiSurfaceCompiler.surfaceId) != null;
       final envelopes = !hasSurface
@@ -369,6 +372,17 @@ class _NotebookShellState extends State<NotebookShell> {
                     _activePlan!.archetype.toUpperCase(),
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
+                IconButton(
+                  icon: const Icon(Icons.refresh, size: 18),
+                  tooltip: 'Regenerate UI',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _isLoading
+                      ? null
+                      : () => _recompose(
+                          replaceSurface: false,
+                          forceRefresh: true,
+                        ),
+                ),
               ],
             ),
           ),
@@ -381,7 +395,8 @@ class _NotebookShellState extends State<NotebookShell> {
                     isLoading: _isLoading,
                     surface: surface,
                     error: _error,
-                    onRetry: () => _recompose(replaceSurface: false),
+                    onRetry: () =>
+                        _recompose(replaceSurface: false, forceRefresh: true),
                     onOpenCapture: _openCaptureSheet,
                   )
                 : _buildRawNotesList(notebook),
@@ -413,16 +428,46 @@ class _NotebookShellState extends State<NotebookShell> {
             leading: Icon(icon),
             title: Text(note.rawText),
             subtitle: Text('${note.kind.name} · ${note.extractionStatus.name}'),
-            trailing: note.extractionStatus == ExtractionStatus.failed
-                ? ActionChip(
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (note.extractionStatus == ExtractionStatus.failed)
+                  ActionChip(
                     label: const Text('Retry'),
                     onPressed: () => _retryExtraction(notebook.id, note),
                   )
-                : null,
+                else
+                  IconButton(
+                    icon: const Icon(Icons.refresh, size: 20),
+                    tooltip: 'Re-extract note',
+                    onPressed: () => _retryExtraction(notebook.id, note),
+                  ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline, size: 20),
+                  tooltip: 'Delete note',
+                  onPressed: () => _deleteNote(notebook.id, note),
+                ),
+              ],
+            ),
           ),
         );
       },
     );
+  }
+
+  Future<void> _deleteNote(String notebookId, NoteEntry note) async {
+    final updatedNotebook = await widget.repository.deleteNote(
+      notebookId,
+      note.id,
+    );
+    if (!mounted) return;
+    setState(() {
+      _notebooks = _notebooks
+          .map((n) => n.id == updatedNotebook.id ? updatedNotebook : n)
+          .toList();
+    });
+    debugPrint('[JotBoard] deleted note ${note.id} from $notebookId');
+    await _recompose(replaceSurface: false);
   }
 
   Future<void> _retryExtraction(String notebookId, NoteEntry note) async {
