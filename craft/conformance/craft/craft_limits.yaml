@@ -1313,6 +1313,64 @@
     tree: {$: error, kind: stepsExceeded}
     errors:
       - {at: [], kind: stepsExceeded}
+- name: template_calls_count_their_arguments
+  action: expand_template
+  features: [F-CRAFT-LIMIT-08]
+  description:
+    "A template call keeps each argument for its first read, a step per 16: E with 16 arguments is
+    the call, one more step, the Text call and its text, 4 steps, within maxSteps 4 (with 15
+    arguments, 3)."
+  limits: {maxSteps: 4}
+  libraries:
+    main: |
+      import core;
+      widget E = Text(text: "ok");
+      widget root = E(a0: 0, a1: 0, a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0, a8: 0, a9: 0, a10: 0, a11: 0, a12: 0, a13: 0, a14: 0, a15: 0);
+  expect:
+    tree: {$: widget, name: core::Text, args: {text: ok}}
+- name: template_calls_count_their_arguments_beyond
+  action: expand_template
+  features: [F-CRAFT-LIMIT-08]
+  description: "Control case for template_calls_count_their_arguments: the same 4 steps, beyond maxSteps 3."
+  limits: {maxSteps: 3}
+  libraries:
+    main: |
+      import core;
+      widget E = Text(text: "ok");
+      widget root = E(a0: 0, a1: 0, a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0, a8: 0, a9: 0, a10: 0, a11: 0, a12: 0, a13: 0, a14: 0, a15: 0);
+  expect:
+    tree: {$: error, kind: stepsExceeded}
+    errors:
+      - {at: [], kind: stepsExceeded}
+- name: payloads_left_for_firing_count_their_references
+  action: expand_template
+  features: [F-CRAFT-LIMIT-08]
+  description:
+    "A payload left for firing counts its references and their parts, a step per 16, when the
+    expansion gives its node: seven data.a and event.x are 16 units, so the Button call, its
+    handler and one more step take 3 steps, within maxSteps 3."
+  limits: {maxSteps: 3}
+  libraries:
+    main: |
+      import core;
+      widget root = Button(onPressed: event "e" {k0: data.a, k1: data.a, k2: data.a, k3: data.a, k4: data.a, k5: data.a, k6: data.a, e: event.x});
+  data: "{a: 1}"
+  expect:
+    errors: []
+- name: payloads_left_for_firing_count_their_references_beyond
+  action: expand_template
+  features: [F-CRAFT-LIMIT-08]
+  description: "Control case for payloads_left_for_firing_count_their_references: the same 3 steps, beyond maxSteps 2."
+  limits: {maxSteps: 2}
+  libraries:
+    main: |
+      import core;
+      widget root = Button(onPressed: event "e" {k0: data.a, k1: data.a, k2: data.a, k3: data.a, k4: data.a, k5: data.a, k6: data.a, e: event.x});
+  data: "{a: 1}"
+  expect:
+    tree: {$: error, kind: stepsExceeded}
+    errors:
+      - {at: [], kind: stepsExceeded}
 - name: checked_values_are_steps
   action: expand_template
   features: [F-CRAFT-LIMIT-08]

@@ -1565,17 +1565,32 @@ class Pass {
     if (!references.any((Reference r) => r is EventArgReference)) {
       return evaluate(this);
     }
+    // Walking the references, and their parts, is a step per 16 (see the
+    // `craft_limits` blueprint, requirement 8).
+    int units = 0;
+    for (final Reference r in references) {
+      units += 1 + r.parts.length;
+    }
+    _charge(units ~/ 16);
+    void read(String key, Argument argument, int hash) {
+      try {
+        readArgument(env.arguments, key, hash, argument);
+      } on Failure {
+        // Kept by the argument, and thrown again when a firing reads it.
+      }
+    }
+
     for (final Reference r in references) {
       switch (r) {
-        case ArgsReference():
-          eachWithHash(env.arguments, (String key, Argument a, int hash) {
-            if (r.parts.isNotEmpty && r.parts.first != key) return;
-            try {
-              readArgument(env.arguments, key, hash, a);
-            } on Failure {
-              // Kept by the argument, and thrown again when a firing reads it.
-            }
-          });
+        case ArgsReference(parts: <Object>[]):
+          _chargeAllArguments(env);
+          eachWithHash(env.arguments, read);
+        case ArgsReference(parts: <Object>[final String name, ...]):
+          final int hash = partHashes(r.parts)[0];
+          if (lookupWithHash(env.arguments, name, hash)
+              case final Argument argument) {
+            read(name, argument, hash);
+          }
         case DataReference():
           observeData(r.parts);
         case MediaReference():
@@ -1636,8 +1651,13 @@ class Pass {
     });
   }
 
+  /// Reading every argument of [env] (`args` alone) is a step per 16
+  /// arguments (see the `craft_limits` blueprint, requirement 8).
+  void _chargeAllArguments(Env env) => _charge(env.arguments.length ~/ 16);
+
   Object _readArgs(List<Object> parts, Env env) {
     if (parts.isEmpty) {
+      _chargeAllArguments(env);
       final NameMap<String, Object> all = NameMap<String, Object>();
       eachWithHash(env.arguments, (String key, Argument a, int hash) {
         all.putWithHash(key, hash, readArgument(env.arguments, key, hash, a));
@@ -1748,6 +1768,9 @@ class Pass {
           }),
         );
       case WidgetCall(widget: final ResolvedName resolved):
+        // A template call keeps each argument for its first read: a step per
+        // 16 (see the `craft_limits` blueprint, requirement 8).
+        if (!resolved.isPrimitive) _charge(call.arguments.length ~/ 16);
         return resolved.isPrimitive
             ? PrimitiveThunk(resolved.fullName, call.arguments, env, call)
             : TemplateThunk(
