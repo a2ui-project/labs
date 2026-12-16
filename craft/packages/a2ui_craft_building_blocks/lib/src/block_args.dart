@@ -48,6 +48,11 @@ abstract interface class BlockArgs {
 
   /// Reports a problem with the arguments to the host.
   void reportError(String message);
+
+  /// The longest text, in UTF-16 code units, that the host shows in a text
+  /// argument: its `maxTextLength` (see the `craft_limits` blueprint,
+  /// requirement 11).
+  int get maxTextLength;
 }
 
 /// [BlockArgs] read from the expanded arguments of a primitive.
@@ -94,4 +99,7 @@ class CraftBlockArgs implements BlockArgs {
 
   @override
   void reportError(String message) => arguments.reportError(message);
+
+  @override
+  int get maxTextLength => arguments.limits.maxTextLength;
 }

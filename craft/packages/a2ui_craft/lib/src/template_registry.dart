@@ -325,6 +325,16 @@ class TemplateRegistry {
         _ => null,
       };
 
+  /// The text arguments of the registered primitive [name]: the strings its
+  /// metadata lists under `text` (see the `craft_limits` blueprint,
+  /// requirement 11).
+  List<String> primitiveTextArguments(FullyQualifiedWidgetName name) =>
+      switch (_libraries[name.library]) {
+        final _PrimitiveSnapshot library =>
+          library.textArguments[name.widget] ?? const <String>[],
+        _ => const <String>[],
+      };
+
   /// The metadata of the primitive that [name] denotes among [from]'s
   /// imports, or null when it denotes no primitive.
   Map<String, Object>? _primitiveMeta(LibraryName from, String name) {
@@ -699,6 +709,14 @@ class _PrimitiveSnapshot extends PrimitiveLibrary {
   final List<String> widgetNames;
 
   final Map<String, Map<String, Object>> meta;
+
+  /// The strings each primitive's metadata lists under `text`, without
+  /// repeats.
+  late final Map<String, List<String>> textArguments = <String, List<String>>{
+    for (final MapEntry<String, Map<String, Object>> entry in meta.entries)
+      if (entry.value['text'] case final List<Object?> listed)
+        entry.key: <String>{...listed.whereType<String>()}.toList(),
+  };
 
   @override
   Map<String, Map<String, Object?>> get widgetMeta => meta;

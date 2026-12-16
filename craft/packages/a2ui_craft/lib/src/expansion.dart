@@ -61,6 +61,13 @@ enum ExpansionErrorKind {
 
   /// The expansion has more than `maxNodes` nodes.
   nodesExceeded,
+
+  /// A primitive's text holds a string longer than `maxTextLength` (see the
+  /// `craft_limits` blueprint, requirement 11).
+  textTooLong,
+
+  /// The expansion places more than `maxTextUnits` code units of text.
+  textExceeded,
 }
 
 /// A primitive in an expansion: its fully qualified [name] and its arguments,
@@ -310,15 +317,34 @@ final class ExpansionError {
   }
 }
 
+/// A budget smaller than the limits for one expansion of a builder's output:
+/// what is left of the budget of a frame and of what a view shows (see the
+/// `craft_limits` blueprint, requirement 8). Each count is at least 0; one
+/// above its limit is the limit.
+final class ExpansionBudget {
+  /// Creates a budget of [steps] steps, [nodes] nodes and [text] code units
+  /// of text.
+  const ExpansionBudget({
+    required this.steps,
+    required this.nodes,
+    required this.text,
+  });
+
+  final int steps;
+  final int nodes;
+  final int text;
+}
+
 /// The result of expanding a template, or a builder's output.
 final class Expansion {
-  /// Creates an expansion that counted [steps] and [nodes].
+  /// Creates an expansion that counted [steps], [nodes] and [text].
   const Expansion(
     this.root,
     this.states,
     this.errors, {
     this.steps = 0,
     this.nodes = 0,
+    this.text = 0,
   });
 
   /// The root node: a [WidgetNode], a [HostWidgetNode] or an [ErrorNode].
@@ -335,6 +361,10 @@ final class Expansion {
   /// `craft_limits` blueprint, requirement 8).
   final int steps;
   final int nodes;
+
+  /// The code units of text that the expansion counted against
+  /// `maxTextUnits` (see the `craft_limits` blueprint, requirement 11).
+  final int text;
 
   /// The canonical JSON form (see the `craft_runtime` blueprint, requirement
   /// 2).

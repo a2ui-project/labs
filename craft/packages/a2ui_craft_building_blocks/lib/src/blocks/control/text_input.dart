@@ -50,6 +50,7 @@ Widget buildTextInput(BuildContext context, BlockArgs args) {
           placeholder: decodeString(args['placeholder']),
           type: decodeString(args['type']) ?? 'text',
           maxLength: decodePositiveInt(args['maxLength']),
+          maxTextLength: args.maxTextLength,
           invalid: decodeBool(args['invalid']) ?? false,
           focusNode: focusNode,
           onChanged: onChanged,
@@ -70,6 +71,7 @@ class TextInputField extends StatefulWidget {
     this.placeholder,
     this.type = 'text',
     this.maxLength,
+    this.maxTextLength = 8192,
     this.invalid = false,
     this.focusNode,
   });
@@ -88,6 +90,11 @@ class TextInputField extends StatefulWidget {
 
   /// The most characters the field accepts.
   final int? maxLength;
+
+  /// The most UTF-16 code units the field accepts, whatever [maxLength]:
+  /// the host's `maxTextLength`, so that no edit gives a value that the
+  /// expansion rejects (see the `craft_limits` blueprint, requirement 11).
+  final int maxTextLength;
 
   /// Whether the field shows (and announces) that its text is invalid.
   final bool invalid;
@@ -138,6 +145,9 @@ class _TextInputFieldState extends State<TextInputField> {
       autocorrect: !password,
       maxLength: widget.maxLength,
       maxLengthEnforcement: MaxLengthEnforcement.enforced,
+      inputFormatters: <TextInputFormatter>[
+        _CodeUnitLimit(widget.maxTextLength),
+      ],
       enabled: widget.onChanged != null,
       onChanged: widget.onChanged,
     );
@@ -147,5 +157,30 @@ class _TextInputFieldState extends State<TextInputField> {
             child: field,
           )
         : field;
+  }
+}
+
+/// Keeps a field's text within [max] UTF-16 code units: an edit beyond it is
+/// cut at the limit, without splitting a surrogate pair.
+class _CodeUnitLimit extends TextInputFormatter {
+  _CodeUnitLimit(this.max);
+
+  final int max;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final String text = newValue.text;
+    if (text.length <= max) return newValue;
+    final bool splitsPair = (text.codeUnitAt(max - 1) & 0xFC00) == 0xD800;
+    final int cut = splitsPair ? max - 1 : max;
+    return TextEditingValue(
+      text: text.substring(0, cut),
+      selection: TextSelection.collapsed(
+        offset: newValue.selection.end.clamp(0, cut),
+      ),
+    );
   }
 }

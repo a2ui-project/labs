@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:math' as math;
+
 import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:a2ui_craft/names.dart';
 import 'package:flutter/foundation.dart';
@@ -92,10 +94,15 @@ enum MediaSource {
 /// whenever the view is updated, since [hostWidgetBuilder] and
 /// [errorBuilder] may show something else.
 ///
-/// The builder outputs expanded in one frame share one budget (see the
-/// `craft_limits` blueprint, requirement 8): once they have reported the
-/// runtime's `maxSteps` steps or `maxNodes` nodes, an output shows what it
-/// showed before (nothing at first) and is expanded in a later frame.
+/// The expansions of one frame (the root's and the builder outputs') share
+/// one budget of the runtime's `maxSteps` steps, `maxNodes` nodes and
+/// `maxTextUnits` code units of text, and the root's expansion and the
+/// outputs the view shows hold at most `maxNodes` nodes and `maxTextUnits`
+/// code units of text together (see the `craft_limits` blueprint,
+/// requirements 8 and 11). Each output is expanded with what is left of
+/// both ([ExpansionBudget]); one that this stops shows what it showed before
+/// (nothing at first) and is expanded again in a later frame, or once the
+/// other outputs shown hold less.
 ///
 /// Firing a handler goes to the runtime; the events it gives go to
 /// [onEvent]. Every error of an expansion, of a builder's output or of a
@@ -235,6 +242,12 @@ class _CraftViewState extends State<CraftView> {
 
   Expansion _expand() {
     final Expansion expansion = _latest = widget.runtime.expand();
+    _spend(expansion);
+    final ({int nodes, int text}) shown = _shownOf(expansion);
+    final bool shrank = shown.nodes < _rootNodes || shown.text < _rootText;
+    _rootNodes = shown.nodes;
+    _rootText = shown.text;
+    if (shrank) _wakeWaiting();
     _reported.clear();
     _report(expansion.errors, of: expansion);
     return expansion;
@@ -332,45 +345,168 @@ class _CraftViewState extends State<CraftView> {
     _report(result.errors, of: null);
   }
 
-  /// The steps and nodes of the builder outputs expanded in this frame,
-  /// which share one budget (`craft_limits`, requirement 8).
+  /// The steps, nodes and text of the expansions of this frame, the root's
+  /// and the builder outputs', which share one budget (`craft_limits`,
+  /// requirement 8).
   int _frameSteps = 0;
   int _frameNodes = 0;
+  int _frameText = 0;
   bool _frameBudgetResetScheduled = false;
+
+  /// The nodes and text of the root's expansion and of each builder output
+  /// shown, which together stay within `maxNodes` and `maxTextUnits`.
+  int _rootNodes = 0;
+  int _rootText = 0;
+  final Map<_BuilderOutputState, ({int nodes, int text})> _shown =
+      <_BuilderOutputState, ({int nodes, int text})>{};
+  int _shownNodes = 0;
+  int _shownText = 0;
+
+  /// The outputs waiting for the outputs shown to hold less.
+  final Set<_BuilderOutputState> _waiting = <_BuilderOutputState>{};
+  bool _wakeScheduled = false;
+
+  /// The nodes and text that [expansion] shows: an error node shows nothing
+  /// of what was counted before it stopped.
+  static ({int nodes, int text}) _shownOf(Expansion expansion) =>
+      expansion.root is ErrorNode
+      ? (nodes: 1, text: 0)
+      : (nodes: expansion.nodes, text: expansion.text);
+
+  /// Counts [expansion] in the frame's budget: its steps, and the nodes and
+  /// text it shows, which are laid out in this frame.
+  void _spend(Expansion expansion) {
+    final ({int nodes, int text}) shown = _shownOf(expansion);
+    _frameSteps += expansion.steps;
+    _frameNodes += shown.nodes;
+    _frameText += shown.text;
+    if (_frameBudgetResetScheduled) return;
+    _frameBudgetResetScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+      _frameBudgetResetScheduled = false;
+      _frameSteps = 0;
+      _frameNodes = 0;
+      _frameText = 0;
+    });
+  }
+
+  /// Records what [output] shows: [counts], or nothing when null.
+  void _setShown(_BuilderOutputState output, ({int nodes, int text})? counts) {
+    final ({int nodes, int text})? before = counts == null
+        ? _shown.remove(output)
+        : _shown[output];
+    if (counts != null) _shown[output] = counts;
+    _shownNodes += (counts?.nodes ?? 0) - (before?.nodes ?? 0);
+    _shownText += (counts?.text ?? 0) - (before?.text ?? 0);
+    if (before != null &&
+        (counts == null ||
+            counts.nodes < before.nodes ||
+            counts.text < before.text)) {
+      _wakeWaiting();
+    }
+  }
+
+  /// Expands, after this frame, the outputs waiting for room.
+  void _wakeWaiting() {
+    if (_waiting.isEmpty || _wakeScheduled) return;
+    _wakeScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+      _wakeScheduled = false;
+      final List<_BuilderOutputState> waiting = _waiting.toList();
+      _waiting.clear();
+      for (final _BuilderOutputState output in waiting) {
+        output._retry();
+      }
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
 
   Widget _buildOutput(BuilderNode builder, Object key, Object? argument) =>
       _BuilderOutput(
+        view: this,
         runtime: widget.runtime,
-        built: _expandOutput(builder, key, argument),
-        retry: () => _expandOutput(builder, key, argument),
+        builder: builder,
+        itemKey: key,
+        argument: argument,
       );
 
-  /// The rendered output of [builder], or null when the builder outputs of
-  /// this frame have spent their budget.
-  Widget? _expandOutput(BuilderNode builder, Object key, Object? argument) {
+  /// Expands the output that [output] shows with what is left of the
+  /// frame's budget and of what is shown, and renders it; or gives null and
+  /// has it expanded again after this frame, or once the outputs shown hold
+  /// less, whichever budget fell short.
+  Widget? _expandOutput(_BuilderOutputState output) {
     final CraftLimits limits = widget.runtime.limits;
-    if (_frameSteps >= limits.maxSteps || _frameNodes >= limits.maxNodes) {
+    final ({int nodes, int text}) own = _shown[output] ?? (nodes: 0, text: 0);
+    // What the output may hold once the root alone is counted.
+    final int ownNodes = limits.maxNodes - _rootNodes;
+    final int ownText = limits.maxTextUnits - _rootText;
+    final int frameNodes = limits.maxNodes - _frameNodes;
+    final int frameText = limits.maxTextUnits - _frameText;
+    final int shownNodes = ownNodes - (_shownNodes - own.nodes);
+    final int shownText = ownText - (_shownText - own.text);
+    final ExpansionBudget budget = ExpansionBudget(
+      steps: math.max(0, limits.maxSteps - _frameSteps),
+      nodes: math.max(0, math.min(frameNodes, shownNodes)),
+      text: math.max(0, math.min(frameText, shownText)),
+    );
+    if (budget.steps == 0) {
+      // The frame's steps are spent: no output can expand in it.
+      output._retryAfterFrame();
       return null;
     }
-    final Expansion output = widget.runtime.expandBuilder(
-      builder,
-      key,
-      argument,
+    final _BuilderOutput w = output.widget;
+    final Expansion expansion = widget.runtime.expandBuilder(
+      w.builder,
+      w.itemKey,
+      w.argument,
+      budget: budget,
     );
-    _frameSteps += output.steps;
-    _frameNodes += output.nodes;
-    if (!_frameBudgetResetScheduled) {
-      _frameBudgetResetScheduled = true;
-      SchedulerBinding.instance.addPostFrameCallback((Duration _) {
-        _frameBudgetResetScheduled = false;
-        _frameSteps = 0;
-        _frameNodes = 0;
-      });
+    _spend(expansion);
+    // A stop on less than the output's own budget is no error of its own.
+    final (int given, int frame, int shown, int ownBudget)? short =
+        switch (expansion.root) {
+          ErrorNode(kind: ExpansionErrorKind.stepsExceeded) => (
+            budget.steps,
+            limits.maxSteps - _frameSteps + expansion.steps,
+            limits.maxSteps,
+            limits.maxSteps,
+          ),
+          ErrorNode(kind: ExpansionErrorKind.nodesExceeded) => (
+            budget.nodes,
+            frameNodes,
+            shownNodes,
+            ownNodes,
+          ),
+          ErrorNode(kind: ExpansionErrorKind.textExceeded) => (
+            budget.text,
+            frameText,
+            shownText,
+            ownText,
+          ),
+          _ => null,
+        };
+    if (short case (
+      final int given,
+      final int frame,
+      final int shown,
+      final int own,
+    ) when given < own) {
+      if (frame <= shown) {
+        output._retryAfterFrame();
+      } else {
+        // What it showed is over what is shown now: it shows nothing.
+        _waiting.add(output);
+        output._shown = const SizedBox.shrink();
+        _setShown(output, null);
+      }
+      return null;
     }
-    for (final ExpansionError error in output.errors) {
+    _waiting.remove(output);
+    _setShown(output, _shownOf(expansion));
+    for (final ExpansionError error in expansion.errors) {
       _reportOnce(_ErrorKey(error.kind.name, error.path), error);
     }
-    return _render(output.root);
+    return _render(expansion.root);
   }
 
   Widget _render(Object node) {
@@ -479,6 +615,7 @@ class _NodeWidget extends StatelessWidget {
         render: view._render,
         fire: view._fire,
         build: view._buildOutput,
+        limits: view.widget.runtime.limits,
         report: (String message) => view._reportOnce(
           _ErrorKey('argument', node.path, message),
           PrimitiveArgumentError(node, message),
@@ -489,20 +626,25 @@ class _NodeWidget extends StatelessWidget {
   }
 }
 
-/// A builder output: [built], or, when the frame's budget for builder
-/// outputs was spent, what this widget showed before (nothing at first)
-/// until [retry] gives the output in a later frame.
+/// The output of [builder] for [itemKey] and [argument], or, while the
+/// budgets of the view leave no room for it, what this widget showed before
+/// (nothing at first).
 class _BuilderOutput extends StatefulWidget {
   const _BuilderOutput({
+    required this.view,
     required this.runtime,
-    required this.built,
-    required this.retry,
+    required this.builder,
+    required this.itemKey,
+    required this.argument,
   });
+
+  final _CraftViewState view;
 
   /// The runtime of the output; what it showed is not kept for another.
   final CraftRuntime runtime;
-  final Widget? built;
-  final Widget? Function() retry;
+  final BuilderNode builder;
+  final Object itemKey;
+  final Object? argument;
 
   @override
   State<_BuilderOutput> createState() => _BuilderOutputState();
@@ -510,27 +652,48 @@ class _BuilderOutput extends StatefulWidget {
 
 class _BuilderOutputState extends State<_BuilderOutput> {
   Widget _shown = const SizedBox.shrink();
+
+  /// Whether the output is to be expanded when this builds.
+  bool _stale = true;
   bool _retryScheduled = false;
 
   @override
   void didUpdateWidget(_BuilderOutput oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _stale = true;
     if (!identical(oldWidget.runtime, widget.runtime)) {
       _shown = const SizedBox.shrink();
+      oldWidget.view._setShown(this, null);
     }
   }
 
   @override
+  void dispose() {
+    widget.view
+      .._waiting.remove(this)
+      .._setShown(this, null);
+    super.dispose();
+  }
+
+  void _retry() {
+    if (mounted) setState(() {});
+  }
+
+  void _retryAfterFrame() {
+    if (_retryScheduled) return;
+    _retryScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+      _retryScheduled = false;
+      _retry();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if ((widget.built ?? widget.retry()) case final Widget output) {
-      return _shown = output;
-    }
-    if (!_retryScheduled) {
-      _retryScheduled = true;
-      SchedulerBinding.instance.addPostFrameCallback((Duration _) {
-        _retryScheduled = false;
-        if (mounted) setState(() {});
-      });
+    if (!_stale) return _shown;
+    if (widget.view._expandOutput(this) case final Widget output) {
+      _stale = false;
+      _shown = output;
     }
     return _shown;
   }

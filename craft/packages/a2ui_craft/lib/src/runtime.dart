@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:math' as math;
+
 import 'evaluator.dart';
 import 'expansion.dart';
 import 'functions.dart';
@@ -369,13 +371,27 @@ class CraftRuntime {
   /// position `builder.path` followed by [key] (a string or an integer that
   /// the host chooses, such as an item's index).
   ///
-  /// Throws an [ArgumentError] when [key] is neither, or [argument] is not a
-  /// value.
-  Expansion expandBuilder(BuilderNode builder, Object key, Object? argument) {
+  /// With [budget], it counts against that instead of the limits' steps,
+  /// nodes and text, and stops when it exceeds it (see the `craft_limits`
+  /// blueprint, requirement 8).
+  ///
+  /// Throws an [ArgumentError] when [key] is neither, [argument] is not a
+  /// value, or a count of [budget] is negative.
+  Expansion expandBuilder(
+    BuilderNode builder,
+    Object key,
+    Object? argument, {
+    ExpansionBudget? budget,
+  }) {
     if (key is! String && key is! int) {
       throw ArgumentError.value(key, 'key', 'Must be a string or an integer');
     }
-    final Pass pass = Pass(this);
+    if (budget != null) {
+      RangeError.checkNotNegative(budget.steps, 'budget.steps');
+      RangeError.checkNotNegative(budget.nodes, 'budget.nodes');
+      RangeError.checkNotNegative(budget.text, 'budget.text');
+    }
+    final Pass pass = Pass(this, budget: budget);
     final _PlacedBuilder placed = builder.closure as _PlacedBuilder;
     final _Builder closure = placed.builder;
     final NamePath path = placed.path.child(key, keyHash(key));
@@ -1059,10 +1075,20 @@ sealed class Thunk {
 }
 
 class PrimitiveThunk extends Thunk {
-  PrimitiveThunk(this.name, this.arguments, super.site, super.call);
+  PrimitiveThunk(
+    this.name,
+    this.arguments,
+    this.textArguments,
+    super.site,
+    super.call,
+  );
 
   final FullyQualifiedWidgetName name;
   final Map<String, Object?> arguments;
+
+  /// The primitive's text arguments when the call was evaluated (see the
+  /// `craft_limits` blueprint, requirement 11).
+  final List<String> textArguments;
 }
 
 class TemplateThunk extends Thunk {
@@ -1093,10 +1119,22 @@ class Pass {
   /// The runtime's stateful instances, for reuse.dart.
   Map<Object, StateInstance> get instances => runtime._instances;
 
-  Pass(this.runtime, {this.reuse = false})
+  Pass(this.runtime, {this.reuse = false, ExpansionBudget? budget})
     : data = runtime._data,
       media = runtime._media,
-      id = runtime._passes++;
+      id = runtime._passes++,
+      maxSteps = math.min(
+        budget?.steps ?? runtime.limits.maxSteps,
+        runtime.limits.maxSteps,
+      ),
+      maxNodes = math.min(
+        budget?.nodes ?? runtime.limits.maxNodes,
+        runtime.limits.maxNodes,
+      ),
+      maxTextUnits = math.min(
+        budget?.text ?? runtime.limits.maxTextUnits,
+        runtime.limits.maxTextUnits,
+      );
 
   final CraftRuntime runtime;
 
@@ -1126,6 +1164,13 @@ class Pass {
   int depth = 0;
   int stepCount = 0;
   int nodeCount = 0;
+  int textCount = 0;
+
+  /// The steps, nodes and text this pass may count: the limits', or a
+  /// builder output's smaller budget.
+  final int maxSteps;
+  final int maxNodes;
+  final int maxTextUnits;
 
   /// The subtrees being expanded, outermost first, while [reuse] is on.
   final List<Frame> frames = <Frame>[];
@@ -1166,20 +1211,20 @@ class Pass {
   void _charge(int steps) {
     if (firing case final Firing firing) return firing._step(steps);
     stepCount += steps;
-    if (stepCount > limits.maxSteps) {
+    if (stepCount > maxSteps) {
       throw Stop(
         ExpansionErrorKind.stepsExceeded,
-        'The expansion took more than ${limits.maxSteps} steps.',
+        'The expansion took more than $maxSteps steps.',
       );
     }
   }
 
   void _node() {
     nodeCount += 1;
-    if (nodeCount > limits.maxNodes) {
+    if (nodeCount > maxNodes) {
       throw Stop(
         ExpansionErrorKind.nodesExceeded,
-        'The expansion has more than ${limits.maxNodes} nodes.',
+        'The expansion has more than $maxNodes nodes.',
       );
     }
   }
@@ -1210,11 +1255,18 @@ class Pass {
       <ExpansionError>[ExpansionError(node)],
       steps: stepCount,
       nodes: nodeCount,
+      text: textCount,
     );
   }
 
-  Expansion expansion(Object root) =>
-      Expansion(root, states, errors, steps: stepCount, nodes: nodeCount);
+  Expansion expansion(Object root) => Expansion(
+    root,
+    states,
+    errors,
+    steps: stepCount,
+    nodes: nodeCount,
+    text: textCount,
+  );
 
   ErrorNode fail(
     ExpansionPath path,
@@ -1262,7 +1314,13 @@ class Pass {
   Thunk thunk(ResolvedName resolved, Map<String, Object> arguments) {
     final Env env = Env(library: resolved.library);
     return resolved.isPrimitive
-        ? PrimitiveThunk(resolved.fullName, arguments, env, null)
+        ? PrimitiveThunk(
+            resolved.fullName,
+            arguments,
+            registry.primitiveTextArguments(resolved.fullName),
+            env,
+            null,
+          )
         : TemplateThunk(
             resolved,
             NameMap.mapped<String, Object, Argument>(
@@ -1295,9 +1353,13 @@ class Pass {
           failure.locate(thunk.site, thunk.call);
           rethrow;
         }
+        final NameMap<String, Object> placed = deeper(
+          () => _placeEntries(arguments, path),
+        );
+        _countText(thunk, placed);
         final WidgetNode node = WidgetNode(
           thunk.name,
-          deeper(() => _placeEntries(arguments, path)),
+          placed,
           NamePath.of(path),
         );
         _node();
@@ -1396,6 +1458,47 @@ class Pass {
       result.putWithHash(key, hash, place(value, at.child(key, hash)));
     });
     return result;
+  }
+
+  /// Counts the text that the primitive call [thunk] places in its text
+  /// arguments, [placed] (see the `craft_limits` blueprint, requirement 11):
+  /// the call fails when one of its strings is longer than `maxTextLength`,
+  /// and the expansion stops when its text exceeds `maxTextUnits`.
+  void _countText(PrimitiveThunk thunk, Map<String, Object> placed) {
+    int units = 0;
+    String? tooLong;
+    void visit(Object value) {
+      switch (value) {
+        case String():
+          if (value.length > limits.maxTextLength) tooLong ??= value;
+          units += value.length;
+        case List<Object>():
+          value.forEach(visit);
+        case Map<String, Object>():
+          value.values.forEach(visit);
+      }
+    }
+
+    for (final String name in thunk.textArguments) {
+      if (placed[name] case final Object value) visit(value);
+    }
+    if (tooLong != null) {
+      throw _failure(
+        ExpansionErrorKind.textTooLong,
+        '${_shortName(thunk.name)} is given a text of ${tooLong!.length} '
+        'code units; the limit is ${limits.maxTextLength}.',
+        thunk.site,
+        thunk.call,
+      );
+    }
+    textCount += units;
+    if (textCount > maxTextUnits) {
+      throw Stop(
+        ExpansionErrorKind.textExceeded,
+        'The expansion places more than $maxTextUnits code units '
+        'of text.',
+      );
+    }
   }
 
   /// Counts the nodes that a handler holds besides its own: the values of an
@@ -1784,7 +1887,13 @@ class Pass {
         // 16 (see the `craft_limits` blueprint, requirement 8).
         if (!resolved.isPrimitive) _charge(call.arguments.length ~/ 16);
         return resolved.isPrimitive
-            ? PrimitiveThunk(resolved.fullName, call.arguments, env, call)
+            ? PrimitiveThunk(
+                resolved.fullName,
+                call.arguments,
+                registry.primitiveTextArguments(resolved.fullName),
+                env,
+                call,
+              )
             : TemplateThunk(
                 resolved,
                 NameMap.mapped<String, Object?, Argument>(

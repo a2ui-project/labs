@@ -18,6 +18,7 @@ import 'package:a2ui_craft/names.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../block_args.dart';
+import '../../text_runs.dart';
 import '../../values.dart';
 import 'control.dart';
 import 'field.dart';
@@ -48,6 +49,7 @@ Widget buildSelect(BuildContext context, BlockArgs args) {
   final ValueChanged<Object>? onChanged = args.valueHandler('onChanged');
   final String? selected = options.containsKey(value) ? value! as String : null;
   final String? label = decodeString(args['label']);
+  final String? placeholder = decodeString(args['placeholder']);
   return onMaterial(
     context,
     fieldBox(
@@ -57,10 +59,16 @@ Widget buildSelect(BuildContext context, BlockArgs args) {
         label,
         InputDecorator(
           key: key,
-          decoration: fieldDecoration(
-            context,
-            hint: decodeString(args['placeholder']),
-          ).copyWith(enabled: onChanged != null),
+          decoration:
+              fieldDecoration(
+                context,
+                hint: placeholder == null ? null : breakLongRuns(placeholder),
+              ).copyWith(
+                enabled: onChanged != null,
+                hintMaxLines: placeholder == null
+                    ? null
+                    : maxTextLines(placeholder),
+              ),
           isEmpty: selected == null,
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
@@ -75,7 +83,7 @@ Widget buildSelect(BuildContext context, BlockArgs args) {
                 for (final MapEntry<String, String> option in options.entries)
                   DropdownMenuItem<String>(
                     value: option.key,
-                    child: Text(option.value),
+                    child: runText(option.value),
                   ),
               ],
               onChanged: onChanged == null
