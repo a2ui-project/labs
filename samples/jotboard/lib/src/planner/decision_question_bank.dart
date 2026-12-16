@@ -149,7 +149,8 @@ abstract final class DecisionQuestionBank {
     'briefing': {DashboardBlock.riskBanner, DashboardBlock.notesDigest},
   };
 
-  /// Serializes [summary] into a compact structured context (<400 tokens).
+  /// Serializes [summary] into a compact structured context that fits safely
+  /// within AICore's single-batch Decisions token budget (~350 chars max).
   static String serializeContext(NotebookSummary summary) {
     final buf = StringBuffer()
       ..writeln('notebook: ${summary.notebookTitle}')
@@ -162,65 +163,43 @@ abstract final class DecisionQuestionBank {
       );
     if (summary.budgetCap != null || summary.expenses.isNotEmpty) {
       buf.writeln(
-        'budget: spent=${summary.totalSpent.toStringAsFixed(2)} '
-        'cap=${summary.budgetCap?.toStringAsFixed(2) ?? 'none'} '
+        'budget: spent=${summary.totalSpent.toStringAsFixed(0)} '
+        'cap=${summary.budgetCap?.toStringAsFixed(0) ?? 'none'} '
         'over=${summary.isOverBudget} near=${summary.isNearBudget}',
       );
-      if (summary.expenses.isNotEmpty) {
-        final items = summary.expenses
-            .take(6)
-            .map((e) => '${e.label} (\$${e.cost.toStringAsFixed(2)})')
-            .join(', ');
-        buf.writeln('Expenses: $items');
-      }
     }
     if (summary.events.isNotEmpty) {
       final eventLines = summary.events
-          .take(6)
+          .take(2)
           .map((e) {
-            final start = e.start.toIso8601String().substring(0, 16);
+            final start = e.start.toIso8601String().substring(11, 16);
             final end = e.end.toIso8601String().substring(11, 16);
-            final loc = e.location != null ? ' @ ${e.location}' : '';
-            return '${e.title} ($start-$end$loc)';
+            return '${e.title} ($start-$end)';
           })
           .join('; ');
-      buf.writeln('Schedule events: $eventLines');
+      buf.writeln('Schedule: $eventLines');
     }
     if (summary.overlappingEventTitles.isNotEmpty) {
       buf.writeln(
-        'overlaps: ${summary.overlappingEventTitles.take(4).join('; ')}',
+        'overlaps: ${summary.overlappingEventTitles.take(2).join('; ')}',
       );
     }
     if (summary.options.isNotEmpty) {
-      final optionLines = summary.options
-          .take(4)
-          .map((o) {
-            final attrs = o.attributes.entries
-                .take(3)
-                .map((e) => '${e.key}: ${e.value}')
-                .join(', ');
-            return attrs.isEmpty ? o.name : '${o.name} ($attrs)';
-          })
+      final optionNames = summary.options
+          .take(2)
+          .map((o) => o.name)
           .join(' vs ');
-      buf.writeln('Comparison options: $optionLines');
+      buf.writeln('Options: $optionNames');
     }
     if (summary.assignments.isNotEmpty) {
       final assignLines = summary.assignments
-          .take(6)
-          .map((a) {
-            final tags = a.dietaryTags.isEmpty
-                ? ''
-                : ' [${a.dietaryTags.join(', ')}]';
-            return '${a.person} bringing ${a.item}$tags';
-          })
+          .take(2)
+          .map((a) => '${a.person}: ${a.item}')
           .join('; ');
       buf.writeln('Assignments: $assignLines');
     }
     if (summary.tasks.isNotEmpty) {
-      final taskLines = summary.tasks
-          .take(6)
-          .map((t) => t.owner != null ? '${t.label} (${t.owner})' : t.label)
-          .join('; ');
+      final taskLines = summary.tasks.take(2).map((t) => t.label).join('; ');
       buf.writeln('Tasks: $taskLines');
     }
     if (summary.risks.isNotEmpty) {
@@ -230,6 +209,7 @@ abstract final class DecisionQuestionBank {
     if (summary.tasks.any((t) => t.owner != null && t.owner!.isNotEmpty)) {
       buf.writeln('tasks_have_owners: true');
     }
-    return buf.toString().trim();
+    final text = buf.toString().trim();
+    return text.length <= 360 ? text : text.substring(0, 360);
   }
 }

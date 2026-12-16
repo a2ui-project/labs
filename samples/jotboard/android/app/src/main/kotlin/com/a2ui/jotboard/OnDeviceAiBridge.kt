@@ -179,36 +179,40 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                         }
                     }
 
-                    val request = DecisionRequest(
-                        state = Content(DecisionTextPart(stateText)),
-                        questions = questionList,
-                    )
-                    val response = decisionClient.decide(request)
+                    val stateContent = Content(DecisionTextPart(stateText))
                     val out = mutableMapOf<String, Map<String, Any?>>()
-                    for (res in response.results) {
-                        val qid = res.questionId
-                        when (res) {
-                            is BooleanResult -> out[qid] = mapOf(
-                                "kind" to "boolean",
-                                "value" to res.value,
-                                "probabilityTrue" to res.probabilityTrue.toDouble(),
-                            )
-                            is ChoiceResult -> out[qid] = mapOf(
-                                "kind" to "choice",
-                                "selectedLabel" to res.selectedLabel,
-                                "probabilities" to res.probabilities.mapValues {
-                                    it.value.toDouble()
-                                },
-                            )
-                            is ScoreResult -> {
-                                val levels = levelsById[qid] ?: emptyList()
-                                out[qid] = mapOf(
-                                    "kind" to "score",
-                                    "score" to res.score.toDouble(),
-                                    "mostLikelyLevel" to levels.getOrElse(res.mostLikelyLevel) { "" },
-                                    "probabilities" to levels.zip(res.probabilities)
-                                        .associate { (lvl, p) -> lvl to p.toDouble() },
+                    val chunks = questionList.chunked(7)
+                    for (chunk in chunks) {
+                        val request = DecisionRequest(
+                            state = stateContent,
+                            questions = chunk,
+                        )
+                        val response = decisionClient.decide(request)
+                        for (res in response.results) {
+                            val qid = res.questionId
+                            when (res) {
+                                is BooleanResult -> out[qid] = mapOf(
+                                    "kind" to "boolean",
+                                    "value" to res.value,
+                                    "probabilityTrue" to res.probabilityTrue.toDouble(),
                                 )
+                                is ChoiceResult -> out[qid] = mapOf(
+                                    "kind" to "choice",
+                                    "selectedLabel" to res.selectedLabel,
+                                    "probabilities" to res.probabilities.mapValues {
+                                        it.value.toDouble()
+                                    },
+                                )
+                                is ScoreResult -> {
+                                    val levels = levelsById[qid] ?: emptyList()
+                                    out[qid] = mapOf(
+                                        "kind" to "score",
+                                        "score" to res.score.toDouble(),
+                                        "mostLikelyLevel" to levels.getOrElse(res.mostLikelyLevel) { "" },
+                                        "probabilities" to levels.zip(res.probabilities)
+                                            .associate { (lvl, p) -> lvl to p.toDouble() },
+                                    )
+                                }
                             }
                         }
                     }
@@ -217,7 +221,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
                 Log.i(
                     TAG,
-                    "evaluateDecisionBatch: ${rawQuestions.size} questions -> ${answers.size} answers in ${elapsed}ms",
+                    "evaluateDecisionBatch: ${rawQuestions.size} questions (stateChars=${stateText.length}) -> ${answers.size} answers in ${elapsed}ms",
                 )
                 result.success(
                     mapOf(
