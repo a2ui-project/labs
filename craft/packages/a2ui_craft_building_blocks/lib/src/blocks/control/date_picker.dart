@@ -67,8 +67,9 @@ Widget buildDatePicker(BuildContext context, BlockArgs args) {
               onTap: enabled ? pick : null,
               child: ExcludeSemantics(
                 child: InputDecorator(
-                  decoration: fieldDecoration(context)
-                      .copyWith(enabled: enabled),
+                  decoration: fieldDecoration(
+                    context,
+                  ).copyWith(enabled: enabled),
                   child: Text(shown, style: fieldStyle(), maxLines: 1),
                 ),
               ),
