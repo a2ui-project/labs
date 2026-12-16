@@ -166,6 +166,11 @@ class RuntimeEngine {
       _builds[jsonEncode(<Object?>[...path, key])] = output;
       check(output, expected, label);
       return;
+    } else if (step.containsKey('keep')) {
+      runtime.keepBuilderKeys(
+        _at(step['keep']! as List<Object?>) as BuilderNode,
+        (step['keys']! as List<Object?>).cast<Object>(),
+      );
     } else if (step.containsKey('runnable')) {
       expect(
         <String, Object?>{
@@ -292,6 +297,8 @@ const Set<String> _stepKeys = <String>{
   'build',
   'key',
   'arg',
+  'keep',
+  'keys',
   'runnable',
   'media',
   'size',

@@ -479,6 +479,7 @@ class _NodeWidget extends StatelessWidget {
         render: view._render,
         fire: view._fire,
         build: view._buildOutput,
+        keep: view.widget.runtime.keepBuilderKeys,
         report: (String message) => view._reportOnce(
           _ErrorKey('argument', node.path, message),
           PrimitiveArgumentError(node, message),

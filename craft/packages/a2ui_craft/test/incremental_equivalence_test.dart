@@ -296,6 +296,15 @@ class _Twins {
     final List<List<Object>> paths = _builders(_a!.root);
     if (paths.isEmpty) return;
     final List<Object> path = paths[random.nextInt(paths.length)];
+    if (random.nextInt(4) == 0) {
+      final List<Object> keys = <Object>[
+        for (final Object k in <Object>[0, 1, 2, 'k'])
+          if (random.nextBool()) k,
+      ];
+      log.add('keep $path $keys');
+      reusing.runtime.keepBuilderKeys(_at(_a!.root, path) as BuilderNode, keys);
+      full.runtime.keepBuilderKeys(_at(_b!.root, path) as BuilderNode, keys);
+    }
     final Object key = random.nextBool() ? random.nextInt(3) : 'k';
     final Object? argument = _mutate(_scalar(random), random);
     log.add('build $path $key ${_show(argument)}');

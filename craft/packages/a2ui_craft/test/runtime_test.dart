@@ -241,6 +241,98 @@ void main() {
     });
   });
 
+  group('builder keys', () {
+    const String source = '''
+      import core;
+      widget C { n: 0 } = Box(n: state.n, set: set state.n = add(a: state.n, b: 1));
+      widget root = Box(children: [
+        Box(b: (x) => C()),
+        Box(b: (x) => Box(inner: (y) => C())),
+      ]);
+    ''';
+    BuilderNode builderAt(CraftRuntime runtime, int child) =>
+        (((runtime.expand().root as WidgetNode).arguments['children']!
+                        as List<Object>)[child]
+                    as WidgetNode)
+                .arguments['b']!
+            as BuilderNode;
+
+    test('keys are strings or integers', () {
+      final CraftRuntime runtime = _parsed(source);
+      expect(
+        () => runtime.keepBuilderKeys(builderAt(runtime, 0), <Object>[1.5]),
+        throwsArgumentError,
+      );
+    });
+
+    test('a long-lived list of unique ids keeps only its current keys', () {
+      final CraftRuntime runtime = _parsed(source);
+      final BuilderNode builder = builderAt(runtime, 0);
+      final List<Object> setters = <Object>[];
+      for (int i = 0; i < 2000; i += 1) {
+        final WidgetNode output =
+            runtime.expandBuilder(builder, 'id$i', null).root as WidgetNode;
+        setters.add(output.arguments['set']!);
+        // The items change: the root is expanded again, then the list says
+        // which keys it has.
+        runtime.expand();
+        runtime.keepBuilderKeys(builder, <Object>['id$i']);
+      }
+      for (int i = 0; i < 1999; i += 1) {
+        expect(
+          runtime.fire(setters[i]).errors.single.kind,
+          FireErrorKind.unknownState,
+          reason: 'id$i was dropped',
+        );
+      }
+      expect(runtime.fire(setters.last).errors, isEmpty);
+      expect(runtime.retained, (instances: 1, builders: 1));
+    });
+
+    test('dropped outputs leave no record of the builders in them', () {
+      final CraftRuntime runtime = _parsed(source);
+      final BuilderNode outer = builderAt(runtime, 1);
+      for (int i = 0; i < 1000; i += 1) {
+        final BuilderNode inner =
+            (runtime.expandBuilder(outer, 'id$i', null).root as WidgetNode)
+                    .arguments['inner']!
+                as BuilderNode;
+        runtime.expandBuilder(inner, 'x', null);
+        runtime.keepBuilderKeys(outer, <Object>['id$i']);
+      }
+      expect(runtime.retained, (instances: 1, builders: 2));
+    });
+
+    test('dropping a key drops the outputs of the builders in it', () {
+      final CraftRuntime runtime = _parsed(source);
+      final BuilderNode outer = builderAt(runtime, 1);
+      final BuilderNode inner =
+          (runtime.expandBuilder(outer, 0, null).root as WidgetNode)
+                  .arguments['inner']!
+              as BuilderNode;
+      final Object set =
+          (runtime.expandBuilder(inner, 'x', null).root as WidgetNode)
+              .arguments['set']!;
+      runtime.keepBuilderKeys(outer, const <Object>[]);
+      expect(runtime.fire(set).errors.single.kind, FireErrorKind.unknownState);
+    });
+
+    test('a nested builder drops keys after the root is expanded again', () {
+      final CraftRuntime runtime = _parsed(source);
+      final BuilderNode outer = builderAt(runtime, 1);
+      final BuilderNode inner =
+          (runtime.expandBuilder(outer, 0, null).root as WidgetNode)
+                  .arguments['inner']!
+              as BuilderNode;
+      final Object set =
+          (runtime.expandBuilder(inner, 'x', null).root as WidgetNode)
+              .arguments['set']!;
+      runtime.expand();
+      runtime.keepBuilderKeys(inner, const <Object>['y']);
+      expect(runtime.fire(set).errors.single.kind, FireErrorKind.unknownState);
+    });
+  });
+
   group('reloads', () {
     test('registering the same library object again resets the state', () {
       final RemoteWidgetLibrary library = parseLibraryFile('''

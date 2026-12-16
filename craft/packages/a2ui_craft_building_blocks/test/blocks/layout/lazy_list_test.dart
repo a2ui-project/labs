@@ -152,6 +152,80 @@ void main() {
     expect(find.text('b on'), findsOneWidget, reason: 'index 0 was tapped');
   });
 
+  testWidgets('an item removed and added again starts from its initial state', (
+    WidgetTester tester,
+  ) async {
+    final Rendered r = await render(
+      tester,
+      _list,
+      data: <String, Object?>{'items': _items(2)},
+    );
+    await tester.tap(find.text('Item 0'));
+    await tester.pump();
+    expect(find.text('Item 0 on'), findsOneWidget);
+    r.runtime.data = <String, Object?>{'items': _items(2).sublist(1)};
+    await tester.pump();
+    r.runtime.data = <String, Object?>{'items': _items(2)};
+    await tester.pump();
+    expect(find.text('Item 0'), findsOneWidget);
+    expect(find.text('Item 0 on'), findsNothing);
+  });
+
+  testWidgets('items scrolled out of view keep their state', (
+    WidgetTester tester,
+  ) async {
+    final Rendered r = await render(
+      tester,
+      _list,
+      data: <String, Object?>{'items': _items(100)},
+    );
+    await tester.tap(find.text('Item 0'));
+    await tester.pump();
+    await tester.drag(find.byType(Scrollable), const Offset(0, -3000));
+    await tester.pump();
+    expect(find.text('Item 0 on'), findsNothing, reason: 'not built');
+    r.runtime.data = <String, Object?>{'items': _items(101)};
+    await tester.pump();
+    await tester.drag(find.byType(Scrollable), const Offset(0, 6000));
+    await tester.pump();
+    expect(find.text('Item 0 on'), findsOneWidget);
+  });
+
+  testWidgets('without ids, removing an item shifts the state by index', (
+    WidgetTester tester,
+  ) async {
+    // Keys are indexes, so the state stays at index 0 and the last index's
+    // state is dropped (craft_building_blocks requirement 6).
+    final Rendered r = await render(
+      tester,
+      _list,
+      data: <String, Object?>{
+        'items': <Object?>[
+          <String, Object?>{'title': 'a'},
+          <String, Object?>{'title': 'b'},
+        ],
+      },
+    );
+    await tester.tap(find.text('a'));
+    await tester.tap(find.text('b'));
+    await tester.pump();
+    r.runtime.data = <String, Object?>{
+      'items': <Object?>[
+        <String, Object?>{'title': 'b'},
+      ],
+    };
+    await tester.pump();
+    expect(find.text('b on'), findsOneWidget, reason: 'index 0 was tapped');
+    r.runtime.data = <String, Object?>{
+      'items': <Object?>[
+        <String, Object?>{'title': 'b'},
+        <String, Object?>{'title': 'c'},
+      ],
+    };
+    await tester.pump();
+    expect(find.text('c'), findsOneWidget, reason: 'index 1 was dropped');
+  });
+
   test('keys: unique string or integer ids, otherwise indexes', () {
     expect(
       lazyListKeys(<Object?>[

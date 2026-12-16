@@ -1512,6 +1512,35 @@
         {
           "type": "object",
           "properties": {
+            "keep": {
+              "$ref": "#/$defs/CraftPath"
+            },
+            "keys": {
+              "type": "array",
+              "items": {
+                "type": ["string", "integer"]
+              }
+            },
+            "expect": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/CraftExpansionExpect"
+                }
+              ],
+              "properties": {
+                "tree": true,
+                "states": true,
+                "errors": true
+              },
+              "unevaluatedProperties": false
+            }
+          },
+          "required": ["keep", "keys", "expect"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "runnable": {
               "$ref": "#/$defs/CraftPath"
             },

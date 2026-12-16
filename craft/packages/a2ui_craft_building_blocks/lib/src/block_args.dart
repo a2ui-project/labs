@@ -46,6 +46,10 @@ abstract interface class BlockArgs {
   /// the item (null for absent), or null when the argument is no builder.
   Widget Function(Object key, Object? item)? builder(String name);
 
+  /// Tells the host that the widget builder [name] has only the items of
+  /// [keys], so that the state of the items with other keys is dropped.
+  void keepBuilderKeys(String name, Iterable<Object> keys);
+
   /// Reports a problem with the arguments to the host.
   void reportError(String message);
 }
@@ -91,6 +95,10 @@ class CraftBlockArgs implements BlockArgs {
   @override
   Widget Function(Object key, Object? item)? builder(String name) =>
       arguments.builder(name);
+
+  @override
+  void keepBuilderKeys(String name, Iterable<Object> keys) =>
+      arguments.keepBuilderKeys(name, keys);
 
   @override
   void reportError(String message) => arguments.reportError(message);
