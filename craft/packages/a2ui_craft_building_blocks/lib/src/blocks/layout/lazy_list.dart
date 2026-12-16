@@ -85,6 +85,8 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
 /// they can't be used.
 (List<Object>, String?) lazyListKeys(List<Object?> items) {
   final int length = items.length;
+  List<Object> fallback() =>
+      List<Object>.generate(length, (int j) => j, growable: false);
   List<Object>? ids;
   Set<Object>? seen;
   int? firstMissing;
@@ -98,7 +100,7 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
       firstMissing ??= i;
       if (ids != null) {
         return (
-          List<Object>.generate(length, (int j) => j, growable: false),
+          fallback(),
           'LazyList item $i has no string or integer id, so items are '
               'keyed by index',
         );
@@ -107,7 +109,7 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
     }
     if (firstMissing != null) {
       return (
-        List<Object>.generate(length, (int j) => j, growable: false),
+        fallback(),
         'LazyList item $firstMissing has no string or integer id, so items are '
             'keyed by index',
       );
@@ -122,16 +124,13 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
   }
   if (firstDup != null) {
     return (
-      List<Object>.generate(length, (int j) => j, growable: false),
+      fallback(),
       'LazyList items repeat the id ${displayText(firstDup)}, so items are '
           'keyed by index',
     );
   }
   if (ids == null) {
-    return (
-      List<Object>.generate(length, (int j) => j, growable: false),
-      null,
-    );
+    return (fallback(), null);
   }
   return (ids, null);
 }

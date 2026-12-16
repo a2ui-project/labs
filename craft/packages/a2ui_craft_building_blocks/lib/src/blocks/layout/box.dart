@@ -44,7 +44,10 @@ Widget buildBox(BuildContext context, BlockArgs args) {
   final double? maxHeight = decodeLength(args['maxHeight']);
   final int? flex = decodePositiveInt(args['flex']);
   final Widget? child = args.child('child');
-  final AlignmentGeometry? alignment = decodeName(args['alignment'], alignments);
+  final AlignmentGeometry? alignment = decodeName(
+    args['alignment'],
+    alignments,
+  );
   final bool needsSizedBlock =
       width is! Hug ||
       height is! Hug ||
@@ -114,10 +117,10 @@ Widget buildBox(BuildContext context, BlockArgs args) {
     box = FlexItem(
       role: FlexRole.grow,
       flex: flex,
-      minWidth: (minWidth ?? 0 - h) + h,
-      maxWidth: (maxWidth ?? double.infinity - h) + h,
-      minHeight: (minHeight ?? 0 - v) + v,
-      maxHeight: (maxHeight ?? double.infinity - v) + v,
+      minWidth: minWidth != null ? minWidth + h : 0,
+      maxWidth: maxWidth != null ? maxWidth + h : double.infinity,
+      minHeight: minHeight != null ? minHeight + v : 0,
+      maxHeight: maxHeight != null ? maxHeight + v : double.infinity,
       child: box,
     );
   } else if (width is! Fixed && minWidth != null) {

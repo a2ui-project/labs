@@ -50,9 +50,12 @@ Widget buildImage(BuildContext context, BlockArgs args) {
           fit: decodeName(args['fit'], _fits) ?? BoxFit.cover,
           width: double.infinity,
           height: double.infinity,
-          frameBuilder:
-              (BuildContext context, Widget child, int? frame, bool sync) =>
-                  frame == null && !sync ? placeholder : child,
+          frameBuilder: (
+            BuildContext context,
+            Widget child,
+            int? frame,
+            bool sync,
+          ) => frame == null && !sync ? placeholder : child,
           errorBuilder: (BuildContext context, Object error, StackTrace? _) =>
               placeholder,
         );

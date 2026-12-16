@@ -64,9 +64,8 @@ Future<Rendered> render(
   await tester.pumpWidget(
     MaterialApp(
       builder: (BuildContext context, Widget? child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
         child: Directionality(textDirection: direction, child: child!),
       ),
       home: Scaffold(

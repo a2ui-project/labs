@@ -368,10 +368,12 @@ class RenderBlockFlex extends RenderBox
     final double maxMain = _horizontal ? c.maxWidth : c.maxHeight;
     final double widest = _horizontal
         ? _maxCross(
+            children,
             maxMain,
             (RenderBox ch, double w) => ch.getMaxIntrinsicHeight(w),
           )
         : _maxCross(
+            children,
             maxMain,
             (RenderBox ch, double h) => ch.getMaxIntrinsicWidth(h),
           );
@@ -539,7 +541,11 @@ class RenderBlockFlex extends RenderBox
   @override
   void performLayout() {
     final List<RenderBox> children = _children;
-    final (List<Size> sizes, Size size) = _run(children, constraints, dry: false);
+    final (List<Size> sizes, Size size) = _run(
+      children,
+      constraints,
+      dry: false,
+    );
     this.size = size;
     final double mainSize = _mainOf(size);
     final double crossSize = _crossOf(size);
@@ -587,8 +593,11 @@ class RenderBlockFlex extends RenderBox
     );
   }
 
-  double _maxCross(double extent, double Function(RenderBox, double) cross) {
-    final List<RenderBox> children = _children;
+  double _maxCross(
+    List<RenderBox> children,
+    double extent,
+    double Function(RenderBox, double) cross,
+  ) {
     final List<(double, double)> main = _allocate(
       children,
       extent,
@@ -605,21 +614,37 @@ class RenderBlockFlex extends RenderBox
   @override
   double computeMinIntrinsicWidth(double height) => _horizontal
       ? _sumMain((RenderBox c) => c.getMinIntrinsicWidth(height))
-      : _maxCross(height, (RenderBox c, double h) => c.getMinIntrinsicWidth(h));
+      : _maxCross(
+          _children,
+          height,
+          (RenderBox c, double h) => c.getMinIntrinsicWidth(h),
+        );
 
   @override
   double computeMaxIntrinsicWidth(double height) => _horizontal
       ? _sumMain((RenderBox c) => c.getMaxIntrinsicWidth(height))
-      : _maxCross(height, (RenderBox c, double h) => c.getMaxIntrinsicWidth(h));
+      : _maxCross(
+          _children,
+          height,
+          (RenderBox c, double h) => c.getMaxIntrinsicWidth(h),
+        );
 
   @override
   double computeMinIntrinsicHeight(double width) => _horizontal
-      ? _maxCross(width, (RenderBox c, double w) => c.getMinIntrinsicHeight(w))
+      ? _maxCross(
+          _children,
+          width,
+          (RenderBox c, double w) => c.getMinIntrinsicHeight(w),
+        )
       : _sumMain((RenderBox c) => c.getMinIntrinsicHeight(width));
 
   @override
   double computeMaxIntrinsicHeight(double width) => _horizontal
-      ? _maxCross(width, (RenderBox c, double w) => c.getMaxIntrinsicHeight(w))
+      ? _maxCross(
+          _children,
+          width,
+          (RenderBox c, double w) => c.getMaxIntrinsicHeight(w),
+        )
       : _sumMain((RenderBox c) => c.getMaxIntrinsicHeight(width));
 
   @override
