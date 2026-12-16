@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:collection';
+
 import 'rfw/model.dart';
 
 /// A deep copy of [library] that can't be changed: its lists and maps are
@@ -22,34 +24,60 @@ import 'rfw/model.dart';
 /// changes nothing derived from it.
 RemoteWidgetLibrary frozenLibraryCopy(RemoteWidgetLibrary library) =>
     RemoteWidgetLibrary(
-      List<Import>.unmodifiable(<Import>[
-        for (final Import import in library.imports)
-          Import(import.name)..propagateSource(import),
-      ]),
-      List<WidgetDeclaration>.unmodifiable(<WidgetDeclaration>[
-        for (final WidgetDeclaration d in library.widgets)
-          WidgetDeclaration(
-            d.name,
-            d.initialState == null ? null : _map(d.initialState!),
-            _node(d.root),
-            exported: d.exported,
-          )..propagateSource(d),
-      ]),
+      library.imports.isEmpty
+          ? const <Import>[]
+          : UnmodifiableListView<Import>(
+              List<Import>.generate(
+                library.imports.length,
+                (int i) {
+                  final Import import = library.imports[i];
+                  return Import(import.name)..propagateSource(import);
+                },
+                growable: false,
+              ),
+            ),
+      library.widgets.isEmpty
+          ? const <WidgetDeclaration>[]
+          : UnmodifiableListView<WidgetDeclaration>(
+              List<WidgetDeclaration>.generate(
+                library.widgets.length,
+                (int i) {
+                  final WidgetDeclaration d = library.widgets[i];
+                  return WidgetDeclaration(
+                    d.name,
+                    d.initialState == null ? null : _map(d.initialState!),
+                    _node(d.root),
+                    exported: d.exported,
+                  )..propagateSource(d);
+                },
+                growable: false,
+              ),
+            ),
     );
 
-Map<String, Object?> _map(Map<String, Object?> map) =>
-    Map<String, Object?>.unmodifiable(<String, Object?>{
-      for (final MapEntry<String, Object?> e in map.entries)
-        e.key: _value(e.value),
-    });
+Map<String, Object?> _map(Map<String, Object?> map) {
+  if (map.isEmpty) return const <String, Object?>{};
+  return UnmodifiableMapView<String, Object?>(<String, Object?>{
+    for (final MapEntry<String, Object?> e in map.entries)
+      e.key: _value(e.value),
+  });
+}
 
-List<Object> _parts(List<Object> parts) => List<Object>.unmodifiable(parts);
+List<Object> _parts(List<Object> parts) =>
+    parts.isEmpty ? const <Object>[] : List<Object>.unmodifiable(parts);
 
 Object? _value(Object? value) => switch (value) {
   final BlobNode node => _node(node),
-  final List<Object?> list => List<Object?>.unmodifiable(<Object?>[
-    for (final Object? e in list) _value(e),
-  ]),
+  final List<Object?> list =>
+    list.isEmpty
+        ? const <Object?>[]
+        : UnmodifiableListView<Object?>(
+            List<Object?>.generate(
+              list.length,
+              (int i) => _value(list[i]),
+              growable: false,
+            ),
+          ),
   final Map<String, Object?> map => _map(map),
   _ => value,
 };
@@ -60,10 +88,12 @@ T _node<T extends BlobNode>(T node) {
     Loop() => Loop(_value(node.input)!, _value(node.output)!),
     Switch() => Switch(
       _value(node.input)!,
-      Map<Object?, Object>.unmodifiable(<Object?, Object>{
-        for (final MapEntry<Object?, Object> e in node.outputs.entries)
-          _value(e.key): _value(e.value)!,
-      }),
+      node.outputs.isEmpty
+          ? const <Object?, Object>{}
+          : UnmodifiableMapView<Object?, Object>(<Object?, Object>{
+              for (final MapEntry<Object?, Object> e in node.outputs.entries)
+                _value(e.key): _value(e.value)!,
+            }),
     ),
     ConstructorCall() => ConstructorCall(node.name, _map(node.arguments)),
     WidgetBuilderDeclaration() => WidgetBuilderDeclaration(

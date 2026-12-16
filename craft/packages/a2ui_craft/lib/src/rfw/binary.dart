@@ -275,9 +275,14 @@ String _hexBytes(List<int> bytes) => bytes.map(_hexByte).join(' ');
 /// API for decoding binary blobs: [readHeader] first, then [readRootValue]
 /// (data) or [readLibrary] (library), then [expectFinished].
 class _BlobDecoder {
-  _BlobDecoder(this.bytes, this._limits);
+  _BlobDecoder(this.bytes, this._limits)
+    : _rawBytes = bytes.buffer.asUint8List(
+        bytes.offsetInBytes,
+        bytes.lengthInBytes,
+      );
 
   final ByteData bytes;
+  final Uint8List _rawBytes;
   final CraftLimits _limits;
 
   /// The nesting depth of the tagged value being read.
@@ -289,8 +294,8 @@ class _BlobDecoder {
   Never _limitError(CraftLimit limit, String message, int offset) =>
       _fail(BlobErrorKind.limitExceeded, message, offset: offset, limit: limit);
 
-  /// Reads, with [read], a value whose tag is at [offset], one level deeper.
-  T _node<T>(int offset, T Function() read) {
+  /// Enters a value whose tag is at [offset], one level deeper.
+  void _enterNode(int offset) {
     _depth += 1;
     if (_depth > _limits.maxDepth) {
       _limitError(
@@ -309,9 +314,6 @@ class _BlobDecoder {
         offset,
       );
     }
-    final T result = read();
-    _depth -= 1;
-    return result;
   }
 
   int _cursor = 0;
@@ -428,15 +430,15 @@ class _BlobDecoder {
     }
     final int byteOffset = _cursor;
     _advance('string', length);
-    final Uint8List raw = bytes.buffer.asUint8List(
-      bytes.offsetInBytes + byteOffset,
-      length,
-    );
+    if (length == 0) return '';
+    final int end = byteOffset + length;
+    final Uint8List raw = Uint8List.sublistView(_rawBytes, byteOffset, end);
     // utf8.decode drops a leading byte order mark, which belongs to the string.
     final bool bom =
         length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
     try {
-      return '${bom ? '\uFEFF' : ''}${utf8.decode(raw)}';
+      final String decoded = utf8.decode(raw);
+      return bom ? '\uFEFF$decoded' : decoded;
     } on FormatException {
       _fail(
         BlobErrorKind.invalidUtf8,
@@ -506,8 +508,8 @@ class _BlobDecoder {
   }
 
   /// Reads an untagged map; [dropMissing] leaves out skipped extension values.
-  Map<String, Object?>? _readMap(
-    Object Function() readNode, {
+  Map<String, Object?>? _readMap({
+    required bool data,
     bool nullIfEmpty = false,
     bool dropMissing = false,
   }) {
@@ -516,19 +518,22 @@ class _BlobDecoder {
       return null;
     }
     final result = DynamicMap();
-    final keys = <String>{};
+    Set<String>? droppedKeys;
     for (var index = 0; index < count; index += 1) {
       final int offset = _cursor;
       final String key = _readString();
-      if (!keys.add(key)) {
+      if (result.containsKey(key) ||
+          (droppedKeys != null && droppedKeys.contains(key))) {
         _fail(
           BlobErrorKind.duplicateKey,
           'Duplicate map key "$key" at offset $offset.',
           offset: offset,
         );
       }
-      final Object value = readNode();
-      if (!(dropMissing && value == missing)) {
+      final Object value = data ? _readValue() : _readArgument();
+      if (dropMissing && value == missing) {
+        (droppedKeys ??= <String>{}).add(key);
+      } else {
         result[key] = value;
       }
     }
@@ -548,9 +553,14 @@ class _BlobDecoder {
     for (var index = 0; index < count; index += 1) {
       final int offset = _cursor;
       final int type = _readByte();
-      final Object? key = type == _msDefault
-          ? null
-          : _node(offset, () => _parseArgument(type, offset));
+      final Object? key;
+      if (type == _msDefault) {
+        key = null;
+      } else {
+        _enterNode(offset);
+        key = _parseArgument(type, offset);
+        _depth -= 1;
+      }
       if (key != missing && cases.containsKey(key)) {
         _fail(
           BlobErrorKind.duplicateKey,
@@ -569,12 +579,7 @@ class _BlobDecoder {
 
   /// Parses a plain value; [data] selects the rules for data (skipped
   /// extension values are left out of lists and maps).
-  Object _parseValue(
-    int type,
-    int offset,
-    Object Function() readNode,
-    bool data,
-  ) {
+  Object _parseValue(int type, int offset, {required bool data}) {
     switch (type) {
       case _msFalse:
         return false;
@@ -590,14 +595,14 @@ class _BlobDecoder {
         final int count = _readLength('list');
         final list = DynamicList.empty(growable: true);
         for (var index = 0; index < count; index += 1) {
-          final Object value = readNode();
+          final Object value = data ? _readValue() : _readArgument();
           if (!(data && value == missing)) {
             list.add(value);
           }
         }
         return list;
       case _msMap:
-        return _readMap(readNode, dropMissing: data)!;
+        return _readMap(data: data, dropMissing: data)!;
       default:
         return _skipExtension(type, offset);
     }
@@ -606,7 +611,10 @@ class _BlobDecoder {
   Object _readValue() {
     final int offset = _cursor;
     final int type = _readByte();
-    return _node(offset, () => _parseValue(type, offset, _readValue, true));
+    _enterNode(offset);
+    final Object result = _parseValue(type, offset, data: true);
+    _depth -= 1;
+    return result;
   }
 
   Object readRootValue() {
@@ -644,7 +652,7 @@ class _BlobDecoder {
       case _msStateReference:
         return StateReference(_readPartList());
       case _msEvent:
-        return EventHandler(_readString(), _readMap(_readArgument)!);
+        return EventHandler(_readString(), _readMap(data: false)!);
       case _msSwitch:
         return _readSwitch();
       case _msSetState:
@@ -661,19 +669,22 @@ class _BlobDecoder {
       case _msEventArgReference:
         return EventArgReference(_readPartList());
       default:
-        return _parseValue(type, offset, _readArgument, false);
+        return _parseValue(type, offset, data: false);
     }
   }
 
   Object _readArgument() {
     final int offset = _cursor;
     final int type = _readByte();
-    return _node(offset, () => _parseArgument(type, offset));
+    _enterNode(offset);
+    final Object result = _parseArgument(type, offset);
+    _depth -= 1;
+    return result;
   }
 
   ConstructorCall _readWidget() {
     final String name = _readString();
-    return ConstructorCall(name, _readMap(_readArgument)!);
+    return ConstructorCall(name, _readMap(data: false)!);
   }
 
   /// Reads a widget call or a switch: the root of a declaration or the body
@@ -681,14 +692,14 @@ class _BlobDecoder {
   BlobNode _readWidgetOrSwitch(String context) {
     final int offset = _cursor;
     final int type = _readByte();
-    return _node(
-      offset,
-      () => switch (type) {
-        _msWidget => _readWidget(),
-        _msSwitch => _readSwitch(),
-        _ => _rejectTag(type, offset, 'Unrecognized data type', context),
-      },
-    );
+    _enterNode(offset);
+    final BlobNode result = switch (type) {
+      _msWidget => _readWidget(),
+      _msSwitch => _readSwitch(),
+      _ => _rejectTag(type, offset, 'Unrecognized data type', context),
+    };
+    _depth -= 1;
+    return result;
   }
 
   WidgetBuilderDeclaration _readWidgetBuilder() {
@@ -705,10 +716,13 @@ class _BlobDecoder {
     final int flags = _version! >= 1 ? _readInt64() : 0;
     _nodes = 0;
     // A declaration's initial state is a map node, at the offset of its count.
-    final DynamicMap? initialState = _node(
-      _cursor,
-      () => _readMap(_readValue, nullIfEmpty: true, dropMissing: true),
+    _enterNode(_cursor);
+    final DynamicMap? initialState = _readMap(
+      data: true,
+      nullIfEmpty: true,
+      dropMissing: true,
     );
+    _depth -= 1;
     if (initialState == null) {
       _nodes -= 1;
     }
