@@ -108,7 +108,7 @@ void main() {
     expect(r.errors, isEmpty);
   });
 
-  testWidgets('a LazyList of long texts lays out a bounded text per frame', (
+  testWidgets('a LazyList of long texts shows a bounded text', (
     WidgetTester tester,
   ) async {
     await _warmUp(tester);
@@ -119,20 +119,103 @@ widget root = LazyList(
   builder: (i) => Box(height: 0, child: Text(text: data.body)),
 );
 ''', data: _data(1000, 4096));
-    // Two frames of outputs that each place an unbreakable 4,096-character
-    // word; without the text budget, the first built every item in view.
+    // Each output places 4,096 code units, and items take 1 pixel each, so
+    // hundreds are in view: the outputs shown hold at most 200,000, the
+    // 48 the first frame builds.
     expect(watch.elapsed, lessThan(timeBound(2000)));
-    // Each output places 4,096 code units; a frame stops building outputs
-    // once they have placed 200,000, after the 49th (two frames so far).
-    int built = _texts(4096);
-    expect(built, inInclusiveRange(49, 98));
+    expect(_texts(4096), 48);
     for (int frame = 0; frame < 3; frame++) {
       watch.reset();
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
       expect(watch.elapsed, lessThan(timeBound(500)));
-      expect(_texts(4096), greaterThan(built), reason: 'later frames go on');
-      built = _texts(4096);
+      expect(_texts(4096), 48, reason: 'later frames show no more');
     }
+    // The outputs left out wait for room instead of trying every frame.
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(r.errors, isEmpty);
+  });
+
+  testWidgets('the root and the outputs it shows share the text budget, '
+      'in one frame and across frames', (WidgetTester tester) async {
+    await _warmUp(tester);
+    // The root places 12 x 8,000 = 96,000 code units, and each item of a
+    // LazyList 2 x 8,000. Outputs used to get a fresh budget, and items of
+    // 1 pixel added more each frame: 512,000 after the first two frames,
+    // 576,000 after ten more.
+    final Rendered r = await render(
+      tester,
+      '''
+widget root = Column(children: [
+  Box(height: 1, clip: true, child: Column(children: [
+    ...for i in data.main: Text(text: data.s),
+  ])),
+  LazyList(height: 500, items: data.items, builder: (item) => Box(
+    height: 1,
+    clip: true,
+    child: Column(children: [Text(text: data.s), Text(text: data.s)]),
+  )),
+]);
+''',
+      data: <String, Object>{
+        's': 'Z' * 8000,
+        'main': List<int>.filled(12, 1),
+        'items': <Object>[
+          for (int i = 0; i < 30; i++) <String, Object>{'id': 'it$i'},
+        ],
+      },
+    );
+    int shown() => <int>[
+      for (final RenderParagraph p in tester.renderObjectList<RenderParagraph>(
+        find.byType(RichText),
+      ))
+        p.text.toPlainText().replaceAll('\u200B', '').length,
+    ].fold(0, (int a, int b) => a + b);
+    // The root and six items: 96,000 + 6 x 16,000.
+    expect(shown(), 192000);
+    for (int frame = 0; frame < 10; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(shown(), 192000);
+    expect(r.errors, isEmpty);
+  });
+
+  testWidgets('outputs shown give way when the root grows', (
+    WidgetTester tester,
+  ) async {
+    const String source = '''
+widget root = Column(children: [
+  Box(height: 1, clip: true, child: Column(children: [
+    ...for i in data.main: Text(text: data.s),
+  ])),
+  LazyList(height: 500, items: data.items, builder: (item) => Box(
+    height: 1,
+    clip: true,
+    child: Column(children: [Text(text: data.s), Text(text: data.s)]),
+  )),
+]);
+''';
+    Map<String, Object> data(int main) => <String, Object>{
+      's': 'Z' * 8000,
+      'main': List<int>.filled(main, 1),
+      'items': <Object>[
+        for (int i = 0; i < 30; i++) <String, Object>{'id': 'it$i'},
+      ],
+    };
+    final Rendered r = await render(tester, source, data: data(0));
+    int shown() => <int>[
+      for (final RenderParagraph p in tester.renderObjectList<RenderParagraph>(
+        find.byType(RichText),
+      ))
+        p.text.toPlainText().replaceAll('\u200B', '').length,
+    ].fold(0, (int a, int b) => a + b);
+    // Twelve items of 16,000.
+    expect(shown(), 192000);
+    // The root now places 80,000: outputs that no longer fit stop showing
+    // what they showed, instead of keeping 272,000 on screen.
+    r.runtime.data = data(10);
+    await tester.pumpAndSettle();
+    expect(shown(), lessThanOrEqualTo(200000));
+    expect(shown(), greaterThanOrEqualTo(80000 + 6 * 16000));
     expect(r.errors, isEmpty);
   });
 

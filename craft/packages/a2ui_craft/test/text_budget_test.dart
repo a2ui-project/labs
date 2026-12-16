@@ -212,6 +212,38 @@ void main() {
     }
   });
 
+  test('a builder output counts against the budget a host gives it', () {
+    final CraftRuntime runtime = _runtime(
+      'widget root = Column(children: [Text(text: "ab")], item: (i) => '
+      'Text(text: i.t));',
+      limits: CraftLimits(maxTextUnits: 10),
+    );
+    final BuilderNode item =
+        (runtime.expand().root as WidgetNode).arguments['item']! as BuilderNode;
+    Expansion build(ExpansionBudget? budget, {String t = 'abcdef'}) => runtime
+        .expandBuilder(item, 0, <String, Object?>{'t': t}, budget: budget);
+    expect(build(null).errors, isEmpty);
+    expect(
+      build(const ExpansionBudget(steps: 1000, nodes: 1000, text: 6)).text,
+      6,
+    );
+    // A budget above the limits is the limits.
+    final Expansion beyond = build(
+      const ExpansionBudget(steps: 1000000, nodes: 1000000, text: 1000000),
+      t: 'a' * 11,
+    );
+    expect((beyond.root as ErrorNode).message, contains('10 code units'));
+    final Expansion stopped = build(
+      const ExpansionBudget(steps: 1000, nodes: 1000, text: 5),
+    );
+    expect((stopped.root as ErrorNode).kind, ExpansionErrorKind.textExceeded);
+    expect((stopped.root as ErrorNode).message, contains('5 code units'));
+    expect(
+      () => build(const ExpansionBudget(steps: -1, nodes: 1000, text: 1000)),
+      throwsArgumentError,
+    );
+  });
+
   group('amplified text at the default limits is quick', () {
     setUpAll(() => _runtime(_column, data: _data(100, 'a')).expand());
 

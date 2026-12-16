@@ -564,15 +564,15 @@ extension Reusing on Pass {
       depth = outer;
     }
     stepCount += frame.steps;
-    if (stepCount > limits.maxSteps) {
+    if (stepCount > maxSteps) {
       throw Stop(ExpansionErrorKind.stepsExceeded, 'Too many steps.');
     }
     nodeCount += frame.nodes;
-    if (nodeCount > limits.maxNodes) {
+    if (nodeCount > maxNodes) {
       throw Stop(ExpansionErrorKind.nodesExceeded, 'Too many nodes.');
     }
     textCount += frame.text;
-    if (textCount > limits.maxTextUnits) {
+    if (textCount > maxTextUnits) {
       throw Stop(ExpansionErrorKind.textExceeded, 'Too much text.');
     }
     errors.addAll(frame.errors);

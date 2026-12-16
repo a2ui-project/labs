@@ -1544,6 +1544,58 @@
         tree: {$: error, kind: stepsExceeded}
         errors:
           - {at: [item, 1], kind: stepsExceeded}
+- name: a_builder_output_within_a_smaller_budget
+  action: expand_template
+  features: [F-CRAFT-LIMIT-08, F-CRAFT-LIMIT-11]
+  description:
+    "A host gives an output what is left of a frame's budget, not a fresh one: the output for each
+    item takes 6 steps, 6 nodes and 4 code units of text; it expands within exactly that, and
+    stops at its own position with one less of any of them."
+  primitives:
+    core: {List: null, Column: null, Text: {text: [text]}}
+  libraries:
+    main: |
+      import core;
+      widget root = List(item: (i) => Column(children: [Text(text: i.t), Text(text: i.t)]));
+  expect:
+    tree: {$: widget, name: core::List, args: {item: {$: builder}}}
+  steps:
+    - build: [item]
+      key: 0
+      arg: '{t: "ab"}'
+      budget: {steps: 6, nodes: 6, text: 4}
+      expect:
+        tree:
+          $: widget
+          name: core::Column
+          args:
+            children:
+              - {$: widget, name: core::Text, args: {text: ab}}
+              - {$: widget, name: core::Text, args: {text: ab}}
+    - build: [item]
+      key: 1
+      arg: '{t: "ab"}'
+      budget: {steps: 5, nodes: 6, text: 4}
+      expect:
+        tree: {$: error, kind: stepsExceeded}
+        errors:
+          - {at: [item, 1], kind: stepsExceeded}
+    - build: [item]
+      key: 2
+      arg: '{t: "ab"}'
+      budget: {steps: 6, nodes: 5, text: 4}
+      expect:
+        tree: {$: error, kind: nodesExceeded}
+        errors:
+          - {at: [item, 2], kind: nodesExceeded}
+    - build: [item]
+      key: 3
+      arg: '{t: "ab"}'
+      budget: {steps: 6, nodes: 6, text: 3}
+      expect:
+        tree: {$: error, kind: textExceeded}
+        errors:
+          - {at: [item, 3], kind: textExceeded}
 - name: handler_applications_count_what_they_fire
   action: expand_template
   features: [F-CRAFT-LIMIT-08]

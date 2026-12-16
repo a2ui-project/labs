@@ -162,6 +162,14 @@ class RuntimeEngine {
         builder,
         key,
         _data(step['arg']),
+        budget: switch (step['budget']) {
+          final Map<Object?, Object?> budget => ExpansionBudget(
+            steps: budget['steps']! as int,
+            nodes: budget['nodes']! as int,
+            text: budget['text']! as int,
+          ),
+          _ => null,
+        },
       );
       _builds[jsonEncode(<Object?>[...path, key])] = output;
       check(output, expected, label);
@@ -292,6 +300,7 @@ const Set<String> _stepKeys = <String>{
   'build',
   'key',
   'arg',
+  'budget',
   'runnable',
   'media',
   'size',

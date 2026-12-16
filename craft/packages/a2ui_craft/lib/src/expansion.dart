@@ -317,6 +317,24 @@ final class ExpansionError {
   }
 }
 
+/// A budget smaller than the limits for one expansion of a builder's output:
+/// what is left of the budget of a frame and of what a view shows (see the
+/// `craft_limits` blueprint, requirement 8). Each count is at least 0; one
+/// above its limit is the limit.
+final class ExpansionBudget {
+  /// Creates a budget of [steps] steps, [nodes] nodes and [text] code units
+  /// of text.
+  const ExpansionBudget({
+    required this.steps,
+    required this.nodes,
+    required this.text,
+  });
+
+  final int steps;
+  final int nodes;
+  final int text;
+}
+
 /// The result of expanding a template, or a builder's output.
 final class Expansion {
   /// Creates an expansion that counted [steps], [nodes] and [text].

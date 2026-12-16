@@ -26,6 +26,15 @@ import '../../time_bound.dart';
 
 int _built() => find.byType(Text, skipOffstage: false).evaluate().length;
 
+/// The Texts whose text starts with [prefix] followed by `a`s, which the
+/// blocks show with zero-width spaces in them.
+Finder _text(String prefix) => find.byWidgetPredicate(
+  (Widget w) =>
+      w is Text &&
+      RegExp('^${prefix}a*\$').hasMatch(w.semanticsLabel ?? w.data!),
+  skipOffstage: false,
+);
+
 /// [n] items of the form `{t: "i<index>"}`, and a string of [big] bytes.
 Map<String, Object?> _items(int n, {int big = 0}) => <String, Object?>{
   'big': 'a' * big,
@@ -56,8 +65,8 @@ widget root = LazyList(
 );
 ''', data: _items(1000, big: 60000));
     expect(watch.elapsed, lessThan(timeBound(1000)));
-    // Two frames (pumpWidget and pump), each over the budget after its
-    // second output.
+    // Two frames (pumpWidget and pump), each building one output: the next
+    // gets what is left of the frame's budget, too little, and waits.
     int built = _built();
     expect(built, inInclusiveRange(2, 4));
     for (int frame = 0; frame < 3; frame++) {
@@ -161,6 +170,37 @@ widget root = LazyList(
     expect(find.text('i1130000'), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.text('n1130000'), findsOneWidget);
+    expect(r.errors, isEmpty);
+  });
+
+  testWidgets('outputs waiting for room are built once others scroll away', (
+    WidgetTester tester,
+  ) async {
+    // Each output places 8,192 code units, so 24 fit in what a view shows
+    // (maxTextUnits, 200,000): the first 24 items are built, 10 pixels tall,
+    // and the others wait, 1 pixel tall.
+    final Rendered r = await render(tester, '''
+widget root = LazyList(
+  items: data.items,
+  builder: (item) => Box(height: 10, clip: true, child: Text(text: concat(a: item.t, b: data.big))),
+);
+''', data: _items(1000, big: 8186));
+    int shown(int from, int to) => <int>[
+      for (int i = from; i < to; i++) i,
+    ].where((int i) => _text('i$i').evaluate().isNotEmpty).length;
+    expect(shown(0, 24), 24);
+    expect(shown(0, 1000), 24);
+    // Past the 240 pixels of the first 24 and the cache area: they are
+    // disposed, and 24 of the items now in view are built instead.
+    tester.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(600);
+    for (int frame = 0; frame < 3; frame++) {
+      await tester.pump();
+    }
+    expect(shown(0, 24), 0);
+    expect(shown(0, 1000), 24);
+    // The others wait without being tried every frame.
+    await tester.pumpAndSettle();
+    expect(shown(0, 1000), 24);
     expect(r.errors, isEmpty);
   });
 

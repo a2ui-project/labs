@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:math' as math;
+
 import 'evaluator.dart';
 import 'expansion.dart';
 import 'functions.dart';
@@ -369,13 +371,27 @@ class CraftRuntime {
   /// position `builder.path` followed by [key] (a string or an integer that
   /// the host chooses, such as an item's index).
   ///
-  /// Throws an [ArgumentError] when [key] is neither, or [argument] is not a
-  /// value.
-  Expansion expandBuilder(BuilderNode builder, Object key, Object? argument) {
+  /// With [budget], it counts against that instead of the limits' steps,
+  /// nodes and text, and stops when it exceeds it (see the `craft_limits`
+  /// blueprint, requirement 8).
+  ///
+  /// Throws an [ArgumentError] when [key] is neither, [argument] is not a
+  /// value, or a count of [budget] is negative.
+  Expansion expandBuilder(
+    BuilderNode builder,
+    Object key,
+    Object? argument, {
+    ExpansionBudget? budget,
+  }) {
     if (key is! String && key is! int) {
       throw ArgumentError.value(key, 'key', 'Must be a string or an integer');
     }
-    final Pass pass = Pass(this);
+    if (budget != null) {
+      RangeError.checkNotNegative(budget.steps, 'budget.steps');
+      RangeError.checkNotNegative(budget.nodes, 'budget.nodes');
+      RangeError.checkNotNegative(budget.text, 'budget.text');
+    }
+    final Pass pass = Pass(this, budget: budget);
     final _PlacedBuilder placed = builder.closure as _PlacedBuilder;
     final _Builder closure = placed.builder;
     final NamePath path = placed.path.child(key, keyHash(key));
@@ -1103,10 +1119,22 @@ class Pass {
   /// The runtime's stateful instances, for reuse.dart.
   Map<Object, StateInstance> get instances => runtime._instances;
 
-  Pass(this.runtime, {this.reuse = false})
+  Pass(this.runtime, {this.reuse = false, ExpansionBudget? budget})
     : data = runtime._data,
       media = runtime._media,
-      id = runtime._passes++;
+      id = runtime._passes++,
+      maxSteps = math.min(
+        budget?.steps ?? runtime.limits.maxSteps,
+        runtime.limits.maxSteps,
+      ),
+      maxNodes = math.min(
+        budget?.nodes ?? runtime.limits.maxNodes,
+        runtime.limits.maxNodes,
+      ),
+      maxTextUnits = math.min(
+        budget?.text ?? runtime.limits.maxTextUnits,
+        runtime.limits.maxTextUnits,
+      );
 
   final CraftRuntime runtime;
 
@@ -1137,6 +1165,12 @@ class Pass {
   int stepCount = 0;
   int nodeCount = 0;
   int textCount = 0;
+
+  /// The steps, nodes and text this pass may count: the limits', or a
+  /// builder output's smaller budget.
+  final int maxSteps;
+  final int maxNodes;
+  final int maxTextUnits;
 
   /// The subtrees being expanded, outermost first, while [reuse] is on.
   final List<Frame> frames = <Frame>[];
@@ -1177,20 +1211,20 @@ class Pass {
   void _charge(int steps) {
     if (firing case final Firing firing) return firing._step(steps);
     stepCount += steps;
-    if (stepCount > limits.maxSteps) {
+    if (stepCount > maxSteps) {
       throw Stop(
         ExpansionErrorKind.stepsExceeded,
-        'The expansion took more than ${limits.maxSteps} steps.',
+        'The expansion took more than $maxSteps steps.',
       );
     }
   }
 
   void _node() {
     nodeCount += 1;
-    if (nodeCount > limits.maxNodes) {
+    if (nodeCount > maxNodes) {
       throw Stop(
         ExpansionErrorKind.nodesExceeded,
-        'The expansion has more than ${limits.maxNodes} nodes.',
+        'The expansion has more than $maxNodes nodes.',
       );
     }
   }
@@ -1458,10 +1492,10 @@ class Pass {
       );
     }
     textCount += units;
-    if (textCount > limits.maxTextUnits) {
+    if (textCount > maxTextUnits) {
       throw Stop(
         ExpansionErrorKind.textExceeded,
-        'The expansion places more than ${limits.maxTextUnits} code units '
+        'The expansion places more than $maxTextUnits code units '
         'of text.',
       );
     }

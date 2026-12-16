@@ -456,6 +456,102 @@ void main() {
     expect(h.errors, isEmpty);
   });
 
+  testWidgets('the root counts in its frame\'s budget, and outputs get what '
+      'is left', (WidgetTester tester) async {
+    const String source = '''
+      import core;
+      widget root = Column(children: [
+        Text(text: "a"), Text(text: "b"), Text(text: "c"),
+        List(count: 10, builder: (item) => Text(text: concat(a: item.index, b: "x"))),
+      ]);
+    ''';
+    final CraftRuntime probe = _Harness(source).runtime;
+    final Expansion root = probe.expand();
+    final WidgetNode list =
+        ((root.root as WidgetNode).arguments['children']! as List<Object>)[3]
+            as WidgetNode;
+    final int output = probe.expandBuilder(
+      list.arguments['builder']! as BuilderNode,
+      0,
+      <String, Object?>{'index': 0},
+    ).steps;
+    // The root's steps and those of two outputs and a half. Outputs used to
+    // share a budget of their own, a fresh one for each, so the first frame
+    // built at least three.
+    final _Harness h = _Harness(
+      source,
+      limits: CraftLimits(maxSteps: root.steps + output * 5 ~/ 2),
+    );
+    int shown() => <int>[
+      for (int i = 0; i < 10; i++) i,
+    ].where((int i) => find.text('${i}x').evaluate().isNotEmpty).length;
+    await tester.pumpWidget(h.view());
+    expect(shown(), 2);
+    await tester.pumpAndSettle();
+    expect(shown(), 10);
+    expect(h.errors, isEmpty);
+  });
+
+  testWidgets('the root and the outputs shown hold at most maxNodes nodes, '
+      'across frames', (WidgetTester tester) async {
+    const String source = '''
+      import core;
+      widget root = List(count: 10, builder: (item) => Row(children: [Text(text: item.index), Text(text: "y")]));
+    ''';
+    final CraftRuntime probe = _Harness(source).runtime;
+    final Expansion root = probe.expand();
+    final int output = probe.expandBuilder(
+      (root.root as WidgetNode).arguments['builder']! as BuilderNode,
+      0,
+      <String, Object?>{'index': 0},
+    ).nodes;
+    // Room for three outputs and a half beside the root. Each frame used to
+    // build more, until all ten were shown.
+    final _Harness h = _Harness(
+      source,
+      limits: CraftLimits(maxNodes: root.nodes + output * 7 ~/ 2),
+    );
+    await tester.pumpWidget(h.view());
+    expect(find.text('y'), findsNWidgets(3));
+    for (int frame = 0; frame < 5; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.text('y'), findsNWidgets(3));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(h.errors, isEmpty);
+  });
+
+  testWidgets('an output beyond what the root leaves is an error', (
+    WidgetTester tester,
+  ) async {
+    // The root's expansion is larger than its declaration, which maxNodes
+    // also bounds.
+    const String source = '''
+      import core;
+      widget root = Column(children: [
+        ...for i in data.items: Text(text: "abcd"),
+        List(count: 1, builder: (item) => Text(text: "e")),
+      ]);
+    ''';
+    final Map<String, Object?> data = <String, Object?>{
+      'items': List<int>.filled(20, 0),
+    };
+    final int rootNodes = _Harness(source, data: data).runtime.expand().nodes;
+    final _Harness h = _Harness(
+      source,
+      data: data,
+      limits: CraftLimits(maxNodes: rootNodes),
+    );
+    await tester.pumpWidget(h.view());
+    await tester.pump();
+    expect(find.text('abcd'), findsNWidgets(20));
+    expect(find.text('e'), findsNothing);
+    expect(
+      <Object?>[for (final Object e in h.errors) (e as ExpansionError).kind],
+      <Object?>[ExpansionErrorKind.nodesExceeded],
+    );
+  });
+
   testWidgets('outputs within the budget build in the first frame', (
     WidgetTester tester,
   ) async {
