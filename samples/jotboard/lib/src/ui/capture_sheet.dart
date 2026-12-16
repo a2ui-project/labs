@@ -80,16 +80,23 @@ class _CaptureSheetState extends State<CaptureSheet> {
   }
 
   Future<void> _pickLiveImage(ImageSource source) async {
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: source, maxWidth: 1600);
-    if (picked != null && mounted) {
-      Navigator.of(context).pop(
-        CapturedNoteInput(
-          kind: NoteKind.image,
-          rawText: 'Captured photo: ${picked.name}',
-          imagePath: picked.path,
-        ),
-      );
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(source: source, maxWidth: 1600);
+      if (picked != null && mounted) {
+        Navigator.of(context).pop(
+          CapturedNoteInput(
+            kind: NoteKind.image,
+            rawText: 'Captured photo: ${picked.name}',
+            imagePath: picked.path,
+          ),
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not pick image: $e')));
+      }
     }
   }
 

@@ -51,12 +51,17 @@ final class LocalNotebookRepository {
       await _writeAtomic(_cache!);
       return List.unmodifiable(_cache!);
     }
-    final raw = await file.readAsString();
-    final decoded = jsonDecode(raw) as List<Object?>;
-    _cache = decoded
-        .whereType<Map<String, Object?>>()
-        .map(Notebook.fromJson)
-        .toList();
+    try {
+      final raw = await file.readAsString();
+      final decoded = jsonDecode(raw) as List<Object?>;
+      _cache = decoded
+          .whereType<Map<String, Object?>>()
+          .map(Notebook.fromJson)
+          .toList();
+    } on Object {
+      _cache = List<Notebook>.of(seedNotebooks);
+      await _writeAtomic(_cache!);
+    }
     return List.unmodifiable(_cache!);
   }
 

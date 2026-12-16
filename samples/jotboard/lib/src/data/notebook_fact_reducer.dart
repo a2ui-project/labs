@@ -32,7 +32,7 @@ final class NotebookFactReducer {
     final optionsByKey = <String, OptionFact>{};
     final tasksByKey = <String, TaskFact>{};
     final assignmentsByKey = <String, AssignmentFact>{};
-    final constraints = <ConstraintFact>[];
+    final constraintsByKey = <String, ConstraintFact>{};
     final photoPaths = <String>[];
     final recentSnippets = <String>[];
 
@@ -74,7 +74,9 @@ final class NotebookFactReducer {
       for (final assignment in f.assignments) {
         assignmentsByKey[_norm(assignment.person)] = assignment;
       }
-      constraints.addAll(f.constraints);
+      for (final constraint in f.constraints) {
+        constraintsByKey[_norm(constraint.label)] = constraint;
+      }
     }
 
     final expenses = expensesByKey.values.toList();
@@ -83,6 +85,7 @@ final class NotebookFactReducer {
       ..sort((a, b) => a.start.compareTo(b.start));
     final overlappingTitles = _detectOverlaps(events);
     final assignments = assignmentsByKey.values.toList();
+    final constraints = constraintsByKey.values.toList();
     final risks = _synthesizeRisks(
       totalSpent: totalSpent,
       budgetCap: latestBudgetCap,

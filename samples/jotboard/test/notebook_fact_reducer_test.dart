@@ -156,6 +156,50 @@ void main() {
         expect(s1.hasAnyFacts, isFalse);
       },
     );
+
+    test('deduplicates identical constraints across multiple notes', () {
+      final notebook = Notebook(
+        id: 'potluck',
+        title: 'Potluck',
+        subtitle: '',
+        iconName: 'event',
+        notes: [
+          NoteEntry(
+            id: 'n1',
+            kind: NoteKind.text,
+            rawText: 'Sam is gluten-free',
+            createdAt: DateTime.utc(2026, 12, 1),
+            facts: const ExtractedFacts(
+              constraints: [
+                ConstraintFact(
+                  label: 'Gluten-free option required',
+                  severity: ConstraintSeverity.warning,
+                  requiredTag: 'gluten-free',
+                ),
+              ],
+            ),
+          ),
+          NoteEntry(
+            id: 'n2',
+            kind: NoteKind.voice,
+            rawText: 'Remember gluten-free option',
+            createdAt: DateTime.utc(2026, 12, 2),
+            facts: const ExtractedFacts(
+              constraints: [
+                ConstraintFact(
+                  label: '  gluten-free option required ',
+                  severity: ConstraintSeverity.warning,
+                  requiredTag: 'gluten-free',
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+
+      final summary = reducer.reduce(notebook);
+      expect(summary.risks, hasLength(1));
+    });
   });
 
   group('LocalNotebookRepository', () {
@@ -203,5 +247,34 @@ void main() {
         isTrue,
       );
     });
+
+    test(
+      'recovers to seedNotebooks when persisted JSON is corrupted',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'jotboard_corrupt_',
+        );
+        addTearDown(() => tempDir.delete(recursive: true));
+
+        final corruptFile = File('${tempDir.path}/jotboard_notebooks.json');
+        await corruptFile.writeAsString('{not valid json');
+
+        const seed = Notebook(
+          id: 'seed_1',
+          title: 'Recovered Seed',
+          subtitle: '',
+          iconName: 'folder',
+          notes: [],
+        );
+        final repo = LocalNotebookRepository(
+          directoryProvider: () async => tempDir,
+          seedNotebooks: [seed],
+        );
+
+        final notebooks = await repo.loadNotebooks();
+        expect(notebooks, hasLength(1));
+        expect(notebooks.single.title, 'Recovered Seed');
+      },
+    );
   });
 }

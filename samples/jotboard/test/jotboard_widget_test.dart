@@ -14,11 +14,28 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jotboard/src/contracts/decision_backend.dart';
+import 'package:jotboard/src/contracts/note_extractor.dart';
 import 'package:jotboard/src/data/local_notebook_repository.dart';
 import 'package:jotboard/src/fixtures/keynote_notebooks.dart';
 import 'package:jotboard/src/models/decision_models.dart';
 import 'package:jotboard/src/models/notebook_models.dart';
 import 'package:jotboard/src/ui/jotboard_app.dart';
+import 'package:material_ui/material_ui.dart';
+
+final class _ThrowingErrorExtractor implements NoteExtractor {
+  @override
+  String get extractorName => 'ThrowingErrorExtractor';
+
+  @override
+  Future<ExtractedFacts> extractText(String text) async {
+    throw ArgumentError('Malformed structured payload');
+  }
+
+  @override
+  Future<ExtractedFacts> extractImage(String imagePath) async {
+    throw ArgumentError('Malformed image payload');
+  }
+}
 
 final class _ErrorDecisionBackend implements DecisionBackend {
   @override
@@ -117,5 +134,30 @@ void main() {
 
     expect(find.text('No notes in Blank Notebook yet'), findsOneWidget);
     expect(find.text('Add note'), findsOneWidget);
+  });
+
+  testWidgets('marks note failed when extractor throws a non-Exception Error', (
+    tester,
+  ) async {
+    final repo = LocalNotebookRepository(
+      inMemoryOnly: true,
+      seedNotebooks: KeynoteNotebooks.buildSeeds(),
+    );
+
+    await tester.pumpWidget(
+      JotBoardApp(repository: repo, noteExtractor: _ThrowingErrorExtractor()),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Capture'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Test malformed note');
+    await tester.tap(find.text('Save & Compose'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Test malformed note'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
   });
 }

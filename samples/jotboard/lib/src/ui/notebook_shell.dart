@@ -56,9 +56,9 @@ class _NotebookShellState extends State<NotebookShell> {
   final NotebookFactReducer _reducer = const NotebookFactReducer();
   final A2uiSurfaceCompiler _compiler = const A2uiSurfaceCompiler();
 
-  late final DecisionLayoutPlanner _planner;
+  late DecisionLayoutPlanner _planner;
   late final MessageProcessor<ComponentImplementation> _processor;
-  late final SurfaceActionHandler _actionHandler;
+  late SurfaceActionHandler _actionHandler;
 
   List<Notebook> _notebooks = const [];
   String? _activeNotebookId;
@@ -92,6 +92,26 @@ class _NotebookShellState extends State<NotebookShell> {
       onAction: _handleSurfaceAction,
     );
     _bootstrap();
+  }
+
+  @override
+  void didUpdateWidget(NotebookShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    var shouldRecompose = false;
+    if (widget.decisionBackend != oldWidget.decisionBackend) {
+      _planner = DecisionLayoutPlanner(backend: widget.decisionBackend);
+      shouldRecompose = true;
+    }
+    if (widget.repository != oldWidget.repository) {
+      _actionHandler = SurfaceActionHandler(
+        repository: widget.repository,
+        onNotebookMutated: _handleNotebookMutated,
+        onOpenCapture: _openCaptureSheet,
+      );
+    }
+    if (shouldRecompose) {
+      _recompose(replaceSurface: false);
+    }
   }
 
   Future<void> _bootstrap() async {
@@ -229,7 +249,7 @@ class _NotebookShellState extends State<NotebookShell> {
         notebook.id,
         indexedNote,
       );
-    } on Exception {
+    } on Object {
       final failedNote = pendingNote.copyWith(
         extractionStatus: ExtractionStatus.failed,
       );
