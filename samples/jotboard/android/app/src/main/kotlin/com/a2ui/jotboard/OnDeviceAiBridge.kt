@@ -16,6 +16,7 @@ package com.a2ui.jotboard
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -24,6 +25,7 @@ import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 import com.google.mlkit.genai.common.ExperimentalGenAiApi
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.decision.BooleanQuestion
@@ -38,9 +40,9 @@ import com.google.mlkit.genai.decision.Question
 import com.google.mlkit.genai.decision.ScoreQuestion
 import com.google.mlkit.genai.decision.ScoreResult
 import com.google.mlkit.genai.decision.TextPart as DecisionTextPart
-import com.google.mlkit.genai.prompt.Feature
 import com.google.mlkit.genai.prompt.GenerateContentRequest
 import com.google.mlkit.genai.prompt.Generation
+import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.ImagePart
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateTypedContentRequest
@@ -52,26 +54,41 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Android `MethodChannel` bridge (`com.a2ui.jotboard/on_device_ai`) connecting
  * Flutter JotBoard to ML Kit GenAI Decisions (`1.0.0-alpha1`), ML Kit GenAI
- * Prompt `@Generable` Structured Output (`1.0.0`), offline `SpeechRecognizer`,
- * and live Airplane Mode signals on Pixel 10.
+ * Prompt API (`1.0.0`, using `@Generable` Structured Output when available and
+ * JSON prompt fallback otherwise), offline `SpeechRecognizer`, and Airplane
+ * Mode signals on Pixel 10.
  */
 class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallHandler {
     companion object {
         const val CHANNEL_NAME = "com.a2ui.jotboard/on_device_ai"
+        private const val TAG = "OnDeviceAiBridge"
+        private const val JSON_EXTRACTION_GUIDE =
+            "Return ONLY a valid JSON object (no markdown fences) with keys: " +
+                "\"amounts\" ([{\"label\":string,\"cost\":number,\"isBudgetCap\":boolean,\"category\":string?}]), " +
+                "\"events\" ([{\"title\":string,\"start\":ISO8601_UTC,\"end\":ISO8601_UTC,\"location\":string?}]), " +
+                "\"options\" ([]), " +
+                "\"tasks\" ([{\"id\":string,\"label\":string,\"done\":false,\"owner\":string?}]), " +
+                "\"assignments\" ([{\"id\":string,\"person\":string,\"item\":string,\"done\":false,\"dietaryTags\":[string]}]), " +
+                "\"constraints\" ([{\"label\":string,\"severity\":\"info\"|\"warning\"|\"danger\",\"requiredTag\":string?}]). " +
+                "Use empty arrays for keys not present."
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val decisionClient: DecisionMaker by lazy { DecisionMaking.getClient() }
+    private val promptClient: GenerativeModel by lazy { Generation.getClient() }
     private var speechRecognizer: SpeechRecognizer? = null
 
     fun dispose() {
         speechRecognizer?.destroy()
         speechRecognizer = null
         runCatching { decisionClient.close() }
+        runCatching { promptClient.close() }
         scope.cancel()
     }
 
@@ -146,7 +163,6 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                         }
                     }
 
-                    // Evaluate all 21 questions in one batched prefill pass.
                     val request = DecisionRequest(
                         state = Content(DecisionTextPart(stateText)),
                         questions = questionList,
@@ -191,6 +207,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     ),
                 )
             } catch (e: Exception) {
+                Log.e(TAG, "Decision batch failed", e)
                 result.error("decision_error", e.message ?: "Decision batch failed", null)
             }
         }
@@ -202,27 +219,45 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
         scope.launch {
             try {
                 val startMs = System.currentTimeMillis()
-                val extracted = withContext(Dispatchers.IO) {
-                    val model = Generation.getClient()
-                    if (!model.getAvailableFeatures().contains(Feature.STRUCTURED_OUTPUT)) {
-                        throw IllegalStateException("Feature.STRUCTURED_OUTPUT unavailable")
+                val factsMap = withContext(Dispatchers.IO) {
+                    val structured = runCatching {
+                        promptClient.isStructuredOutputFeatureAvailable()
+                    }.getOrDefault(false)
+                    if (structured) {
+                        val baseReq = GenerateContentRequest.Builder(
+                            TextPart("Extract structured facts from this personal note:\n$text"),
+                        ).build()
+                        val typedReq = generateTypedContentRequest(
+                            baseReq,
+                            ExtractedFactsSchema::class,
+                        )
+                        val resp = promptClient.generateContent(typedReq)
+                            .candidates.firstOrNull()?.response
+                            ?: throw IllegalStateException("Empty structured output response")
+                        resp.toWireMap()
+                    } else {
+                        val req = GenerateContentRequest.Builder(
+                            TextPart(
+                                "Extract structured facts from this personal note.\n" +
+                                    "$JSON_EXTRACTION_GUIDE\n\nNote:\n$text",
+                            ),
+                        ).build()
+                        val rawText = promptClient.generateContent(req)
+                            .candidates.firstOrNull()?.text
+                            ?: throw IllegalStateException("Empty prompt response")
+                        parseJsonFacts(rawText)
                     }
-                    val baseReq = GenerateContentRequest.Builder(
-                        TextPart("Extract structured facts from this personal note:\n$text"),
-                    ).build()
-                    val typedReq = generateTypedContentRequest(baseReq, ExtractedFactsSchema::class)
-                    model.generateContent(typedReq).candidates.firstOrNull()?.response
-                        ?: throw IllegalStateException("Empty structured output response")
                 }
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
                 result.success(
                     mapOf(
-                        "facts" to extracted.toWireMap(),
+                        "facts" to factsMap,
                         "latencyMs" to elapsed,
                         "modelId" to "mlkit-genai-prompt-1.0.0",
                     ),
                 )
             } catch (e: Exception) {
+                Log.e(TAG, "Text extraction failed", e)
                 result.error("extraction_error", e.message ?: "Text extraction failed", null)
             }
         }
@@ -234,36 +269,108 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
         scope.launch {
             try {
                 val startMs = System.currentTimeMillis()
-                val extracted = withContext(Dispatchers.IO) {
-                    val bitmap = BitmapFactory.decodeFile(imagePath)
+                val factsMap = withContext(Dispatchers.IO) {
+                    val bitmap = loadScaledBitmap(imagePath)
                         ?: throw IllegalArgumentException("Could not decode image: $imagePath")
-                    val model = Generation.getClient()
-                    if (!model.getAvailableFeatures().contains(Feature.STRUCTURED_OUTPUT)) {
-                        throw IllegalStateException("Feature.STRUCTURED_OUTPUT unavailable")
+                    val structured = runCatching {
+                        promptClient.isStructuredOutputFeatureAvailable()
+                    }.getOrDefault(false)
+                    if (structured) {
+                        val baseReq = GenerateContentRequest.Builder(
+                            ImagePart(bitmap),
+                            TextPart(
+                                "Extract amounts, schedule events, tasks, assignments, or constraints " +
+                                    "from this captured receipt, flyer, or schedule photo.",
+                            ),
+                        ).build()
+                        val typedReq = generateTypedContentRequest(
+                            baseReq,
+                            ExtractedFactsSchema::class,
+                        )
+                        val resp = promptClient.generateContent(typedReq)
+                            .candidates.firstOrNull()?.response
+                            ?: throw IllegalStateException("Empty multimodal structured output")
+                        resp.toWireMap()
+                    } else {
+                        val req = GenerateContentRequest.Builder(
+                            ImagePart(bitmap),
+                            TextPart(
+                                "Extract amounts, schedule events, tasks, assignments, or constraints " +
+                                    "from this captured photo.\n$JSON_EXTRACTION_GUIDE",
+                            ),
+                        ).build()
+                        val rawText = promptClient.generateContent(req)
+                            .candidates.firstOrNull()?.text
+                            ?: throw IllegalStateException("Empty multimodal prompt response")
+                        parseJsonFacts(rawText)
                     }
-                    val baseReq = GenerateContentRequest.Builder(
-                        ImagePart(bitmap),
-                        TextPart(
-                            "Extract amounts, schedule events, tasks, assignments, or constraints " +
-                                "from this captured receipt, flyer, or schedule photo.",
-                        ),
-                    ).build()
-                    val typedReq = generateTypedContentRequest(baseReq, ExtractedFactsSchema::class)
-                    model.generateContent(typedReq).candidates.firstOrNull()?.response
-                        ?: throw IllegalStateException("Empty multimodal structured output")
                 }
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
                 result.success(
                     mapOf(
-                        "facts" to extracted.toWireMap(),
+                        "facts" to factsMap,
                         "latencyMs" to elapsed,
                         "modelId" to "mlkit-genai-prompt-1.0.0",
                     ),
                 )
             } catch (e: Exception) {
+                Log.e(TAG, "Image extraction failed for $imagePath", e)
                 result.error("extraction_error", e.message ?: "Image extraction failed", null)
             }
         }
+    }
+
+    private fun loadScaledBitmap(imagePath: String): Bitmap? {
+        val raw = if (imagePath.startsWith("assets/")) {
+            context.assets.open("flutter_assets/$imagePath").use { BitmapFactory.decodeStream(it) }
+        } else {
+            BitmapFactory.decodeFile(imagePath)
+        } ?: return null
+
+        val maxDim = 1024
+        if (raw.width <= maxDim && raw.height <= maxDim) return raw
+        val scale = maxDim.toFloat() / maxOf(raw.width, raw.height).toFloat()
+        return Bitmap.createScaledBitmap(
+            raw,
+            (raw.width * scale).toInt().coerceAtLeast(1),
+            (raw.height * scale).toInt().coerceAtLeast(1),
+            true,
+        )
+    }
+
+    private fun parseJsonFacts(rawText: String): Map<String, Any?> {
+        val start = rawText.indexOf('{')
+        val end = rawText.lastIndexOf('}')
+        if (start < 0 || end <= start) {
+            throw IllegalStateException("Model did not return JSON: ${rawText.take(120)}")
+        }
+        val json = JSONObject(rawText.substring(start, end + 1))
+        return jsonObjectToMap(json)
+    }
+
+    private fun jsonObjectToMap(obj: JSONObject): Map<String, Any?> {
+        val map = mutableMapOf<String, Any?>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            map[k] = fromJsonValue(obj.opt(k))
+        }
+        return map
+    }
+
+    private fun jsonArrayToList(arr: JSONArray): List<Any?> {
+        val list = mutableListOf<Any?>()
+        for (i in 0 until arr.length()) {
+            list.add(fromJsonValue(arr.opt(i)))
+        }
+        return list
+    }
+
+    private fun fromJsonValue(v: Any?): Any? = when (v) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> jsonObjectToMap(v)
+        is JSONArray -> jsonArrayToList(v)
+        else -> v
     }
 
     private fun handleStartSpeech(result: MethodChannel.Result) {
@@ -327,11 +434,10 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
             val isOffline = caps == null ||
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 
-            val (decisionStatus, structuredAvailable) = withContext(Dispatchers.IO) {
+            val (decisionStatus, promptAvailable) = withContext(Dispatchers.IO) {
                 val dStatus = runCatching {
                     when (decisionClient.checkStatus()) {
                         FeatureStatus.AVAILABLE -> {
-                            // Trigger warmup asynchronously so the first notebook opens quickly.
                             scope.launch(Dispatchers.IO) { runCatching { decisionClient.warmup() } }
                             "AVAILABLE"
                         }
@@ -341,13 +447,15 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     }
                 }.getOrDefault("UNAVAILABLE")
 
-                val sAvail = runCatching {
-                    Generation.getClient()
-                        .getAvailableFeatures()
-                        .contains(Feature.STRUCTURED_OUTPUT)
+                val pAvail = runCatching {
+                    val structuredReady = runCatching {
+                        promptClient.isStructuredOutputFeatureAvailable()
+                    }.getOrDefault(false)
+                    val baseReady = promptClient.checkStatus() == FeatureStatus.AVAILABLE
+                    structuredReady || baseReady
                 }.getOrDefault(false)
 
-                Pair(dStatus, sAvail)
+                Pair(dStatus, pAvail)
             }
 
             result.success(
@@ -355,7 +463,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     "airplaneMode" to airplaneMode,
                     "isOffline" to isOffline,
                     "decisionApiStatus" to decisionStatus,
-                    "structuredOutputAvailable" to structuredAvailable,
+                    "structuredOutputAvailable" to promptAvailable,
                 ),
             )
         }

@@ -75,12 +75,19 @@ final class EventFact {
     if (location != null) 'location': location,
   };
 
-  factory EventFact.fromJson(Map<String, Object?> json) => EventFact(
-    title: json['title'] as String? ?? '',
-    start: DateTime.parse(json['start'] as String),
-    end: DateTime.parse(json['end'] as String),
-    location: json['location'] as String?,
-  );
+  factory EventFact.fromJson(Map<String, Object?> json) {
+    final start =
+        DateTime.tryParse('${json['start'] ?? ''}') ?? DateTime.now().toUtc();
+    final end =
+        DateTime.tryParse('${json['end'] ?? ''}') ??
+        start.add(const Duration(hours: 1));
+    return EventFact(
+      title: json['title'] as String? ?? '',
+      start: start,
+      end: end,
+      location: json['location'] as String?,
+    );
+  }
 }
 
 /// A comparable option (contractor quote, hotel, trail, etc.).
@@ -212,13 +219,19 @@ final class ConstraintFact {
     if (requiredTag != null) 'requiredTag': requiredTag,
   };
 
-  factory ConstraintFact.fromJson(Map<String, Object?> json) => ConstraintFact(
-    label: json['label'] as String? ?? '',
-    severity: ConstraintSeverity.values.byName(
-      json['severity'] as String? ?? 'warning',
-    ),
-    requiredTag: json['requiredTag'] as String?,
-  );
+  factory ConstraintFact.fromJson(Map<String, Object?> json) {
+    final raw = (json['severity'] as String? ?? 'warning').toLowerCase();
+    final severity = switch (raw) {
+      'danger' || 'high' || 'critical' => ConstraintSeverity.danger,
+      'info' || 'low' => ConstraintSeverity.info,
+      _ => ConstraintSeverity.warning,
+    };
+    return ConstraintFact(
+      label: json['label'] as String? ?? '',
+      severity: severity,
+      requiredTag: json['requiredTag'] as String?,
+    );
+  }
 }
 
 /// Structured facts extracted from a single note or image at capture time.

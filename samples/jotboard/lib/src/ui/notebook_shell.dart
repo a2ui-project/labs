@@ -249,7 +249,7 @@ class _NotebookShellState extends State<NotebookShell> {
         notebook.id,
         indexedNote,
       );
-    } on Object {
+    } on Object catch (e) {
       final failedNote = pendingNote.copyWith(
         extractionStatus: ExtractionStatus.failed,
       );
@@ -257,6 +257,10 @@ class _NotebookShellState extends State<NotebookShell> {
         notebook.id,
         failedNote,
       );
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Extraction failed: $e')));
+      }
     }
 
     if (!mounted) return;
@@ -402,11 +406,60 @@ class _NotebookShellState extends State<NotebookShell> {
             title: Text(note.rawText),
             subtitle: Text('${note.kind.name} · ${note.extractionStatus.name}'),
             trailing: note.extractionStatus == ExtractionStatus.failed
-                ? const Chip(label: Text('Retry'))
+                ? ActionChip(
+                    label: const Text('Retry'),
+                    onPressed: () => _retryExtraction(notebook.id, note),
+                  )
                 : null,
           ),
         );
       },
     );
+  }
+
+  Future<void> _retryExtraction(String notebookId, NoteEntry note) async {
+    final pending = note.copyWith(
+      extractionStatus: ExtractionStatus.extracting,
+    );
+    var updatedNotebook = await widget.repository.updateNote(
+      notebookId,
+      pending,
+    );
+    if (!mounted) return;
+    setState(() {
+      _notebooks = _notebooks
+          .map((n) => n.id == updatedNotebook.id ? updatedNotebook : n)
+          .toList();
+    });
+
+    try {
+      final facts = note.kind == NoteKind.image && note.imagePath != null
+          ? await widget.noteExtractor.extractImage(note.imagePath!)
+          : await widget.noteExtractor.extractText(note.rawText);
+      updatedNotebook = await widget.repository.updateNote(
+        notebookId,
+        pending.copyWith(
+          extractionStatus: ExtractionStatus.indexed,
+          facts: facts,
+        ),
+      );
+    } on Object catch (e) {
+      updatedNotebook = await widget.repository.updateNote(
+        notebookId,
+        pending.copyWith(extractionStatus: ExtractionStatus.failed),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Extraction retry failed: $e')));
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _notebooks = _notebooks
+          .map((n) => n.id == updatedNotebook.id ? updatedNotebook : n)
+          .toList();
+    });
+    await _recompose(replaceSurface: false);
   }
 }

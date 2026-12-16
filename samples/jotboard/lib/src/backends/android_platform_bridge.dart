@@ -146,7 +146,7 @@ final class AndroidDecisionBackend implements DecisionBackend {
 final class AndroidNoteExtractor implements NoteExtractor {
   const AndroidNoteExtractor({
     this.channel = const MethodChannel(kOnDeviceAiChannelName),
-    this.timeout = const Duration(seconds: 10),
+    this.timeout = const Duration(seconds: 30),
   });
 
   final MethodChannel channel;
