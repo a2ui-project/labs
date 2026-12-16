@@ -1231,11 +1231,7 @@ class Pass {
   }
 
   static bool _isScalarValue(Object value) =>
-      value is String ||
-      value is int ||
-      value is double ||
-      value is bool ||
-      value is Missing;
+      value is String || value is num || value is bool || value is Missing;
 
   Object _placeArg(Object value, ExpansionPath parentPath, Object segment) {
     if (_isScalarValue(value)) {
@@ -1247,7 +1243,10 @@ class Pass {
       _countHandler(value);
       return value;
     }
-    return place(value, <Object>[...parentPath, segment]);
+    return place(
+      value,
+      parentPath.isEmpty ? <Object>[segment] : <Object>[...parentPath, segment],
+    );
   }
 
   /// Places an evaluated value at [path]: expands its widgets and gives its
