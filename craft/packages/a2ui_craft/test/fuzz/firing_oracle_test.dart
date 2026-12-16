@@ -621,7 +621,8 @@ Map<String, Object> _eventArguments(
       // the seed's choices stay as they were.
       arguments['s'] = 'y' * Random(gap).nextInt(limits.maxStringBytes + 1);
     case 6 || 7:
-      // A long key, which every merge counts per 16 code units.
+      // A long key, which every merge counts per 16 code units, and which
+      // can be longer than maxStringBytes.
       arguments['k' * (1 + Random(gap).nextInt(100))] = <String, Object>{
         'n' * Random(gap + 1).nextInt(100): 1,
       };
@@ -727,9 +728,7 @@ int _runSeed(int seed, Map<String, int> tally) {
     if (depthOf(arguments) > limits.maxDepth) {
       want = 'errors [depthExceeded] events [] changed false';
       tally['event arguments'] = tally['event arguments']! + 1;
-    } else if (arguments.values.any(
-      (Object v) => v is String && v.length > limits.maxStringBytes,
-    )) {
+    } else if (holdsLongString(arguments, limits.maxStringBytes)) {
       want = 'errors [stringTooLong] events [] changed false';
       tally['event arguments'] = tally['event arguments']! + 1;
     } else {
@@ -819,3 +818,15 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 30)));
 }
+
+/// Whether [value] holds a string or a map key longer than [max] (ASCII, so
+/// code units are bytes; `craft_limits`, requirement 6).
+bool holdsLongString(Object? value, int max) => switch (value) {
+  final String s => s.length > max,
+  final List<Object?> l => l.any((Object? e) => holdsLongString(e, max)),
+  final Map<Object?, Object?> m => m.entries.any(
+    (MapEntry<Object?, Object?> e) =>
+        holdsLongString(e.key, max) || holdsLongString(e.value, max),
+  ),
+  _ => false,
+};
