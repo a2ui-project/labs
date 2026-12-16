@@ -2709,6 +2709,40 @@
       expect:
         states:
           [{at: [], widget: "main::root", value: {"n": {$: int, value: 3}, m: {$: int, value: 1}}}]
+- name: setters_computed_at_expansion_from_one_state_replace_each_other
+  action: expand_template
+  features: [F-CRAFT-RT-14, F-CRAFT-RT-09]
+  description: "Two setters computed at expansion from the same state and fired before the next expansion (two controls tapped in one frame) each set the value computed then, so the second replaces the first's change; written to read event, the values are left for firing, so the second firing reads the state that the first set."
+  libraries:
+    main: |
+      import core;
+      widget root { a: [], b: [] } = Column(children: [
+        Box(onChanged: set state.a = listWith(list: state.a, value: "p")),
+        Box(onChanged: set state.a = listWith(list: state.a, value: "q")),
+        Box(onChanged: set state.b = switch event.value { true: listWith(list: state.b, value: "p"), default: listWithout(list: state.b, value: "p") }),
+        Box(onChanged: set state.b = switch event.value { true: listWith(list: state.b, value: "q"), default: listWithout(list: state.b, value: "q") }),
+      ]);
+  expect:
+    states: [{at: [], widget: "main::root", value: {a: [], b: []}}]
+  steps:
+    - fire: [children, 0, onChanged]
+      event_args: "{ value: true }"
+      expect:
+        states: [{at: [], widget: "main::root", value: {a: [p], b: []}}]
+    - fire: [children, 1, onChanged]
+      in: previous
+      event_args: "{ value: true }"
+      expect:
+        states: [{at: [], widget: "main::root", value: {a: [q], b: []}}]
+    - fire: [children, 2, onChanged]
+      event_args: "{ value: true }"
+      expect:
+        states: [{at: [], widget: "main::root", value: {a: [q], b: [p]}}]
+    - fire: [children, 3, onChanged]
+      in: previous
+      event_args: "{ value: true }"
+      expect:
+        states: [{at: [], widget: "main::root", value: {a: [q], b: [p, q]}}]
 - name: setters_fired_together_read_the_state_as_the_firing_began
   action: expand_template
   features: [F-CRAFT-RT-14]
