@@ -177,6 +177,12 @@ class _CraftViewState extends State<CraftView> {
   /// whose builders it holds, build again even inside reused subtrees.
   int _generation = 0;
 
+  late final Widget Function(Object node) _renderFn = _render;
+  late final void Function(Object handler, Map<String, Object?> arguments)
+  _fireFn = _fire;
+  late final Widget Function(BuilderNode builder, Object key, Object? argument)
+  _buildOutputFn = _buildOutput;
+
   @override
   void initState() {
     super.initState();
@@ -367,6 +373,7 @@ class _CraftViewState extends State<CraftView> {
   /// the latest expansion reuses and Flutter does not build again, as errors
   /// of that expansion.
   void _keepErrorsOf(WidgetNode node) {
+    if (_pendingErrors.isEmpty) return;
     for (final _PendingError pending in _pendingErrors) {
       final WidgetNode? at = pending.node;
       if (pending.of != null && at != null && _within(at.path, node.path)) {
@@ -441,9 +448,9 @@ class _NodeWidget extends StatelessWidget {
       context,
       PrimitiveArguments(
         node,
-        render: view._render,
-        fire: view._fire,
-        build: view._buildOutput,
+        render: view._renderFn,
+        fire: view._fireFn,
+        build: view._buildOutputFn,
         report: (String message) => view._reportOnce(
           'argument ${node.path} $message',
           PrimitiveArgumentError(node, message),
