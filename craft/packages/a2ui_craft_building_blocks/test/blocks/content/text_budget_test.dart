@@ -17,6 +17,7 @@
 // megabytes of text used to freeze the view for seconds.
 
 import 'package:a2ui_craft/a2ui_craft.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -29,14 +30,30 @@ widget root = ScrollView(child: Column(children: [
 ]));
 ''';
 
+/// A Column of [call] in a Box [width] pixels wide for each of
+/// `data.items`.
+String _narrow(String call, {int width = 1}) =>
+    '''
+widget root = ScrollView(child: Column(children: [
+  ...for i in data.items: Box(width: $width, child: $call),
+]));
+''';
+
 /// [n] items and a body of [length] characters.
 Map<String, Object> _data(int n, int length) => <String, Object>{
   'body': 'W' * length,
   'items': List<int>.generate(n, (int i) => i),
 };
 
-int _texts(int length) =>
-    find.text('W' * length, skipOffstage: false).evaluate().length;
+/// The texts showing [length] `W`s, which the blocks show with zero-width
+/// spaces and announce as they are.
+int _texts(int length) => find
+    .byWidgetPredicate(
+      (Widget w) => w is Text && (w.semanticsLabel ?? w.data) == 'W' * length,
+      skipOffstage: false,
+    )
+    .evaluate()
+    .length;
 
 List<ExpansionErrorKind> _kinds(Rendered r) => <ExpansionErrorKind>[
   for (final Object e in r.errors)
@@ -117,6 +134,97 @@ widget root = LazyList(
       built = _texts(4096);
     }
     expect(r.errors, isEmpty);
+  });
+
+  testWidgets('texts in boxes 1 pixel wide lay out a bounded number of '
+      'lines quickly', (WidgetTester tester) async {
+    await _warmUp(tester);
+    // 24 strings of 8,192 code units are within maxTextLength and
+    // maxTextUnits; one character a line, with each line reading the rest
+    // of its word, laying them out took about 4 s.
+    // Also no-break spaces, which end no run, and single grapheme clusters
+    // of 8,192 code units: Hangul leading jamo and emoji joined by
+    // zero-width joiners.
+    for (final String body in <String>[
+      'W' * 8192,
+      'x\u00A0' * 4096,
+      '\u1100' * 8192,
+      '\u2764\u200D' * 4096,
+    ]) {
+      final Stopwatch watch = Stopwatch()..start();
+      final Rendered r = await render(
+        tester,
+        _narrow('Text(text: data.body)'),
+        data: <String, Object>{
+          'body': body,
+          'items': List<int>.generate(24, (int i) => i),
+        },
+      );
+      final Duration elapsed = watch.elapsed;
+      expect(r.errors, isEmpty);
+      // At most 8 + 8,192 ÷ 4 lines of 24 pixels each, not 8,192.
+      final List<double> heights = <double>[
+        for (final Element e in find.byType(RichText).evaluate())
+          tester.getSize(find.byWidget(e.widget)).height,
+      ];
+      expect(heights, hasLength(24));
+      expect(heights, everyElement(lessThanOrEqualTo((8 + 2048) * 24.0)));
+      if (body.startsWith('W')) {
+        expect(heights, everyElement((8 + 2048) * 24.0));
+      }
+      expect(elapsed, lessThan(timeBound(500)), reason: body.substring(0, 2));
+    }
+  });
+
+  testWidgets('labels and options in boxes 1 pixel wide lay out quickly', (
+    WidgetTester tester,
+  ) async {
+    await _warmUp(tester);
+    // The label's or option's width, beside the control or in the field.
+    final Map<String, (String, int)> calls = <String, (String, int)>{
+      'Checkbox': ('Checkbox(label: data.body)', 41),
+      'Switch': ('Switch(label: data.body)', 53),
+      'Radio': ('Radio(label: data.body)', 41),
+      'TextInput': ('TextInput(label: data.body)', 1),
+      'Select label': ('Select(label: data.body)', 1),
+      'Select options': ('Select(options: [data.body], value: data.body)', 1),
+      'Select placeholder': ('Select(placeholder: data.body)', 1),
+      'TextInput placeholder': ('TextInput(placeholder: data.body)', 1),
+      'DatePicker': ('DatePicker(label: data.body)', 1),
+    };
+    for (final MapEntry<String, (String, int)> call in calls.entries) {
+      final Stopwatch watch = Stopwatch()..start();
+      final Rendered r = await render(
+        tester,
+        _narrow(call.value.$1, width: call.value.$2),
+        data: <String, Object>{
+          'body': 'W' * 8192,
+          'items': List<int>.generate(24, (int i) => i),
+        },
+      );
+      final Duration elapsed = watch.elapsed;
+      expect(r.errors, isEmpty, reason: call.key);
+      // One character a line, 8 + 8,192 ÷ 4 lines at most, not 8,192.
+      final Iterable<RenderParagraph> paragraphs = tester
+          .renderObjectList<RenderParagraph>(find.byType(RichText))
+          .where((RenderParagraph p) => p.text.toPlainText().length >= 8192);
+      expect(paragraphs, isNotEmpty, reason: call.key);
+      for (final RenderParagraph paragraph in paragraphs) {
+        final TextPainter oneLine = TextPainter(
+          text: TextSpan(text: 'W', style: paragraph.text.style),
+          textScaler: paragraph.textScaler,
+          textDirection: TextDirection.ltr,
+        )..layout();
+        expect(
+          paragraph.size.height / oneLine.height,
+          lessThanOrEqualTo(8 + 2048),
+          reason: call.key,
+        );
+        oneLine.dispose();
+      }
+      // About 4 s before lines were bounded; 24 fields alone take 0.2 s.
+      expect(elapsed, lessThan(timeBound(1000)), reason: call.key);
+    }
   });
 
   testWidgets('every text argument of the blocks counts', (

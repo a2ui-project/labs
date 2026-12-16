@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../block_args.dart';
 import '../../flex.dart';
 import '../../layout.dart';
+import '../../text_runs.dart';
 import '../../values.dart';
 import 'control.dart';
 import 'field.dart';
@@ -60,7 +61,7 @@ Widget toggleBlock(
                     child: GestureDetector(
                       onTap: onTap,
                       excludeFromSemantics: true,
-                      child: Text(
+                      child: runText(
                         label,
                         style: fieldStyle().copyWith(
                           color: args.valueHandler('onChanged') == null

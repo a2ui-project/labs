@@ -19,6 +19,7 @@ import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:material_ui/material_ui.dart';
 
 import '../../layout.dart';
+import '../../text_runs.dart';
 import '../../values.dart';
 import '../content/text.dart';
 import '../shared.dart';
@@ -127,7 +128,7 @@ class _FieldState extends State<_Field> {
             ExcludeSemantics(
               child: GestureDetector(
                 onTap: widget.enabled ? _focusNode.requestFocus : null,
-                child: Text(
+                child: runText(
                   label,
                   style: variantStyle(textVariants['label']!).copyWith(
                     color: widget.enabled

@@ -17,6 +17,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../block_args.dart';
+import '../../text_runs.dart';
 import '../../values.dart';
 
 /// A text style of `Text`: font size, line height and weight.
@@ -49,7 +50,7 @@ Widget buildText(BuildContext context, BlockArgs args) {
   final TextVariant variant =
       decodeName(args['variant'], textVariants) ?? textVariants['body']!;
   final int? maxLines = decodePositiveInt(args['maxLines']);
-  final Widget text = Text(
+  final Widget text = runText(
     displayText(args['text']),
     style: TextStyle(
       fontSize: variant.size,
@@ -60,7 +61,6 @@ Widget buildText(BuildContext context, BlockArgs args) {
     ),
     textAlign: decodeName(args['align'], _textAligns),
     maxLines: maxLines,
-    overflow: maxLines == null ? null : TextOverflow.ellipsis,
   );
   return switch (args['level']) {
     final int level when level >= 1 && level <= 6 => Semantics(
