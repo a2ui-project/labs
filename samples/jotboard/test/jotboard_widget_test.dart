@@ -1,0 +1,121 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jotboard/src/contracts/decision_backend.dart';
+import 'package:jotboard/src/data/local_notebook_repository.dart';
+import 'package:jotboard/src/fixtures/keynote_notebooks.dart';
+import 'package:jotboard/src/models/decision_models.dart';
+import 'package:jotboard/src/models/notebook_models.dart';
+import 'package:jotboard/src/ui/jotboard_app.dart';
+
+final class _ErrorDecisionBackend implements DecisionBackend {
+  @override
+  String get backendName => 'ErrorBackend';
+
+  @override
+  Future<DecisionBatchResult> evaluateBatch({
+    required String context,
+    required List<DecisionQuestion> questions,
+    List<String> imagePaths = const [],
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    throw const DecisionBackendException('Model unavailable on device');
+  }
+}
+
+void main() {
+  testWidgets(
+    'switches across 4 notebooks and mutates live on receipt capture',
+    (tester) async {
+      final repo = LocalNotebookRepository(
+        inMemoryOnly: true,
+        seedNotebooks: KeynoteNotebooks.buildSeeds(),
+      );
+
+      await tester.pumpWidget(JotBoardApp(repository: repo));
+      await tester.pumpAndSettle();
+
+      // Notebook 1: Backyard Deck DIY renders BudgetBar + ComparisonTable.
+      expect(find.text('Budget & Spend'), findsOneWidget);
+      expect(find.text('CedarCraft Framing'), findsOneWidget);
+
+      // Live beat: capture bundled hardware receipt photo ($342.80).
+      await tester.tap(find.text('Capture'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Photo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hardware Store Receipt (\$342.80)'));
+      await tester.pumpAndSettle();
+
+      // Total spend updates from $3340 to $3683 (near budget cap -> RiskBanner).
+      expect(find.text('\$3683 spent'), findsOneWidget);
+
+      // Notebook 2: Conference Trip renders Timeline + hotel ComparisonTable.
+      await tester.tap(find.text('Conference Trip'));
+      await tester.pumpAndSettle();
+      expect(find.text('Flutter & AI Keynote'), findsOneWidget);
+      expect(find.text('Bayview Inn'), findsOneWidget);
+
+      // Notebook 3: Saturday Potluck renders AssignmentGrid.
+      await tester.tap(find.text('Saturday Potluck'));
+      await tester.pumpAndSettle();
+      expect(find.text('Who Is Bringing What'), findsOneWidget);
+      expect(find.text('Chris · Sourdough Garlic Bread'), findsOneWidget);
+
+      // Open System 1 Inspector drawer via latency pill.
+      await tester.tap(find.textContaining('S1 ·'));
+      await tester.pumpAndSettle();
+      expect(find.text('System 1 Inspector'), findsOneWidget);
+    },
+  );
+
+  testWidgets('shows explicit SmartViewError when DecisionBackend fails', (
+    tester,
+  ) async {
+    final repo = LocalNotebookRepository(
+      inMemoryOnly: true,
+      seedNotebooks: KeynoteNotebooks.buildSeeds(),
+    );
+
+    await tester.pumpWidget(
+      JotBoardApp(repository: repo, decisionBackend: _ErrorDecisionBackend()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('System 1 Decision Model Unavailable'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('shows empty-state prompt for an empty notebook', (tester) async {
+    final repo = LocalNotebookRepository(
+      inMemoryOnly: true,
+      seedNotebooks: const [
+        Notebook(
+          id: 'blank',
+          title: 'Blank Notebook',
+          subtitle: '',
+          iconName: 'folder',
+          notes: [],
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(JotBoardApp(repository: repo));
+    await tester.pumpAndSettle();
+
+    expect(find.text('No notes in Blank Notebook yet'), findsOneWidget);
+    expect(find.text('Add note'), findsOneWidget);
+  });
+}

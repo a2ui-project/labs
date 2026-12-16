@@ -20,5 +20,6 @@ Each sample is organized in its own sub-folder with a dedicated `README.md` cont
 - [`card-dealer`](./card-dealer/): Standalone prose upgrader demo showing how a decision model upgrades plain-text chat replies into A2UI v1.0 cards without changing the agent's prompt.
 - [`compose-big-bento`](./compose-big-bento/): Android app for the Jetpack Compose A2UI renderer, with a Gemini model as the agent.
 - [`flutter-starter`](./flutter-starter/): Starter project for building A2UI client applications with Flutter.
+- [`jotboard`](./jotboard/): On-device Flutter Android notes, voice-memo, and photo demo using ML Kit GenAI Decisions and `@Generable` Structured Output to compose bespoke A2UI v1.0 dashboards.
 - [`typeahead`](./typeahead/): Typing-speed A2UI v1.0 surface assembly driven by decision models, with live trace, server-side RPC validation, pruned-catalog fallback, and voice input.
 - [`typescript-starter`](./typescript-starter/): Starter project for building A2UI client applications with TypeScript and Node.js.

@@ -1,0 +1,51 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: jotboard
+description: >-
+  On-device Personal Notes, Voice-Memo, and Image Capture demo for Pixel 10
+  using ML Kit GenAI Decisions and @Generable Structured Output with A2UI v1.0.
+publish_to: "none"
+version: 0.1.0
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+  flutter: ">=3.47.0"
+
+dependencies:
+  a2ui_core:
+    path: ../../third_party/a2ui/dart/a2ui_core
+  a2ui_flutter:
+    path: ../../third_party/a2ui/dart/a2ui_flutter
+  crypto: ^3.0.6
+  flutter:
+    sdk: flutter
+  image_picker: ^1.1.2
+  json_schema_builder: ^0.1.7
+  material_ui: ^1.0.0
+  path_provider: ^2.1.5
+
+dependency_overrides:
+  a2ui_core:
+    path: ../../third_party/a2ui/dart/a2ui_core
+
+dev_dependencies:
+  flutter_lints: ^5.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/samples/
