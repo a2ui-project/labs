@@ -49,6 +49,8 @@ Future<Rendered> render(
   Size frame = const Size(400, 600),
   TextDirection direction = TextDirection.ltr,
   double textScale = 1,
+  bool inPane = false,
+  ThemeData? theme,
 }) async {
   final TemplateRegistry registry = TemplateRegistry();
   final PrimitiveWidgetLibrary blocks = craftBuildingBlocks();
@@ -63,6 +65,7 @@ Future<Rendered> render(
   );
   await tester.pumpWidget(
     MaterialApp(
+      theme: theme,
       builder: (BuildContext context, Widget? child) => MediaQuery(
         data: MediaQuery.of(
           context,
@@ -77,13 +80,16 @@ Future<Rendered> render(
             height: frame.height,
             child: Align(
               alignment: AlignmentDirectional.topStart,
-              child: CraftView(
-                runtime: rendered.runtime,
-                libraries: <LibraryName, PrimitiveWidgetLibrary>{
-                  coreLibrary: blocks,
-                },
-                onEvent: rendered.events.add,
-                onError: rendered.errors.add,
+              child: _maybeInPane(
+                inPane,
+                CraftView(
+                  runtime: rendered.runtime,
+                  libraries: <LibraryName, PrimitiveWidgetLibrary>{
+                    coreLibrary: blocks,
+                  },
+                  onEvent: rendered.events.add,
+                  onError: rendered.errors.add,
+                ),
               ),
             ),
           ),
@@ -94,6 +100,18 @@ Future<Rendered> render(
   await tester.pump();
   return rendered;
 }
+
+/// The key of the pane's [Navigator] that [render] puts the view in when
+/// asked: a host's own navigator for part of the screen.
+const ValueKey<String> paneNavigator = ValueKey<String>('pane navigator');
+
+Widget _maybeInPane(bool inPane, Widget view) => !inPane
+    ? view
+    : Navigator(
+        key: paneNavigator,
+        onGenerateRoute: (RouteSettings settings) =>
+            MaterialPageRoute<void>(builder: (BuildContext context) => view),
+      );
 
 /// The decoration of the Box whose `color` is [color]: the Box's own box,
 /// inside its margin.

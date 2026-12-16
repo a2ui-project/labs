@@ -47,6 +47,9 @@ Widget buildDatePicker(BuildContext context, BlockArgs args) {
             if (initial.isAfter(last)) initial = last;
             final DateTime? picked = await showDatePicker(
               context: context,
+              // The nearest navigator, as for Select's menu, so that a host
+              // that gives a pane its own navigator keeps the picker there.
+              useRootNavigator: false,
               initialDate: initial,
               firstDate: first,
               lastDate: last,
