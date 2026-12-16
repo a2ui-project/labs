@@ -20,6 +20,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -46,14 +47,22 @@ import com.google.mlkit.genai.prompt.GenerativeModel
 import com.google.mlkit.genai.prompt.ImagePart
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateTypedContentRequest
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -83,6 +92,9 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val decisionClient: DecisionMaker by lazy { DecisionMaking.getClient() }
     private val promptClient: GenerativeModel by lazy { Generation.getClient() }
+    private val textRecognizer: TextRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
     private var promptDownloadStarted = false
     private var speechRecognizer: SpeechRecognizer? = null
 
@@ -91,6 +103,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
         speechRecognizer = null
         runCatching { decisionClient.close() }
         runCatching { promptClient.close() }
+        runCatching { textRecognizer.close() }
         scope.cancel()
     }
 
@@ -279,58 +292,176 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
         scope.launch {
             try {
                 val startMs = System.currentTimeMillis()
-                val factsMap = withContext(Dispatchers.IO) {
-                    val bitmap = loadScaledBitmap(imagePath)
-                        ?: throw IllegalArgumentException("Could not decode image: $imagePath")
+                val rawFactsMap = withContext(Dispatchers.IO) {
+                    val ocrStartMs = System.currentTimeMillis()
+                    val ocrText = runCatching { recognizeText(imagePath) }
+                        .onFailure { Log.w(TAG, "OCR failed for $imagePath: ${it.message}") }
+                        .getOrDefault("")
+                        .trim()
+                    val ocrMs = (System.currentTimeMillis() - ocrStartMs).toInt()
+                    Log.i(
+                        TAG,
+                        "extractFromImage OCR: chars=${ocrText.length} in ${ocrMs}ms preview=${ocrText.replace('\n', ' ').take(120)}",
+                    )
+
                     val structured = runCatching {
                         promptClient.isStructuredOutputFeatureAvailable()
                     }.getOrDefault(false)
-                    if (structured) {
-                        val baseReq = GenerateContentRequest.Builder(
-                            ImagePart(bitmap),
-                            TextPart(
-                                "Extract amounts, schedule events, tasks, assignments, or constraints " +
-                                    "from this captured receipt, flyer, or schedule photo.",
-                            ),
-                        ).build()
-                        val typedReq = generateTypedContentRequest(
-                            baseReq,
-                            ExtractedFactsSchema::class,
-                        )
-                        val resp = promptClient.generateContent(typedReq)
-                            .candidates.firstOrNull()?.response
-                            ?: throw IllegalStateException("Empty multimodal structured output")
-                        resp.toWireMap()
+
+                    val receiptInstruction =
+                        "Extract structured facts (amounts, schedule events, tasks, assignments, or constraints) " +
+                            "from this captured receipt, flyer, or schedule.\n" +
+                            "Rules for receipts:\n" +
+                            "- Extract ONLY the actual purchased line items with their human-readable product names " +
+                            "(e.g. 'Purple Lock', '1pk Blk Comb') and individual prices.\n" +
+                            "- Do NOT extract subtotals, tax rates, tax amounts, payment/card charges, phone numbers, " +
+                            "barcodes, or duplicate totals.\n" +
+                            "- Every amount's label MUST be a descriptive product or store name, NEVER a dollar amount or number.\n" +
+                            "- If no individual line items are listed, extract one entry for the final total using the store name."
+
+                    if (ocrText.length >= 20) {
+                        val promptText = "$receiptInstruction\n\nOCR text from photo:\n$ocrText"
+                        if (structured) {
+                            val baseReq = GenerateContentRequest.Builder(
+                                TextPart(promptText),
+                            ).build()
+                            val typedReq = generateTypedContentRequest(
+                                baseReq,
+                                ExtractedFactsSchema::class,
+                            )
+                            val resp = promptClient.generateContent(typedReq)
+                                .candidates.firstOrNull()?.response
+                                ?: throw IllegalStateException("Empty OCR structured output")
+                            resp.toWireMap()
+                        } else {
+                            val req = GenerateContentRequest.Builder(
+                                TextPart("$promptText\n\n$JSON_EXTRACTION_GUIDE"),
+                            ).build()
+                            val rawText = promptClient.generateContent(req)
+                                .candidates.firstOrNull()?.text
+                                ?: throw IllegalStateException("Empty OCR prompt response")
+                            parseJsonFacts(rawText)
+                        }
                     } else {
-                        val req = GenerateContentRequest.Builder(
-                            ImagePart(bitmap),
-                            TextPart(
-                                "Extract amounts, schedule events, tasks, assignments, or constraints " +
-                                    "from this captured photo.\n$JSON_EXTRACTION_GUIDE",
-                            ),
-                        ).build()
-                        val rawText = promptClient.generateContent(req)
-                            .candidates.firstOrNull()?.text
-                            ?: throw IllegalStateException("Empty multimodal prompt response")
-                        parseJsonFacts(rawText)
+                        val bitmap = loadScaledBitmap(imagePath)
+                            ?: throw IllegalArgumentException("Could not decode image: $imagePath")
+                        if (structured) {
+                            val baseReq = GenerateContentRequest.Builder(
+                                ImagePart(bitmap),
+                                TextPart(receiptInstruction),
+                            ).build()
+                            val typedReq = generateTypedContentRequest(
+                                baseReq,
+                                ExtractedFactsSchema::class,
+                            )
+                            val resp = promptClient.generateContent(typedReq)
+                                .candidates.firstOrNull()?.response
+                                ?: throw IllegalStateException("Empty multimodal structured output")
+                            resp.toWireMap()
+                        } else {
+                            val req = GenerateContentRequest.Builder(
+                                ImagePart(bitmap),
+                                TextPart("$receiptInstruction\n\n$JSON_EXTRACTION_GUIDE"),
+                            ).build()
+                            val rawText = promptClient.generateContent(req)
+                                .candidates.firstOrNull()?.text
+                                ?: throw IllegalStateException("Empty multimodal prompt response")
+                            parseJsonFacts(rawText)
+                        }
                     }
                 }
+                val factsMap = sanitizeFactsMap(rawFactsMap)
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
+                val amountSummary = (factsMap["amounts"] as? List<*>)
+                    ?.mapNotNull { it as? Map<*, *> }
+                    ?.joinToString(", ") { "${it["label"]}=$${it["cost"]}" }
+                    ?: ""
                 Log.i(
                     TAG,
-                    "extractFromImage: path=$imagePath completed in ${elapsed}ms keys=${factsMap.keys}",
+                    "extractFromImage: path=$imagePath completed in ${elapsed}ms amounts=[$amountSummary]",
                 )
                 result.success(
                     mapOf(
                         "facts" to factsMap,
                         "latencyMs" to elapsed,
-                        "modelId" to "mlkit-genai-prompt-1.0.0",
+                        "modelId" to "mlkit-ocr+genai-prompt-1.0.0",
                     ),
                 )
             } catch (e: Exception) {
                 Log.e(TAG, "Image extraction failed for $imagePath", e)
                 result.error("extraction_error", e.message ?: "Image extraction failed", null)
             }
+        }
+    }
+
+    private suspend fun recognizeText(imagePath: String): String {
+        val inputImage = if (imagePath.startsWith("assets/")) {
+            val bitmap = context.assets.open("flutter_assets/$imagePath").use {
+                BitmapFactory.decodeStream(it)
+            } ?: return ""
+            InputImage.fromBitmap(bitmap, 0)
+        } else {
+            InputImage.fromFilePath(context, Uri.fromFile(File(imagePath)))
+        }
+        return suspendCancellableCoroutine { cont ->
+            textRecognizer.process(inputImage)
+                .addOnSuccessListener { visionText ->
+                    if (cont.isActive) cont.resume(visionText.text)
+                }
+                .addOnFailureListener { e ->
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+        }
+    }
+
+    private fun sanitizeFactsMap(factsMap: Map<String, Any?>): Map<String, Any?> {
+        val rawAmounts = (factsMap["amounts"] as? List<*>)
+            ?.mapNotNull { it as? Map<*, *> }
+            ?: return factsMap
+
+        val bareNumberRegex = Regex("""^\$?\s*\d+([.,]\d+)?%?$""")
+        val summaryLabels = setOf(
+            "subtotal",
+            "sub total",
+            "tax",
+            "sales tax",
+            "ca tax",
+            "total",
+            "grand total",
+            "mastercard",
+            "mastercard charge",
+            "visa",
+            "visa charge",
+            "amex",
+            "change",
+            "cash",
+        )
+
+        val cleaned = mutableListOf<Map<String, Any?>>()
+        val seen = mutableSetOf<String>()
+        for (item in rawAmounts) {
+            val label = (item["label"] as? String)?.trim().orEmpty()
+            val cost = (item["cost"] as? Number)?.toDouble() ?: continue
+            if (cost <= 0.0 || label.isEmpty() || bareNumberRegex.matches(label)) continue
+            val key = "${label.lowercase()}|${"%.2f".format(cost)}"
+            if (!seen.add(key)) continue
+            cleaned.add(
+                mapOf(
+                    "label" to label,
+                    "cost" to cost,
+                    "isBudgetCap" to (item["isBudgetCap"] as? Boolean ?: false),
+                    "category" to item["category"],
+                ),
+            )
+        }
+
+        val lineItems = cleaned.filterNot {
+            val l = (it["label"] as String).lowercase()
+            summaryLabels.contains(l) || l.startsWith("tax ") || l.endsWith(" tax")
+        }
+        val finalAmounts = if (lineItems.isNotEmpty()) lineItems else cleaned
+        return factsMap.toMutableMap().apply {
+            this["amounts"] = finalAmounts
         }
     }
 

@@ -19,13 +19,13 @@ import com.google.mlkit.genai.schema.annotations.Guide
 
 @Generable
 data class AmountFactSchema(
-    @Guide(description = "Short item or budget label")
+    @Guide(description = "Human-readable item, product, or merchant name (never a dollar amount or number, e.g. 'Purple Lock' or 'Target Hardware')")
     val label: String,
-    @Guide(description = "Numeric dollar amount")
+    @Guide(description = "Positive numeric dollar cost of this line item (e.g. 6.99); exclude subtotals, tax rates, and card charges")
     val cost: Double,
-    @Guide(description = "True if this is an overall budget cap rather than an expense")
+    @Guide(description = "True only if this is an overall spending budget cap rather than an expense")
     val isBudgetCap: Boolean,
-    @Guide(description = "Optional short category such as Lumber, Food, or Supplies")
+    @Guide(description = "Optional short category such as Hardware, Lumber, Food, or Supplies")
     val category: String?,
 )
 

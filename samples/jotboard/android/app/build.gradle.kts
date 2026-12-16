@@ -70,5 +70,6 @@ dependencies {
     implementation("com.google.mlkit:genai-prompt:1.0.0")
     implementation("com.google.mlkit:genai-schema:1.0.0")
     ksp("com.google.mlkit:genai-schema-compiler:1.0.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
