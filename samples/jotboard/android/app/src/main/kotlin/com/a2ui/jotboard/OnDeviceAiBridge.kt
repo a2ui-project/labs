@@ -123,7 +123,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                                     question = ChoiceQuestion(
                                         id = id,
                                         question = prompt,
-                                        options = options,
+                                        options = options.map { ChoiceQuestion.Option(it) },
                                     ),
                                 )
                                 out[id] = mapOf(
@@ -143,15 +143,15 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                                     question = ScoreQuestion(
                                         id = id,
                                         question = prompt,
-                                        levels = levels,
+                                        levels = levels.map { ScoreQuestion.Level(it) },
                                     ),
                                 )
                                 out[id] = mapOf(
                                     "kind" to "score",
                                     "score" to ans.score.toDouble(),
-                                    "mostLikelyLevel" to ans.mostLikelyLevel,
-                                    "probabilities" to ans.probabilities.mapValues {
-                                        it.value.toDouble()
+                                    "mostLikelyLevel" to levels.getOrElse(ans.mostLikelyLevel) { "" },
+                                    "probabilities" to levels.zip(ans.probabilities).associate { (lvl, p) ->
+                                        lvl to p.toDouble()
                                     },
                                 )
                             }

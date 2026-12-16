@@ -14,8 +14,8 @@
 
 package com.a2ui.jotboard
 
-import com.google.mlkit.genai.schema.Generable
-import com.google.mlkit.genai.schema.Guide
+import com.google.mlkit.genai.schema.annotations.Generable
+import com.google.mlkit.genai.schema.annotations.Guide
 
 @Generable
 data class AmountFactSchema(
