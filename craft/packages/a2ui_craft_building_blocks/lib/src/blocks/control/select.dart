@@ -61,26 +61,32 @@ Widget buildSelect(BuildContext context, BlockArgs args) {
           ).copyWith(enabled: onChanged != null),
           isEmpty: selected == null,
           child: DropdownButtonHideUnderline(
-            child: DropdownButton<String>(
-              value: selected,
-              focusNode: focusNode,
-              isDense: true,
-              isExpanded: true,
-              style: fieldStyle().copyWith(
-                color: Theme.of(context).colorScheme.onSurface,
+            // DropdownButton's style replaces the inherited text style
+            // instead of merging into it (as a Text's does), so merge it
+            // here to keep the host's font. The Builder reads the style
+            // under the Material that onMaterial may add.
+            child: Builder(
+              builder: (BuildContext context) => DropdownButton<String>(
+                value: selected,
+                focusNode: focusNode,
+                isDense: true,
+                isExpanded: true,
+                style: DefaultTextStyle.of(context).style
+                    .merge(fieldStyle())
+                    .copyWith(color: Theme.of(context).colorScheme.onSurface),
+                items: <DropdownMenuItem<String>>[
+                  for (final MapEntry<String, String> option in options.entries)
+                    DropdownMenuItem<String>(
+                      value: option.key,
+                      child: Text(option.value),
+                    ),
+                ],
+                onChanged: onChanged == null
+                    ? null
+                    : (String? v) {
+                        if (v != null) onChanged(v);
+                      },
               ),
-              items: <DropdownMenuItem<String>>[
-                for (final MapEntry<String, String> option in options.entries)
-                  DropdownMenuItem<String>(
-                    value: option.key,
-                    child: Text(option.value),
-                  ),
-              ],
-              onChanged: onChanged == null
-                  ? null
-                  : (String? v) {
-                      if (v != null) onChanged(v);
-                    },
             ),
           ),
         ),

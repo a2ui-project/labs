@@ -50,6 +50,7 @@ Future<Rendered> render(
   TextDirection direction = TextDirection.ltr,
   double textScale = 1,
   bool inPane = false,
+  ThemeData? theme,
 }) async {
   final TemplateRegistry registry = TemplateRegistry();
   final PrimitiveWidgetLibrary blocks = craftBuildingBlocks();
@@ -64,6 +65,7 @@ Future<Rendered> render(
   );
   await tester.pumpWidget(
     MaterialApp(
+      theme: theme,
       builder: (BuildContext context, Widget? child) => MediaQuery(
         data: MediaQuery.of(
           context,
