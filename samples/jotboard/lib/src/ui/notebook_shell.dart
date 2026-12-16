@@ -191,9 +191,18 @@ class _NotebookShellState extends State<NotebookShell> {
       final surface = _processor.model.getSurface(
         A2uiSurfaceCompiler.surfaceId,
       );
+      final gateSummary = plan.trace.blockRecords
+          .map(
+            (r) =>
+                '${r.block.name}:${r.gateProbability.toStringAsFixed(2)}'
+                '/${r.threshold.toStringAsFixed(2)}'
+                '${r.included ? "*" : ""}',
+          )
+          .join(' ');
       debugPrint(
         '[JotBoard] recompose(${notebook.id}): archetype=${plan.archetype} '
         'blocks=${plan.orderedBlocks.map((b) => b.name).toList()} '
+        'gates=[$gateSummary] '
         'latencyMs=${plan.trace.latencyMs} cacheHit=${plan.trace.cacheHit} '
         'backend=${plan.trace.backendName}',
       );

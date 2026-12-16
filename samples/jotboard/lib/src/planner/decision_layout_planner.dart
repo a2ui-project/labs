@@ -86,10 +86,9 @@ final class DecisionLayoutPlanner {
     for (final block in _canonicalOrder) {
       final gateId = _gateQuestionId(block);
       final prob = _boolProb(batch, gateId);
-      final threshold =
-          (block == DashboardBlock.riskBanner || !expected.contains(block))
+      final threshold = block == DashboardBlock.riskBanner
           ? 0.75
-          : 0.50;
+          : (expected.contains(block) ? 0.50 : 0.55);
       final salience = block == DashboardBlock.notesDigest
           ? 0.0
           : _score(batch, _salienceQuestionId(block));
@@ -117,6 +116,41 @@ final class DecisionLayoutPlanner {
           exclusionReason: exclusionReason,
         ),
       );
+    }
+
+    // Never render a blank Smart View for a non-empty notebook: if every gate
+    // was filtered out, promote the highest-probability data-backed blocks
+    // (or fall back to NotesDigest).
+    if (activeBlocks.isEmpty && summary.noteCount > 0) {
+      final backedCandidates =
+          records
+              .where(
+                (r) =>
+                    r.block != DashboardBlock.notesDigest &&
+                    _isDataBacked(r.block, summary),
+              )
+              .toList()
+            ..sort((a, b) => b.gateProbability.compareTo(a.gateProbability));
+      final promoted = backedCandidates.where((r) => r.gateProbability >= 0.35);
+      final chosen = promoted.isNotEmpty
+          ? promoted.map((r) => r.block).toSet()
+          : (backedCandidates.isNotEmpty
+                ? {backedCandidates.first.block}
+                : {DashboardBlock.notesDigest});
+      for (var i = 0; i < records.length; i++) {
+        final r = records[i];
+        if (chosen.contains(r.block)) {
+          activeBlocks.add(r.block);
+          records[i] = BlockDecisionRecord(
+            block: r.block,
+            gateProbability: r.gateProbability,
+            threshold: r.threshold,
+            salienceScore: r.salienceScore,
+            included: true,
+            exclusionReason: 'Promoted: prevented empty dashboard',
+          );
+        }
+      }
     }
 
     // Sort active blocks: NotesDigest always trails last; primary blocks sort by

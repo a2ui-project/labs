@@ -38,6 +38,46 @@ final class _FailingDecisionBackend implements DecisionBackend {
   }
 }
 
+final class _LowProbabilityDecisionBackend implements DecisionBackend {
+  @override
+  String get backendName => 'LowProbBackend';
+
+  @override
+  Future<DecisionBatchResult> evaluateBatch({
+    required String context,
+    required List<DecisionQuestion> questions,
+    List<String> imagePaths = const [],
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    return const DecisionBatchResult(
+      answers: {
+        'archetype': ChoiceAnswer(
+          'archetype',
+          selectedLabel: 'briefing',
+          probabilities: {'briefing': 0.8},
+        ),
+        'show_timeline': BooleanAnswer(
+          'show_timeline',
+          value: false,
+          probabilityTrue: 0.42,
+        ),
+        'show_comparison_table': BooleanAnswer(
+          'show_comparison_table',
+          value: false,
+          probabilityTrue: 0.38,
+        ),
+        'show_notes_digest': BooleanAnswer(
+          'show_notes_digest',
+          value: false,
+          probabilityTrue: 0.20,
+        ),
+      },
+      latencyMs: 50,
+      modelId: 'test-low-prob',
+    );
+  }
+}
+
 void main() {
   const reducer = NotebookFactReducer();
 
@@ -115,6 +155,28 @@ void main() {
         await expectLater(
           () => planner.plan(summary),
           throwsA(isA<DecisionBackendException>()),
+        );
+      },
+    );
+
+    test(
+      'never returns an empty block list for a non-empty notebook',
+      () async {
+        final planner = DecisionLayoutPlanner(
+          backend: _LowProbabilityDecisionBackend(),
+        );
+        final confTrip = KeynoteNotebooks.buildSeeds().firstWhere(
+          (n) => n.id == 'conf_trip',
+        );
+        final summary = reducer.reduce(confTrip);
+
+        final plan = await planner.plan(summary);
+        expect(
+          plan.orderedBlocks,
+          containsAll([
+            DashboardBlock.timeline,
+            DashboardBlock.comparisonTable,
+          ]),
         );
       },
     );
