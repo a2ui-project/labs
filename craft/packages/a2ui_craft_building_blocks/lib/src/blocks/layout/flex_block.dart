@@ -49,7 +49,7 @@ Widget flexBlock(BlockArgs args, Axis direction) {
   final CrossAxisAlignment cross =
       decodeName(args['crossAxisAlignment'], _crossAxisAlignments) ??
       CrossAxisAlignment.start;
-  Widget flex = BlockFlex(
+  final Widget flex = BlockFlex(
     direction: direction,
     mainAxisAlignment:
         decodeName(args['mainAxisAlignment'], _mainAxisAlignments) ??
@@ -58,19 +58,6 @@ Widget flexBlock(BlockArgs args, Axis direction) {
     gap: decodeLength(args['gap']) ?? 0,
     children: args.children('children'),
   );
-  // Where the cross size is not given by the parent (hug, or fill without a
-  // maximum), stretching stretches to the widest child.
-  if (cross == CrossAxisAlignment.stretch) {
-    final bool fixedCross = switch (direction) {
-      Axis.horizontal => height is Fixed,
-      Axis.vertical => width is Fixed,
-    };
-    if (!fixedCross) {
-      flex = switch (direction) {
-        Axis.horizontal => IntrinsicHeight(child: flex),
-        Axis.vertical => IntrinsicWidth(child: flex),
-      };
-    }
-  }
+  if (width is Hug && height is Hug) return flex;
   return rowWidth(width, SizedBlock(width: width, height: height, child: flex));
 }

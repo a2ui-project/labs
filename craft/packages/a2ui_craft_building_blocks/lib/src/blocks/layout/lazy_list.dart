@@ -59,18 +59,21 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
                 ValueKey<Object>(:final Object value) => indexes[value],
                 _ => null,
               },
-              itemBuilder: (BuildContext context, int index) => Padding(
-                key: ValueKey<Object>(keys[index]),
-                padding: index == 0
-                    ? EdgeInsets.zero
-                    : switch (direction) {
-                        Axis.horizontal => EdgeInsetsDirectional.only(
-                          start: gap,
-                        ),
-                        Axis.vertical => EdgeInsets.only(top: gap),
-                      },
-                child: builder(keys[index], items[index]),
-              ),
+              itemBuilder: (BuildContext context, int index) {
+                final Widget item = builder(keys[index], items[index]);
+                final Key key = ValueKey<Object>(keys[index]);
+                if (index == 0 || gap == 0) {
+                  return KeyedSubtree(key: key, child: item);
+                }
+                return Padding(
+                  key: key,
+                  padding: switch (direction) {
+                    Axis.horizontal => EdgeInsetsDirectional.only(start: gap),
+                    Axis.vertical => EdgeInsets.only(top: gap),
+                  },
+                  child: item,
+                );
+              },
             ),
     ),
   );
@@ -81,34 +84,54 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
 /// their indexes, with the problem to report when some item has an id but
 /// they can't be used.
 (List<Object>, String?) lazyListKeys(List<Object?> items) {
-  final List<Object?> ids = <Object?>[
-    for (final Object? item in items)
-      switch (item) {
-        {'id': final Object id} when id is String || id is int => id,
-        _ => null,
-      },
-  ];
-  final List<Object> indexes = <Object>[
-    for (int i = 0; i < items.length; i++) i,
-  ];
-  if (ids.every((Object? id) => id == null)) return (indexes, null);
-  final int missing = ids.indexOf(null);
-  if (missing >= 0) {
+  final int length = items.length;
+  List<Object>? ids;
+  Set<Object>? seen;
+  int? firstMissing;
+  Object? firstDup;
+  for (int i = 0; i < length; i++) {
+    final Object? id = switch (items[i]) {
+      {'id': final Object value} when value is String || value is int => value,
+      _ => null,
+    };
+    if (id == null) {
+      firstMissing ??= i;
+      if (ids != null) {
+        return (
+          List<Object>.generate(length, (int j) => j, growable: false),
+          'LazyList item $i has no string or integer id, so items are '
+              'keyed by index',
+        );
+      }
+      continue;
+    }
+    if (firstMissing != null) {
+      return (
+        List<Object>.generate(length, (int j) => j, growable: false),
+        'LazyList item $firstMissing has no string or integer id, so items are '
+            'keyed by index',
+      );
+    }
+    ids ??= <Object>[];
+    seen ??= <Object>{};
+    if (!seen.add(id)) {
+      firstDup ??= id;
+    } else if (firstDup == null) {
+      ids.add(id);
+    }
+  }
+  if (firstDup != null) {
     return (
-      indexes,
-      'LazyList item $missing has no string or integer id, so items are '
+      List<Object>.generate(length, (int j) => j, growable: false),
+      'LazyList items repeat the id ${displayText(firstDup)}, so items are '
           'keyed by index',
     );
   }
-  final Set<Object?> seen = <Object?>{};
-  for (final Object? id in ids) {
-    if (!seen.add(id)) {
-      return (
-        indexes,
-        'LazyList items repeat the id ${displayText(id)}, so items are keyed '
-            'by index',
-      );
-    }
+  if (ids == null) {
+    return (
+      List<Object>.generate(length, (int j) => j, growable: false),
+      null,
+    );
   }
-  return (ids.cast<Object>(), null);
+  return (ids, null);
 }
