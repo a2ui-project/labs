@@ -409,6 +409,45 @@ void main() {
     });
   });
 
+  group('host function failures name only the function', () {
+    Matcher failedWith(String message) => throwsA(
+      isA<EvaluationException>()
+          .having(
+            (EvaluationException e) => e.kind,
+            'kind',
+            EvaluationErrorKind.functionFailed,
+          )
+          .having((EvaluationException e) => e.message, 'message', message),
+    );
+    Object call(Object? Function(DynamicMap) implementation) => _evaluate(
+      _call('fmt::f', const <String, Object?>{}),
+      host: <String, LocalFunction>{
+        'fmt::f': LocalFunction(
+          arguments: const <String, FunctionArgType>{},
+          implementation: implementation,
+        ),
+      },
+    );
+
+    test('a thrown exception', () {
+      expect(
+        () => call((_) => throw StateError('token=SECRET')),
+        failedWith('Function fmt::f failed.'),
+      );
+    });
+
+    test('a result that is not a value, at the top or nested', () {
+      expect(
+        () => call((_) => _HostHandle()),
+        failedWith('Function fmt::f failed.'),
+      );
+      expect(
+        () => call((_) => <String, Object>{'h': _HostHandle()}),
+        failedWith('Function fmt::f failed.'),
+      );
+    });
+  });
+
   test('symbol references need a symbol reader', () {
     const SymbolReference symbol = SymbolReference('Text', <Object>['version']);
     expect(
@@ -510,3 +549,5 @@ class _CorePrimitives extends PrimitiveLibrary {
   Map<String, Map<String, Object?>> get widgetMeta =>
       const <String, Map<String, Object?>>{'Text': <String, Object?>{}};
 }
+
+class _HostHandle {}

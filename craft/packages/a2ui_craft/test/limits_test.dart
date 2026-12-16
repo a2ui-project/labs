@@ -848,6 +848,58 @@ widget U2 = Button(onPressed: [args.s, args.s, args.s, args.s]);
       );
     });
 
+    test('an import of more than maxDepth parts is rejected', () {
+      rejectedQuickly(
+        () => parseLibraryFile('import ${'a.' * 450000}a; widget A = T();'),
+        CraftLimit.maxDepth,
+      );
+      rejectedQuickly(
+        () => decodeLibraryBlob(
+          Uint8List.fromList(<int>[
+            0xFE, 0x43, 0x52, 0x46, 1, 0, 1, 0, ...int64(1), //
+            ...int64(100000), // an import of 100,000 parts
+            for (int i = 0; i < 100000; i += 1) ...<int>[...int64(1), 0x61],
+            ...int64(0),
+          ]),
+        ),
+        CraftLimit.maxDepth,
+      );
+      final CraftLimits limits = CraftLimits(maxDepth: 64);
+      final RemoteWidgetLibrary deep = RemoteWidgetLibrary(<Import>[
+        Import(LibraryName(List<String>.filled(65, 'a'))),
+      ], const <WidgetDeclaration>[]);
+      expect(
+        () => TemplateRegistry(limits: limits).setTemplateLibrary(_main, deep),
+        throwsA(_limit(CraftLimit.maxDepth)),
+      );
+      TemplateRegistry(limits: limits).setTemplateLibrary(
+        _main,
+        RemoteWidgetLibrary(<Import>[
+          Import(LibraryName(List<String>.filled(64, 'a'))),
+        ], const <WidgetDeclaration>[]),
+      );
+    });
+
+    test('a value with a map key longer than maxStringBytes is rejected', () {
+      final CraftLimits limits = CraftLimits(maxStringBytes: 16384);
+      for (final Map<String, Object> value in <Map<String, Object>>[
+        <String, Object>{'K' * 20000: 1},
+        <String, Object>{'é' * 8193: 1}, // 16,386 bytes in UTF-8
+        <String, Object>{
+          'a': <String, Object>{'K' * 20000: 1},
+        },
+      ]) {
+        expect(
+          () => limitedValue(value, limits),
+          throwsA(_limit(CraftLimit.maxStringBytes)),
+        );
+      }
+      expect(
+        limitedValue(<String, Object>{'é' * 8192: 1}, limits),
+        hasLength(1),
+      );
+    });
+
     test('a library built in code is checked like a parsed one', () {
       final CraftLimits limits = CraftLimits(maxStringBytes: 5, maxDepth: 4);
       void register(RemoteWidgetLibrary library) =>
