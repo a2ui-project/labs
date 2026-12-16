@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist"
+  },
+  "include": ["src/**/*.ts", "src/client/reserved_words.json"],
+  "exclude": ["src/**/*.test.ts", "src/**/testing/**"]
+}
