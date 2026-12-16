@@ -196,6 +196,13 @@ Object limitedValue(
   bool Function(Object value)? keep,
 }) => _limitedValue(value, limits, keep, 1);
 
+bool _exceedsUtf8Bytes(String text, int maxBytes) {
+  final int len = text.length;
+  if (len <= maxBytes ~/ 3) return false;
+  if (len > maxBytes) return true;
+  return utf8Length(text) > maxBytes;
+}
+
 Object _limitedValue(
   Object? value,
   CraftLimits limits,
@@ -211,7 +218,7 @@ Object _limitedValue(
   return switch (value) {
     BeyondLimits(:final CraftLimitException failure) => throw failure,
     final Object kept when keep != null && keep(kept) => kept,
-    final String text when utf8Length(text) > limits.maxStringBytes =>
+    final String text when _exceedsUtf8Bytes(text, limits.maxStringBytes) =>
       throw CraftLimitException(
         CraftLimit.maxStringBytes,
         'A string is longer than ${limits.maxStringBytes} bytes.',
@@ -266,7 +273,7 @@ class _DeclarationCheck {
     if (nodes > limits.maxNodes) {
       _fail(CraftLimit.maxNodes, 'has more than ${limits.maxNodes} nodes');
     }
-    if (node is String && utf8Length(node) > limits.maxStringBytes) {
+    if (node is String && _exceedsUtf8Bytes(node, limits.maxStringBytes)) {
       _fail(
         CraftLimit.maxStringBytes,
         'has a string longer than ${limits.maxStringBytes} bytes',

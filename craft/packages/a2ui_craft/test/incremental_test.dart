@@ -417,6 +417,35 @@ widget C = Box(child: switch data.deep { true: A(), default: Text() });
       t.data = <String, Object?>{'first': false, 'deep': true};
       t.expand();
     });
+
+    test(
+      'an argument read multiple times at different depths charges identically on reuse',
+      () {
+        final _Twins t = _Twins(
+          '''
+import core;
+widget root = Column(children: [
+  Text(text: data.other),
+  Card(item: { a: concat(a: "x", b: data.tag), b: "y", c: "z" }),
+]);
+widget Card = Row(children: [
+  Text(text: args.item.a),
+  Column(children: [Text(text: args.item.b), Text(text: args.item.c)]),
+]);
+''',
+          data: <String, Object?>{'other': 'v1', 'tag': '1'},
+        );
+        final Expansion first = t.expand();
+        t.data = <String, Object?>{'other': 'v2', 'tag': '1'};
+        final Expansion reused = t.expand();
+        expect(reused.steps, first.steps);
+        expect(reused.nodes, first.nodes);
+        t.data = <String, Object?>{'other': 'v2', 'tag': '2'};
+        final Expansion updated = t.expand();
+        expect(updated.steps, first.steps);
+        expect(updated.nodes, first.nodes);
+      },
+    );
   });
 
   test('a call shared by two declarations is classified in each', () {

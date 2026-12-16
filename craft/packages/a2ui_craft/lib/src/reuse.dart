@@ -115,6 +115,7 @@ class Frame {
   int nodes = 0;
 
   List<ArgumentRead> reads = const <ArgumentRead>[];
+  Set<String>? _readNames;
   List<(String, StateInstance)> instances = const <(String, StateInstance)>[];
   List<Observation> observations = const <Observation>[];
 
@@ -138,9 +139,27 @@ class Frame {
   int _checked = -1;
   bool _held = false;
 
+  /// Whether this frame has already recorded a read of argument [name].
+  bool hasRead(String name) {
+    if (_readNames case final Set<String> names) return names.contains(name);
+    for (int i = 0; i < reads.length; i += 1) {
+      if (reads[i].name == name) return true;
+    }
+    return false;
+  }
+
   void addRead(ArgumentRead read) {
-    if (reads.isEmpty) reads = <ArgumentRead>[];
+    if (reads.isEmpty) {
+      reads = <ArgumentRead>[read];
+      return;
+    }
+    if (hasRead(read.name)) return;
     reads.add(read);
+    if (_readNames case final Set<String> names) {
+      names.add(read.name);
+    } else if (reads.length >= 8) {
+      _readNames = <String>{for (final ArgumentRead r in reads) r.name};
+    }
   }
 
   void addInstance(String key, StateInstance instance) {
@@ -548,7 +567,9 @@ extension Reusing on Pass {
       if (frame.start > outer) continue;
       frame._externalSteps += stepCount - before;
       if (identical(arguments, _outside(frame.thunk))) {
-        frame.addRead(ArgumentRead(name, at, failure ?? value!));
+        if (!frame.hasRead(name)) {
+          frame.addRead(ArgumentRead(name, at, failure ?? value!));
+        }
       } else {
         // Only a widget call made outside the frame reads another scope's
         // arguments, and the frame read it in an argument that is never the
@@ -652,7 +673,7 @@ bool _sameThunk(Thunk a, Thunk b) {
     (final TemplateThunk a, final TemplateThunk b) =>
       identical(a.resolved.declaration, b.resolved.declaration) &&
           a.resolved.fullName == b.resolved.fullName &&
-          _sameKeys(a.arguments, b.arguments),
+          (a.call != null || _sameKeys(a.arguments, b.arguments)),
     (final PrimitiveThunk a, final PrimitiveThunk b) =>
       a.name == b.name &&
           (a.call != null || _same(a.arguments, b.arguments)) &&
@@ -710,11 +731,16 @@ bool _same(Object? a, Object? b) {
       }
       return true;
     case Map<String, Object?>():
-      if (b is! Map<String, Object?> || !_sameKeys(a, b)) return false;
-      for (final MapEntry<String, Object?> e in a.entries) {
-        if (!_same(e.value, b[e.key])) return false;
+      if (b is! Map<String, Object?> || a.length != b.length) return false;
+      final Iterator<MapEntry<String, Object?>> ai = a.entries.iterator;
+      final Iterator<MapEntry<String, Object?>> bi = b.entries.iterator;
+      while (ai.moveNext()) {
+        if (!bi.moveNext()) return false;
+        final MapEntry<String, Object?> ae = ai.current;
+        final MapEntry<String, Object?> be = bi.current;
+        if (ae.key != be.key || !_same(ae.value, be.value)) return false;
       }
-      return true;
+      return !bi.moveNext();
     case HostHandler() || HostWidget():
       return a == b;
     case EventValue():
