@@ -978,6 +978,7 @@ class Pass {
   int depth = 0;
   int stepCount = 0;
   int nodeCount = 0;
+  late final void Function(int steps) _chargeFn = _charge;
 
   /// The subtrees being expanded, outermost first, while [reuse] is on.
   final List<Frame> frames = <Frame>[];
@@ -1032,18 +1033,6 @@ class Pass {
       );
     }
   }
-
-  /// Evaluates one node with [body], one level deeper, as one step.
-  T _evaluating<T>(T Function() body) => deeper(() {
-    _step();
-    if (depth > limits.maxDepth) {
-      throw Failure(
-        ExpansionErrorKind.depthExceeded,
-        'A node is nested deeper than ${limits.maxDepth}.',
-      );
-    }
-    return body();
-  });
 
   /// The expansion of a pass that [stop] ended: one error node at [path].
   /// The runtime drops no instance because of it.
@@ -1131,79 +1120,135 @@ class Pass {
       ? expandRecorded(thunk, path)
       : expandWidgetBody(thunk, path);
 
-  Object expandWidgetBody(Thunk thunk, ExpansionPath path) => guard(path, () {
-    switch (thunk) {
-      case PrimitiveThunk():
-        final Map<String, Object> arguments;
-        try {
-          arguments = <String, Object>{
-            for (final MapEntry<String, Object?> a in thunk.arguments.entries)
-              a.key: eval(a.value, thunk.site),
-          };
-        } on Failure catch (failure) {
-          failure.locate(thunk.site, thunk.call);
-          rethrow;
-        }
-        final WidgetNode node = WidgetNode(
-          thunk.name,
-          deeper(
-            () => <String, Object>{
-              for (final MapEntry<String, Object> a in arguments.entries)
-                a.key: place(a.value, <Object>[...path, a.key]),
-            },
-          ),
-          List<Object>.unmodifiable(path),
-        );
-        _node();
-        return node;
-      case TemplateThunk():
-        final WidgetDeclaration declaration = thunk.resolved.declaration!;
-        if (thunk.site.chain.any(
-          (WidgetDeclaration d) => identical(d, declaration),
-        )) {
-          throw _failure(
-            ExpansionErrorKind.recursiveWidget,
-            '${widgetNameString(thunk.resolved.fullName)} is called inside '
-            'its own expansion.',
-            thunk.site,
-            thunk.call,
-          );
-        }
-        StateInstance? own;
-        if (declaration.initialState != null) {
-          own = runtime._instance(path, thunk.resolved, declaration);
-          final String key = CraftRuntime._instanceKey(
-            path,
-            thunk.resolved.fullName,
-          );
-          for (final Frame frame in frames) {
-            frame.addInstance(key, own);
+  Object expandWidgetBody(Thunk thunk, ExpansionPath path) {
+    try {
+      switch (thunk) {
+        case PrimitiveThunk():
+          final Map<String, Object> arguments = <String, Object>{};
+          bool hasComplex = false;
+          try {
+            for (final MapEntry<String, Object?> a in thunk.arguments.entries) {
+              final Object value = eval(a.value, thunk.site);
+              arguments[a.key] = value;
+              if (!_isScalarValue(value)) hasComplex = true;
+            }
+          } on Failure catch (failure) {
+            failure.locate(thunk.site, thunk.call);
+            rethrow;
           }
-          if (seen.add(key)) states.add(ExpandedState(own));
-        }
-        final Env scope = Env(
-          library: thunk.resolved.library,
-          declaration: declaration.name,
-          arguments: thunk.arguments,
-          instance: own,
-          chain: <WidgetDeclaration>[...thunk.site.chain, declaration],
-        );
-        final Object root = eval(declaration.root, scope);
-        return deeper(
-          () => switch (root) {
-            Thunk() => expandWidget(root, path),
-            HostWidget() => place(root, path),
-            _ => throw _failure(
-              ExpansionErrorKind.notAWidget,
-              'The root of ${widgetNameString(thunk.resolved.fullName)} did '
-              'not give a widget.',
-              scope,
-              declaration.root,
-            ),
-          },
-        );
+          final Map<String, Object> placedArgs;
+          if (!hasComplex) {
+            // Every argument is a scalar: place() only counts one node each.
+            final int count = arguments.length;
+            if (count > 0) {
+              if (nodeCount + count > limits.maxNodes) {
+                nodeCount = limits.maxNodes + 1;
+                throw Stop(
+                  ExpansionErrorKind.nodesExceeded,
+                  'The expansion has more than ${limits.maxNodes} nodes.',
+                );
+              }
+              nodeCount += count;
+            }
+            placedArgs = arguments;
+          } else {
+            depth += 1;
+            try {
+              placedArgs = <String, Object>{
+                for (final MapEntry<String, Object> a in arguments.entries)
+                  a.key: _placeArg(a.value, path, a.key),
+              };
+            } finally {
+              depth -= 1;
+            }
+          }
+          final WidgetNode node = WidgetNode(
+            thunk.name,
+            placedArgs,
+            path.isEmpty ? const <Object>[] : List<Object>.unmodifiable(path),
+          );
+          _node();
+          return node;
+        case TemplateThunk():
+          final WidgetDeclaration declaration = thunk.resolved.declaration!;
+          if (thunk.site.chain.any(
+            (WidgetDeclaration d) => identical(d, declaration),
+          )) {
+            throw _failure(
+              ExpansionErrorKind.recursiveWidget,
+              '${widgetNameString(thunk.resolved.fullName)} is called inside '
+              'its own expansion.',
+              thunk.site,
+              thunk.call,
+            );
+          }
+          StateInstance? own;
+          if (declaration.initialState != null) {
+            own = runtime._instance(path, thunk.resolved, declaration);
+            final String key = CraftRuntime._instanceKey(
+              path,
+              thunk.resolved.fullName,
+            );
+            for (final Frame frame in frames) {
+              frame.addInstance(key, own);
+            }
+            if (seen.add(key)) states.add(ExpandedState(own));
+          }
+          final Env scope = Env(
+            library: thunk.resolved.library,
+            declaration: declaration.name,
+            arguments: thunk.arguments,
+            instance: own,
+            chain: <WidgetDeclaration>[...thunk.site.chain, declaration],
+          );
+          final Object root = eval(declaration.root, scope);
+          depth += 1;
+          try {
+            return switch (root) {
+              Thunk() => expandWidget(root, path),
+              HostWidget() => place(root, path),
+              _ => throw _failure(
+                ExpansionErrorKind.notAWidget,
+                'The root of ${widgetNameString(thunk.resolved.fullName)} did '
+                'not give a widget.',
+                scope,
+                declaration.root,
+              ),
+            };
+          } finally {
+            depth -= 1;
+          }
+      }
+    } on Failure catch (failure) {
+      return fail(
+        path,
+        failure.kind,
+        failure.message,
+        template: failure.template,
+        source: failure.source,
+      );
     }
-  });
+  }
+
+  static bool _isScalarValue(Object value) =>
+      value is String ||
+      value is int ||
+      value is double ||
+      value is bool ||
+      value is Missing;
+
+  Object _placeArg(Object value, ExpansionPath parentPath, Object segment) {
+    if (_isScalarValue(value)) {
+      _node();
+      return value;
+    }
+    if (value is HandlerValue) {
+      _node();
+      _countHandler(value);
+      return value;
+    }
+    return place(value, <Object>[...parentPath, segment]);
+  }
 
   /// Places an evaluated value at [path]: expands its widgets and gives its
   /// builders their position.
@@ -1212,30 +1257,39 @@ class Pass {
     _node();
     switch (value) {
       case HostWidget():
-        return HostWidgetNode(value.id, List<Object>.unmodifiable(path));
+        return HostWidgetNode(
+          value.id,
+          path.isEmpty ? const <Object>[] : List<Object>.unmodifiable(path),
+        );
       case _Builder():
         for (final Frame frame in frames) {
           frame.tainted = true;
         }
-        builders.add(List<Object>.unmodifiable(path));
-        return BuilderNode(
-          List<Object>.unmodifiable(path),
-          _PlacedBuilder(value, depth),
-        );
+        final List<Object> frozen = path.isEmpty
+            ? const <Object>[]
+            : List<Object>.unmodifiable(path);
+        builders.add(frozen);
+        return BuilderNode(frozen, _PlacedBuilder(value, depth));
       case List<Object>():
-        return deeper(
-          () => <Object>[
+        depth += 1;
+        try {
+          return <Object>[
             for (int i = 0; i < value.length; i += 1)
-              place(value[i], <Object>[...path, i]),
-          ],
-        );
+              _placeArg(value[i], path, i),
+          ];
+        } finally {
+          depth -= 1;
+        }
       case Map<String, Object>():
-        return deeper(
-          () => <String, Object>{
+        depth += 1;
+        try {
+          return <String, Object>{
             for (final MapEntry<String, Object> e in value.entries)
-              e.key: place(e.value, <Object>[...path, e.key]),
-          },
-        );
+              e.key: _placeArg(e.value, path, e.key),
+          };
+        } finally {
+          depth -= 1;
+        }
       case HandlerValue():
         _countHandler(value);
         return value;
@@ -1288,13 +1342,23 @@ class Pass {
 
   /// Evaluates [node] in [env], one level deeper, as one step.
   Object eval(Object? node, Env env) {
+    depth += 1;
     try {
-      return _evaluating(() => _eval(node, env));
+      _step();
+      if (depth > limits.maxDepth) {
+        throw Failure(
+          ExpansionErrorKind.depthExceeded,
+          'A node is nested deeper than ${limits.maxDepth}.',
+        );
+      }
+      return _eval(node, env);
     } on Failure catch (failure) {
       failure.locate(env, node);
       rethrow;
     } on EvaluationException catch (failure) {
       throw Failure.of(failure)..locate(env, node);
+    } finally {
+      depth -= 1;
     }
   }
 
@@ -1452,13 +1516,23 @@ class Pass {
       result.add(eval(element, env));
       return;
     }
-    _evaluating(() {
+    depth += 1;
+    try {
+      _step();
+      if (depth > limits.maxDepth) {
+        throw Failure(
+          ExpansionErrorKind.depthExceeded,
+          'A node is nested deeper than ${limits.maxDepth}.',
+        );
+      }
       if (eval(element.input, env) case final List<Object> items) {
         for (final Object item in items) {
           _addElement(result, element.output, env.withLoop(item));
         }
       }
-    });
+    } finally {
+      depth -= 1;
+    }
   }
 
   Object _readArgs(List<Object> parts, Env env) {
@@ -1471,15 +1545,14 @@ class Pass {
     final Object name = parts.first;
     final Argument? argument = env.arguments[name];
     if (argument == null || name is! String) return missing;
-    return readPath(
-      readArgument(env.arguments, name, argument),
-      parts.sublist(1),
-    );
+    final Object value = readArgument(env.arguments, name, argument);
+    return parts.length == 1 ? value : readPath(value, parts, start: 1);
   }
 
-  static Object readPath(Object root, List<Object> parts) {
+  static Object readPath(Object root, List<Object> parts, {int start = 0}) {
     Object current = root;
-    for (final Object part in parts) {
+    for (int i = start; i < parts.length; i += 1) {
+      final Object part = parts[i];
       current = switch ((current, part)) {
         (final Map<String, Object> map, final String key) =>
           map[key] ?? missing,
@@ -1495,16 +1568,34 @@ class Pass {
   /// [value] when it holds only values, otherwise an `invalidValue` failure
   /// whose message says that what it found is not allowed in [place] (such
   /// as "the argument value of orElse"). Each node checked is one step.
-  Object _values(Object value, String place, {bool handlers = false}) {
+  Object _values(
+    Object value,
+    String place, {
+    String? argName,
+    String? callName,
+    bool handlers = false,
+  }) {
     _step();
     switch (value) {
       case List<Object>():
         for (final Object e in value) {
-          _values(e, place, handlers: handlers);
+          _values(
+            e,
+            place,
+            argName: argName,
+            callName: callName,
+            handlers: handlers,
+          );
         }
       case Map<String, Object>():
         for (final Object e in value.values) {
-          _values(e, place, handlers: handlers);
+          _values(
+            e,
+            place,
+            argName: argName,
+            callName: callName,
+            handlers: handlers,
+          );
         }
       case HandlerValue() when handlers:
         break;
@@ -1518,9 +1609,12 @@ class Pass {
           _Builder() => 'a widget builder',
           _ => 'a handler',
         };
+        final String where = argName != null
+            ? 'The argument $argName of $callName'
+            : place;
         throw Failure(
           ExpansionErrorKind.invalidValue,
-          '$place is $found, but must be a value'
+          '$where is $found, but must be a value'
           '${handlers ? ' or a handler' : ''}.',
         );
     }
@@ -1574,7 +1668,7 @@ class Pass {
               );
       case FunctionCall(:final String key):
         final LocalFunction function = registry.functionsFor(env.library)[key]!;
-        checkCallArguments(call, function.arguments.keys.toSet());
+        checkCallArgumentMap(call, function.arguments);
         return invokeFunction(
           key,
           function,
@@ -1582,11 +1676,13 @@ class Pass {
             for (final MapEntry<String, Object?> a in call.arguments.entries)
               a.key: _values(
                 eval(a.value, env),
-                'The argument ${a.key} of ${call.name}',
+                '',
+                argName: a.key,
+                callName: call.name,
               ),
           },
           limits,
-          charge: _charge,
+          charge: _chargeFn,
         );
       case UnknownCall():
         if (call.name == env.declaration ||
