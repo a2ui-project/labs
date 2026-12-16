@@ -50,6 +50,6 @@ abstract interface class DecisionBackend {
     required String context,
     required List<DecisionQuestion> questions,
     List<String> imagePaths = const [],
-    Duration timeout = const Duration(seconds: 3),
+    Duration timeout = const Duration(seconds: 15),
   });
 }

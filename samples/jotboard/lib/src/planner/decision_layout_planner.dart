@@ -38,7 +38,7 @@ final class DecisionLayoutPlanner {
 
   Future<LayoutPlan> plan(
     NotebookSummary summary, {
-    Duration timeout = const Duration(seconds: 3),
+    Duration timeout = const Duration(seconds: 15),
   }) async {
     final cacheKey = '${summary.notebookId}:${summary.factHash}';
     final cached = _planCache[cacheKey];

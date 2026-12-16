@@ -27,9 +27,17 @@ import android.speech.SpeechRecognizer
 import com.google.mlkit.genai.common.ExperimentalGenAiApi
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.decision.BooleanQuestion
+import com.google.mlkit.genai.decision.BooleanResult
 import com.google.mlkit.genai.decision.ChoiceQuestion
+import com.google.mlkit.genai.decision.ChoiceResult
+import com.google.mlkit.genai.decision.Content
+import com.google.mlkit.genai.decision.DecisionMaker
 import com.google.mlkit.genai.decision.DecisionMaking
+import com.google.mlkit.genai.decision.DecisionRequest
+import com.google.mlkit.genai.decision.Question
 import com.google.mlkit.genai.decision.ScoreQuestion
+import com.google.mlkit.genai.decision.ScoreResult
+import com.google.mlkit.genai.decision.TextPart as DecisionTextPart
 import com.google.mlkit.genai.prompt.Feature
 import com.google.mlkit.genai.prompt.GenerateContentRequest
 import com.google.mlkit.genai.prompt.Generation
@@ -57,11 +65,13 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val decisionClient: DecisionMaker by lazy { DecisionMaking.getClient() }
     private var speechRecognizer: SpeechRecognizer? = null
 
     fun dispose() {
         speechRecognizer?.destroy()
         speechRecognizer = null
+        runCatching { decisionClient.close() }
         scope.cancel()
     }
 
@@ -88,71 +98,84 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
             try {
                 val startMs = System.currentTimeMillis()
                 val answers = withContext(Dispatchers.IO) {
-                    val client = DecisionMaking.getClient()
-                    val status = client.checkStatus()
+                    val status = decisionClient.checkStatus()
                     if (status != FeatureStatus.AVAILABLE) {
                         throw IllegalStateException("ML Kit Decisions status: $status")
                     }
-                    val out = mutableMapOf<String, Map<String, Any?>>()
+                    val levelsById = mutableMapOf<String, List<String>>()
+                    val questionList = mutableListOf<Question>()
                     for (q in rawQuestions) {
                         val id = q["id"] as? String ?: continue
                         val prompt = q["prompt"] as? String ?: continue
                         when (q["kind"] as? String) {
                             "boolean" -> {
                                 val threshold = (q["threshold"] as? Number)?.toFloat() ?: 0.5f
-                                val ans = client.decide(
-                                    state = stateText,
-                                    question = BooleanQuestion(
+                                questionList.add(
+                                    BooleanQuestion(
                                         id = id,
                                         question = prompt,
                                         threshold = threshold,
                                     ),
-                                )
-                                out[id] = mapOf(
-                                    "kind" to "boolean",
-                                    "value" to ans.value,
-                                    "probabilityTrue" to ans.probabilityTrue.toDouble(),
                                 )
                             }
                             "choice" -> {
                                 val options = (q["options"] as? List<*>)
                                     ?.map { it.toString() }
                                     ?: emptyList()
-                                val ans = client.decide(
-                                    state = stateText,
-                                    question = ChoiceQuestion(
+                                questionList.add(
+                                    ChoiceQuestion(
                                         id = id,
                                         question = prompt,
                                         options = options.map { ChoiceQuestion.Option(it) },
                                     ),
-                                )
-                                out[id] = mapOf(
-                                    "kind" to "choice",
-                                    "selectedLabel" to ans.selectedLabel,
-                                    "probabilities" to ans.probabilities.mapValues {
-                                        it.value.toDouble()
-                                    },
                                 )
                             }
                             "score" -> {
                                 val levels = (q["levels"] as? List<*>)
                                     ?.map { it.toString() }
                                     ?: emptyList()
-                                val ans = client.decide(
-                                    state = stateText,
-                                    question = ScoreQuestion(
+                                levelsById[id] = levels
+                                questionList.add(
+                                    ScoreQuestion(
                                         id = id,
                                         question = prompt,
                                         levels = levels.map { ScoreQuestion.Level(it) },
                                     ),
                                 )
-                                out[id] = mapOf(
+                            }
+                        }
+                    }
+
+                    // Evaluate all 21 questions in one batched prefill pass.
+                    val request = DecisionRequest(
+                        state = Content(DecisionTextPart(stateText)),
+                        questions = questionList,
+                    )
+                    val response = decisionClient.decide(request)
+                    val out = mutableMapOf<String, Map<String, Any?>>()
+                    for (res in response.results) {
+                        val qid = res.questionId
+                        when (res) {
+                            is BooleanResult -> out[qid] = mapOf(
+                                "kind" to "boolean",
+                                "value" to res.value,
+                                "probabilityTrue" to res.probabilityTrue.toDouble(),
+                            )
+                            is ChoiceResult -> out[qid] = mapOf(
+                                "kind" to "choice",
+                                "selectedLabel" to res.selectedLabel,
+                                "probabilities" to res.probabilities.mapValues {
+                                    it.value.toDouble()
+                                },
+                            )
+                            is ScoreResult -> {
+                                val levels = levelsById[qid] ?: emptyList()
+                                out[qid] = mapOf(
                                     "kind" to "score",
-                                    "score" to ans.score.toDouble(),
-                                    "mostLikelyLevel" to levels.getOrElse(ans.mostLikelyLevel) { "" },
-                                    "probabilities" to levels.zip(ans.probabilities).associate { (lvl, p) ->
-                                        lvl to p.toDouble()
-                                    },
+                                    "score" to res.score.toDouble(),
+                                    "mostLikelyLevel" to levels.getOrElse(res.mostLikelyLevel) { "" },
+                                    "probabilities" to levels.zip(res.probabilities)
+                                        .associate { (lvl, p) -> lvl to p.toDouble() },
                                 )
                             }
                         }
@@ -306,8 +329,12 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
 
             val (decisionStatus, structuredAvailable) = withContext(Dispatchers.IO) {
                 val dStatus = runCatching {
-                    when (DecisionMaking.getClient().checkStatus()) {
-                        FeatureStatus.AVAILABLE -> "AVAILABLE"
+                    when (decisionClient.checkStatus()) {
+                        FeatureStatus.AVAILABLE -> {
+                            // Trigger warmup asynchronously so the first notebook opens quickly.
+                            scope.launch(Dispatchers.IO) { runCatching { decisionClient.warmup() } }
+                            "AVAILABLE"
+                        }
                         FeatureStatus.DOWNLOADABLE -> "DOWNLOADABLE"
                         FeatureStatus.DOWNLOADING -> "DOWNLOADING"
                         else -> "UNAVAILABLE"
