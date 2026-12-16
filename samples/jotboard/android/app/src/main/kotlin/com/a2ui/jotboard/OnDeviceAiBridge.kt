@@ -67,7 +67,7 @@ import org.json.JSONObject
 class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallHandler {
     companion object {
         const val CHANNEL_NAME = "com.a2ui.jotboard/on_device_ai"
-        private const val TAG = "OnDeviceAiBridge"
+        private const val TAG = "JotBoardAI"
         private const val JSON_EXTRACTION_GUIDE =
             "Return ONLY a valid JSON object (no markdown fences) with keys: " +
                 "\"amounts\" ([{\"label\":string,\"cost\":number,\"isBudgetCap\":boolean,\"category\":string?}]), " +
@@ -199,6 +199,10 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     out
                 }
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
+                Log.i(
+                    TAG,
+                    "evaluateDecisionBatch: ${rawQuestions.size} questions -> ${answers.size} answers in ${elapsed}ms",
+                )
                 result.success(
                     mapOf(
                         "answers" to answers,
@@ -249,6 +253,10 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     }
                 }
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
+                Log.i(
+                    TAG,
+                    "extractFromText: len=${text.length} completed in ${elapsed}ms keys=${factsMap.keys}",
+                )
                 result.success(
                     mapOf(
                         "facts" to factsMap,
@@ -306,6 +314,10 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     }
                 }
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
+                Log.i(
+                    TAG,
+                    "extractFromImage: path=$imagePath completed in ${elapsed}ms keys=${factsMap.keys}",
+                )
                 result.success(
                     mapOf(
                         "facts" to factsMap,
@@ -458,6 +470,11 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                 Pair(dStatus, pAvail)
             }
 
+            Log.i(
+                TAG,
+                "getDeviceSignals: airplaneMode=$airplaneMode isOffline=$isOffline " +
+                    "decisionStatus=$decisionStatus promptAvailable=$promptAvailable",
+            )
             result.success(
                 mapOf(
                     "airplaneMode" to airplaneMode,

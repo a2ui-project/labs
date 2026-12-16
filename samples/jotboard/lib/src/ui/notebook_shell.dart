@@ -188,6 +188,12 @@ class _NotebookShellState extends State<NotebookShell> {
       final surface = _processor.model.getSurface(
         A2uiSurfaceCompiler.surfaceId,
       );
+      debugPrint(
+        '[JotBoard] recompose(${notebook.id}): archetype=${plan.archetype} '
+        'blocks=${plan.orderedBlocks.map((b) => b.name).toList()} '
+        'latencyMs=${plan.trace.latencyMs} cacheHit=${plan.trace.cacheHit} '
+        'backend=${plan.trace.backendName}',
+      );
       if (!mounted) return;
       setState(() {
         _activePlan = plan;
@@ -195,6 +201,7 @@ class _NotebookShellState extends State<NotebookShell> {
         _isLoading = false;
       });
     } on DecisionBackendException catch (e) {
+      debugPrint('[JotBoard] recompose ERROR (${notebook.id}): $e');
       if (!mounted) return;
       setState(() {
         _error = e;
@@ -250,6 +257,7 @@ class _NotebookShellState extends State<NotebookShell> {
         indexedNote,
       );
     } on Object catch (e) {
+      debugPrint('[JotBoard] extraction ERROR (${notebook.id}): $e');
       final failedNote = pendingNote.copyWith(
         extractionStatus: ExtractionStatus.failed,
       );
@@ -444,6 +452,7 @@ class _NotebookShellState extends State<NotebookShell> {
         ),
       );
     } on Object catch (e) {
+      debugPrint('[JotBoard] extraction retry ERROR ($notebookId): $e');
       updatedNotebook = await widget.repository.updateNote(
         notebookId,
         pending.copyWith(extractionStatus: ExtractionStatus.failed),
