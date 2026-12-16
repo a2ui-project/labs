@@ -1,0 +1,31 @@
+// Copyright 2024 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// The adapter that templates can use instead of the primitives: one wrapper per component, with EOSC's
+// interface, pointing at the EOSC templates. Moving to another
+// implementation replaces this file (see ui_foundation.craft), not the
+// templates.
+import eosc;
+
+export widget Card = eosc::Card(title: args.title, subtitle: args.subtitle, variant: args.variant, color: args.color, radius: args.radius, disabled: args.disabled, children: args.children);
+
+export widget TextField = eosc::TextField(label: args.label, value: args.value, setValue: args.setValue, placeholder: args.placeholder, type: args.type, obscure: args.obscure, maxLength: args.maxLength, helperText: args.helperText, errorText: args.errorText, disabled: args.disabled, action: args.action);
+
+export widget Button = eosc::Button(labelText: args.labelText, configuration: args.configuration, disabled: args.disabled, action: args.action);
+
+export widget Text = eosc::Text(text: args.text, variant: args.variant, color: args.color);
+
+export widget Row = eosc::Row(gap: args.gap, mainAxisAlignment: args.mainAxisAlignment, crossAxisAlignment: args.crossAxisAlignment, children: args.children);
+
+export widget Column = eosc::Column(gap: args.gap, mainAxisAlignment: args.mainAxisAlignment, crossAxisAlignment: args.crossAxisAlignment, children: args.children);
