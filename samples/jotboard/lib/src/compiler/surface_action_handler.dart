@@ -34,18 +34,6 @@ final class SurfaceActionHandler {
     required Map<String, Object?> context,
   }) async {
     switch (actionName) {
-      case JotBoardActions.toggleTask:
-        final taskId = context['taskId'] as String?;
-        final done = context['done'] as bool?;
-        if (taskId != null && done != null) {
-          final updated = await repository.updateTaskStatus(
-            notebookId,
-            taskId,
-            done,
-          );
-          onNotebookMutated(updated);
-        }
-
       case JotBoardActions.toggleAssignment:
         final assignmentId = context['assignmentId'] as String?;
         final done = context['done'] as bool?;

@@ -257,6 +257,24 @@ final class ExtractedFacts {
   final List<AssignmentFact> assignments;
   final List<ConstraintFact> constraints;
 
+  ExtractedFacts copyWith({
+    String? title,
+    List<AmountFact>? amounts,
+    List<EventFact>? events,
+    List<OptionFact>? options,
+    List<TaskFact>? tasks,
+    List<AssignmentFact>? assignments,
+    List<ConstraintFact>? constraints,
+  }) => ExtractedFacts(
+    title: title ?? this.title,
+    amounts: amounts ?? this.amounts,
+    events: events ?? this.events,
+    options: options ?? this.options,
+    tasks: tasks ?? this.tasks,
+    assignments: assignments ?? this.assignments,
+    constraints: constraints ?? this.constraints,
+  );
+
   bool get isEmpty =>
       amounts.isEmpty &&
       events.isEmpty &&

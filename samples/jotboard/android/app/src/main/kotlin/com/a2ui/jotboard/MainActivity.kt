@@ -23,12 +23,23 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val bridge = OnDeviceAiBridge(applicationContext)
+        val bridge = OnDeviceAiBridge(this)
         aiBridge = bridge
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             OnDeviceAiBridge.CHANNEL_NAME,
         ).setMethodCallHandler(bridge)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (aiBridge?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onDestroy() {

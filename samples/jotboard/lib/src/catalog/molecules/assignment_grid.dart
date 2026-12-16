@@ -29,13 +29,14 @@ Widget buildAssignmentGrid(
   final theme = Theme.of(context);
   final scheme = theme.colorScheme;
   final title = props.string('title') ?? 'Assignments';
+  final compact = props.string('density') == 'compact';
   final items = props.list('items').whereType<Map<String, Object?>>().toList();
   final surface = A2uiSurface.maybeOf(context);
 
   return Card(
     margin: const EdgeInsets.only(bottom: 12),
     child: Padding(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(compact ? 12 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -46,9 +47,16 @@ Widget buildAssignmentGrid(
               Text(title, style: theme.textTheme.titleMedium),
             ],
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: compact ? 4 : 8),
           for (final item in items)
-            _buildAssignmentTile(theme, scheme, surface, node, item),
+            _buildAssignmentTile(
+              theme,
+              scheme,
+              surface,
+              node,
+              item,
+              compact: compact,
+            ),
         ],
       ),
     ),
@@ -60,8 +68,9 @@ Widget _buildAssignmentTile(
   ColorScheme scheme,
   SurfaceModel<ComponentImplementation>? surface,
   ComponentNode<ComponentImplementation> node,
-  Map<String, Object?> item,
-) {
+  Map<String, Object?> item, {
+  required bool compact,
+}) {
   final id = '${item['id'] ?? ''}';
   final person = '${item['person'] ?? ''}';
   final dish = '${item['item'] ?? ''}';
@@ -73,6 +82,7 @@ Widget _buildAssignmentTile(
   return CheckboxListTile(
     contentPadding: EdgeInsets.zero,
     dense: true,
+    visualDensity: compact ? VisualDensity.compact : VisualDensity.standard,
     value: done,
     onChanged: (next) {
       if (next == null || surface == null) return;

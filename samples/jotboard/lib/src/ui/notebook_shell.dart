@@ -67,7 +67,10 @@ class _NotebookShellState extends State<NotebookShell> {
   DecisionBackendException? _error;
   LayoutPlan? _activePlan;
   int _componentCount = 0;
+  int _recomposeSeq = 0;
   DeviceSignals _deviceSignals = DeviceSignals.offlineLocal;
+  DataSubscription<Map<String, Object?>>? _tasksSubscription;
+  SurfaceModel<ComponentImplementation>? _observedSurface;
 
   Notebook? get _activeNotebook {
     if (_activeNotebookId == null) return null;
@@ -114,6 +117,46 @@ class _NotebookShellState extends State<NotebookShell> {
     }
   }
 
+  @override
+  void dispose() {
+    _tasksSubscription?.unsubscribe();
+    _tasksSubscription = null;
+    _observedSurface = null;
+    super.dispose();
+  }
+
+  void _syncTaskDataSubscription(
+    SurfaceModel<ComponentImplementation>? surface,
+  ) {
+    if (identical(surface, _observedSurface)) return;
+    _tasksSubscription?.unsubscribe();
+    _tasksSubscription = null;
+    _observedSurface = surface;
+    if (surface == null) return;
+    _tasksSubscription = surface.dataModel.subscribe<Map<String, Object?>>(
+      '/tasks',
+      (tasksMap) {
+        final notebook = _activeNotebook;
+        if (notebook == null || tasksMap == null) return;
+        for (final task in _reducer.reduce(notebook).tasks) {
+          final next = tasksMap[task.id];
+          if (next is bool && next != task.done) {
+            widget.repository.updateTaskStatus(notebook.id, task.id, next).then(
+              (updated) {
+                if (!mounted) return;
+                setState(() {
+                  _notebooks = _notebooks
+                      .map((n) => n.id == updated.id ? updated : n)
+                      .toList();
+                });
+              },
+            );
+          }
+        }
+      },
+    );
+  }
+
   Future<void> _bootstrap() async {
     final signals =
         await (widget.deviceSignalsProvider?.call() ??
@@ -144,7 +187,9 @@ class _NotebookShellState extends State<NotebookShell> {
           .map((n) => n.id == updated.id ? updated : n)
           .toList();
     });
-    _recompose(replaceSurface: false);
+    if (updated.id == _activeNotebookId) {
+      _recompose(replaceSurface: false);
+    }
   }
 
   Future<void> _selectNotebook(String notebookId) async {
@@ -160,8 +205,18 @@ class _NotebookShellState extends State<NotebookShell> {
     required bool replaceSurface,
     bool forceRefresh = false,
   }) async {
+    final seq = ++_recomposeSeq;
     final notebook = _activeNotebook;
     if (notebook == null || notebook.notes.isEmpty) {
+      if (_processor.model.getSurface(A2uiSurfaceCompiler.surfaceId) != null) {
+        _processor.processMessages([
+          {
+            'version': '1.0',
+            'deleteSurface': {'surfaceId': A2uiSurfaceCompiler.surfaceId},
+          },
+        ]);
+        _syncTaskDataSubscription(null);
+      }
       setState(() {
         _isLoading = false;
         _error = null;
@@ -179,18 +234,22 @@ class _NotebookShellState extends State<NotebookShell> {
     try {
       final summary = _reducer.reduce(notebook);
       final plan = await _planner.plan(summary, forceRefresh: forceRefresh);
+      if (!mounted ||
+          seq != _recomposeSeq ||
+          _activeNotebookId != notebook.id) {
+        return;
+      }
       final hasSurface =
           _processor.model.getSurface(A2uiSurfaceCompiler.surfaceId) != null;
       final envelopes = !hasSurface
           ? _compiler.compileInitial(plan, summary)
-          : (replaceSurface
-                ? _compiler.compileReplace(plan, summary)
-                : _compiler.compileUpdate(plan, summary));
+          : _compiler.compileReplace(plan, summary);
 
       _processor.processMessages(envelopes);
       final surface = _processor.model.getSurface(
         A2uiSurfaceCompiler.surfaceId,
       );
+      _syncTaskDataSubscription(surface);
       final gateSummary = plan.trace.blockRecords
           .map(
             (r) =>
@@ -214,9 +273,27 @@ class _NotebookShellState extends State<NotebookShell> {
       });
     } on DecisionBackendException catch (e) {
       debugPrint('[JotBoard] recompose ERROR (${notebook.id}): $e');
-      if (!mounted) return;
+      if (!mounted ||
+          seq != _recomposeSeq ||
+          _activeNotebookId != notebook.id) {
+        return;
+      }
       setState(() {
         _error = e;
+        _isLoading = false;
+      });
+    } on Object catch (e) {
+      debugPrint('[JotBoard] recompose UNEXPECTED (${notebook.id}): $e');
+      if (!mounted ||
+          seq != _recomposeSeq ||
+          _activeNotebookId != notebook.id) {
+        return;
+      }
+      setState(() {
+        _error = DecisionBackendException(
+          'Unexpected composition error: $e',
+          code: 'unexpected',
+        );
         _isLoading = false;
       });
     }
@@ -285,8 +362,9 @@ class _NotebookShellState extends State<NotebookShell> {
         failedNote,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Extraction failed: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Extraction failed: $e')));
       }
     }
 
@@ -296,7 +374,9 @@ class _NotebookShellState extends State<NotebookShell> {
           .map((n) => n.id == updatedNotebook.id ? updatedNotebook : n)
           .toList();
     });
-    await _recompose(replaceSurface: false);
+    if (updatedNotebook.id == _activeNotebookId) {
+      await _recompose(replaceSurface: false);
+    }
   }
 
   void _openInspector() {
@@ -483,7 +563,9 @@ class _NotebookShellState extends State<NotebookShell> {
           .toList();
     });
     debugPrint('[JotBoard] deleted note ${note.id} from $notebookId');
-    await _recompose(replaceSurface: false);
+    if (updatedNotebook.id == _activeNotebookId) {
+      await _recompose(replaceSurface: false);
+    }
   }
 
   Future<void> _retryExtraction(String notebookId, NoteEntry note) async {
@@ -537,6 +619,8 @@ class _NotebookShellState extends State<NotebookShell> {
           .map((n) => n.id == updatedNotebook.id ? updatedNotebook : n)
           .toList();
     });
-    await _recompose(replaceSurface: false);
+    if (updatedNotebook.id == _activeNotebookId) {
+      await _recompose(replaceSurface: false);
+    }
   }
 }

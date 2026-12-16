@@ -72,7 +72,10 @@ final class NotebookFactReducer {
         tasksByKey[task.id.isNotEmpty ? task.id : _norm(task.label)] = task;
       }
       for (final assignment in f.assignments) {
-        assignmentsByKey[_norm(assignment.person)] = assignment;
+        final key = assignment.id.isNotEmpty
+            ? assignment.id
+            : '${_norm(assignment.person)}:${_norm(assignment.item)}';
+        assignmentsByKey[key] = assignment;
       }
       for (final constraint in f.constraints) {
         constraintsByKey[_norm(constraint.label)] = constraint;
@@ -94,6 +97,7 @@ final class NotebookFactReducer {
       constraints: constraints,
     );
 
+    final topSnippets = recentSnippets.reversed.take(4).toList();
     final hashPayload = jsonEncode({
       'id': notebook.id,
       'expenses': expenses.map((e) => e.toJson()).toList(),
@@ -104,6 +108,7 @@ final class NotebookFactReducer {
       'assignments': assignments.map((e) => e.toJson()).toList(),
       'constraints': constraints.map((e) => e.toJson()).toList(),
       'photos': photoPaths,
+      'snippets': topSnippets,
     });
     final factHash = sha256.convert(utf8.encode(hashPayload)).toString();
 
@@ -124,7 +129,7 @@ final class NotebookFactReducer {
       assignments: assignments,
       risks: risks,
       photoPaths: photoPaths,
-      recentSnippets: recentSnippets.reversed.take(4).toList(),
+      recentSnippets: topSnippets,
     );
   }
 

@@ -49,7 +49,6 @@ abstract interface class DecisionBackend {
   Future<DecisionBatchResult> evaluateBatch({
     required String context,
     required List<DecisionQuestion> questions,
-    List<String> imagePaths = const [],
     Duration timeout = const Duration(seconds: 15),
   });
 }

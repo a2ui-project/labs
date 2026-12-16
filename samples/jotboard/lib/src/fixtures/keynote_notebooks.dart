@@ -71,7 +71,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'deck_1',
         kind: NoteKind.text,
-        rawText: 'Keeping total deck budget under \$4,000. Ordered cedar boards for \$2,450 and concrete footings for \$890.',
+        rawText:
+            'Keeping total deck budget under \$4,000. Ordered cedar boards for \$2,450 and concrete footings for \$890.',
         createdAt: DateTime.utc(2026, 12, 10, 9, 0),
         facts: const ExtractedFacts(
           amounts: [
@@ -92,7 +93,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'deck_2',
         kind: NoteKind.voice,
-        rawText: 'Compared three local framing bids: CedarCraft \$1,850 (2 days), RidgeLine \$1,520 (4 days), DIY weekend crew \$420 tool rental.',
+        rawText:
+            'Compared three local framing bids: CedarCraft \$1,850 (2 days), RidgeLine \$1,520 (4 days), DIY weekend crew \$420 tool rental.',
         createdAt: DateTime.utc(2026, 12, 11, 14, 30),
         facts: const ExtractedFacts(
           options: [
@@ -132,7 +134,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'deck_3',
         kind: NoteKind.text,
-        rawText: 'Still need stair stringer height, HOA setback clearance, and ledger flashing check.',
+        rawText:
+            'Still need stair stringer height, HOA setback clearance, and ledger flashing check.',
         createdAt: DateTime.utc(2026, 12, 12, 18, 0),
         facts: const ExtractedFacts(
           tasks: [
@@ -167,7 +170,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'conf_1',
         kind: NoteKind.text,
-        rawText: 'Booked Flutter & AI Keynote 10:00-11:00 at Main Hall and Lunch Mixer 12:00-13:00 at Courtyard.',
+        rawText:
+            'Booked Flutter & AI Keynote 10:00-11:00 at Main Hall and Lunch Mixer 12:00-13:00 at Courtyard.',
         createdAt: DateTime.utc(2026, 12, 12, 8, 0),
         facts: ExtractedFacts(
           events: [
@@ -189,7 +193,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'conf_2',
         kind: NoteKind.text,
-        rawText: 'Comparing two hotels near the venue: Bayview Inn (\$219/night, 8 min walk) vs Civic Plaza (\$175/night, 18 min transit).',
+        rawText:
+            'Comparing two hotels near the venue: Bayview Inn (\$219/night, 8 min walk) vs Civic Plaza (\$175/night, 18 min transit).',
         createdAt: DateTime.utc(2026, 12, 12, 11, 0),
         facts: const ExtractedFacts(
           options: [
@@ -228,7 +233,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'pot_1',
         kind: NoteKind.text,
-        rawText: 'Maya is bringing baked ziti (vegetarian), Chris has sourdough garlic bread, Priya is bringing mango lassi.',
+        rawText:
+            'Maya is bringing baked ziti (vegetarian), Chris has sourdough garlic bread, Priya is bringing mango lassi.',
         createdAt: DateTime.utc(2026, 12, 13, 12, 0),
         facts: const ExtractedFacts(
           assignments: [
@@ -258,7 +264,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'pot_2',
         kind: NoteKind.text,
-        rawText: 'Need to grab ice, compostable plates, and sparkling water (\$42 so far).',
+        rawText:
+            'Need to grab ice, compostable plates, and sparkling water (\$42 so far).',
         createdAt: DateTime.utc(2026, 12, 13, 16, 0),
         facts: const ExtractedFacts(
           amounts: [
@@ -286,7 +293,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'camp_1',
         kind: NoteKind.text,
-        rawText: 'Cold front dropping to 38F overnight; bring thermal liners. Comparing Pine Ridge (6.2 mi, dog-friendly) vs Meadow Loop (3.4 mi, easy).',
+        rawText:
+            'Cold front dropping to 38F overnight; bring thermal liners. Comparing Pine Ridge (6.2 mi, dog-friendly) vs Meadow Loop (3.4 mi, easy).',
         createdAt: DateTime.utc(2026, 12, 14, 10, 0),
         facts: const ExtractedFacts(
           constraints: [
@@ -322,7 +330,8 @@ abstract final class KeynoteNotebooks {
       NoteEntry(
         id: 'camp_2',
         kind: NoteKind.text,
-        rawText: 'Packing list: 3-person tent (Sam), camp stove + fuel (Taylor), headlamp batteries (Sam), bear canister (Taylor).',
+        rawText:
+            'Packing list: 3-person tent (Sam), camp stove + fuel (Taylor), headlamp batteries (Sam), bear canister (Taylor).',
         createdAt: DateTime.utc(2026, 12, 14, 15, 0),
         facts: const ExtractedFacts(
           tasks: [

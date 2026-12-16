@@ -12,13 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jotboard/src/backends/recorded_decision_backend.dart';
 import 'package:jotboard/src/contracts/decision_backend.dart';
 import 'package:jotboard/src/contracts/note_extractor.dart';
 import 'package:jotboard/src/data/local_notebook_repository.dart';
 import 'package:jotboard/src/fixtures/keynote_notebooks.dart';
 import 'package:jotboard/src/models/decision_models.dart';
 import 'package:jotboard/src/models/notebook_models.dart';
+import 'package:jotboard/src/planner/decision_question_bank.dart';
 import 'package:jotboard/src/ui/jotboard_app.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -45,10 +49,34 @@ final class _ErrorDecisionBackend implements DecisionBackend {
   Future<DecisionBatchResult> evaluateBatch({
     required String context,
     required List<DecisionQuestion> questions,
-    List<String> imagePaths = const [],
     Duration timeout = const Duration(seconds: 3),
   }) async {
     throw const DecisionBackendException('Model unavailable on device');
+  }
+}
+
+final class _ControllableDecisionBackend implements DecisionBackend {
+  final Map<String, Completer<DecisionBatchResult>> pendingByPrefix = {};
+
+  @override
+  String get backendName => 'ControllableBackend';
+
+  @override
+  Future<DecisionBatchResult> evaluateBatch({
+    required String context,
+    required List<DecisionQuestion> questions,
+    Duration timeout = const Duration(seconds: 15),
+  }) {
+    for (final entry in pendingByPrefix.entries) {
+      if (context.contains(entry.key)) {
+        return entry.value.future;
+      }
+    }
+    return const RecordedDecisionBackend().evaluateBatch(
+      context: context,
+      questions: questions,
+      timeout: timeout,
+    );
   }
 }
 
@@ -162,8 +190,9 @@ void main() {
 
     // Clear the error SnackBar and scroll up past the FAB so the last note's
     // delete button is unobstructed in the 800x600 test viewport.
-    ScaffoldMessenger.of(tester.element(find.byType(Scaffold)))
-        .clearSnackBars();
+    ScaffoldMessenger.of(
+      tester.element(find.byType(Scaffold)),
+    ).clearSnackBars();
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView).last, const Offset(0, -300));
     await tester.pumpAndSettle();
@@ -173,5 +202,61 @@ void main() {
     await tester.tap(deleteBtn);
     await tester.pumpAndSettle();
     expect(find.text('Test malformed note'), findsNothing);
+  });
+
+  testWidgets('CheckBox toggle persists across notebook switches', (
+    tester,
+  ) async {
+    final repo = LocalNotebookRepository(
+      inMemoryOnly: true,
+      seedNotebooks: KeynoteNotebooks.buildSeeds(),
+    );
+    await tester.pumpWidget(JotBoardApp(repository: repo));
+    await tester.pumpAndSettle();
+
+    final firstBox = find.byType(Checkbox).first;
+    await tester.ensureVisible(firstBox);
+    await tester.pumpAndSettle();
+    await tester.tap(firstBox);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Conference Trip'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Backyard Deck DIY'));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<Checkbox>(find.byType(Checkbox).first).value, isTrue);
+  });
+
+  testWidgets('stale overlapping _recompose does not overwrite active tab', (
+    tester,
+  ) async {
+    final deckCompleter = Completer<DecisionBatchResult>();
+    final backend = _ControllableDecisionBackend()
+      ..pendingByPrefix['Backyard Deck DIY'] = deckCompleter;
+    final repo = LocalNotebookRepository(
+      inMemoryOnly: true,
+      seedNotebooks: KeynoteNotebooks.buildSeeds(),
+    );
+    await tester.pumpWidget(
+      JotBoardApp(repository: repo, decisionBackend: backend),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tap(find.text('Conference Trip'));
+    await tester.pumpAndSettle();
+    expect(find.text('Flutter & AI Keynote'), findsOneWidget);
+
+    deckCompleter.complete(
+      await const RecordedDecisionBackend().evaluateBatch(
+        context:
+            'notebook: Backyard Deck DIY\ncounts: notes=3 indexed=3 expenses=2',
+        questions: DecisionQuestionBank.questions,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Flutter & AI Keynote'), findsOneWidget);
+    expect(find.text('Budget & Spend'), findsNothing);
   });
 }

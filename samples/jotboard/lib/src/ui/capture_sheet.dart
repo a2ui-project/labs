@@ -63,6 +63,9 @@ class _CaptureSheetState extends State<CaptureSheet> {
 
   @override
   void dispose() {
+    if (_isListening) {
+      widget.speechService.stopListening();
+    }
     _textController.dispose();
     super.dispose();
   }
@@ -73,6 +76,12 @@ class _CaptureSheetState extends State<CaptureSheet> {
       final transcript = await widget.speechService.startListening();
       if (transcript != null && transcript.trim().isNotEmpty && mounted) {
         _textController.text = transcript.trim();
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Voice capture failed: $e')));
       }
     } finally {
       if (mounted) setState(() => _isListening = false);
@@ -94,8 +103,9 @@ class _CaptureSheetState extends State<CaptureSheet> {
       }
     } on Object catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Could not pick image: $e')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not pick image: $e')));
       }
     }
   }
@@ -209,7 +219,7 @@ class _CaptureSheetState extends State<CaptureSheet> {
                       _isListening
                           ? 'Listening...'
                           : (widget.speechService.isSupported
-                                ? 'Record On-Device'
+                                ? 'Record Voice'
                                 : 'Mic on Pixel 10'),
                     ),
                   ),

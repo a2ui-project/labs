@@ -36,17 +36,85 @@ final class DecisionLayoutPlanner {
 
   void clearCache() => _planCache.clear();
 
+  static const int _maxCacheEntries = 32;
+
   Future<LayoutPlan> plan(
     NotebookSummary summary, {
     Duration timeout = const Duration(seconds: 15),
     bool forceRefresh = false,
   }) async {
-    final cacheKey = '${summary.notebookId}:${summary.factHash}';
+    final context = DecisionQuestionBank.serializeContext(summary);
+    final cacheKey =
+        '${summary.notebookId}:${summary.recentSnippets.isNotEmpty}:$context';
     final cached = forceRefresh ? null : _planCache[cacheKey];
     if (cached != null) {
-      return LayoutPlan(
+      return _cachedHitPlan(cached, summary.factHash);
+    }
+
+    final batch = await backend.evaluateBatch(
+      context: context,
+      questions: DecisionQuestionBank.questions,
+      timeout: timeout,
+    );
+
+    final archetype = _choice(batch, 'archetype', 'dashboard');
+    final evaluated = _evaluateBlocks(batch, summary, archetype);
+    final listDensity = _choice(batch, 'list_density', 'cards');
+    final budgetMode = _choice(batch, 'budget_mode', 'progress');
+    final timelineMode = _choice(batch, 'timeline_mode', 'chronological');
+    final checklistGrouping = _choice(batch, 'checklist_grouping', 'flat');
+    final primaryAction = _choice(batch, 'primary_action', 'open_capture');
+    final bannerTone = _choice(batch, 'banner_tone', 'warning');
+    final showPhotoEvidence =
+        _choice(batch, 'photo_evidence_strip', 'hide') == 'show' &&
+        summary.photoPaths.isNotEmpty;
+
+    final plan = LayoutPlan(
+      notebookId: summary.notebookId,
+      factHash: summary.factHash,
+      archetype: archetype,
+      orderedBlocks: evaluated.activeBlocks,
+      listDensity: listDensity,
+      budgetMode: budgetMode,
+      timelineMode: timelineMode,
+      checklistGrouping: checklistGrouping,
+      primaryAction: primaryAction,
+      bannerTone: bannerTone,
+      showPhotoEvidence: showPhotoEvidence,
+      trace: DecisionTrace(
+        backendName: backend.backendName,
+        modelId: batch.modelId,
+        latencyMs: batch.latencyMs,
+        cacheHit: false,
+        archetype: archetype,
+        blockRecords: evaluated.records,
+        anatomyChoices: {
+          'list_density': listDensity,
+          'budget_mode': budgetMode,
+          'timeline_mode': timelineMode,
+          'checklist_grouping': checklistGrouping,
+          'primary_action': primaryAction,
+          'banner_tone': bannerTone,
+          'photo_evidence_strip': showPhotoEvidence ? 'show' : 'hide',
+        },
+      ),
+    );
+    _storeCachedPlan(cacheKey, plan);
+    return plan;
+  }
+
+  void _storeCachedPlan(String cacheKey, LayoutPlan plan) {
+    if (_planCache.length >= _maxCacheEntries &&
+        !_planCache.containsKey(cacheKey)) {
+      _planCache.remove(_planCache.keys.first);
+    }
+    _planCache[cacheKey] = plan;
+  }
+
+  static LayoutPlan _cachedHitPlan(LayoutPlan cached, String factHash) =>
+      LayoutPlan(
         notebookId: cached.notebookId,
-        factHash: cached.factHash,
+        factHash: factHash,
         archetype: cached.archetype,
         orderedBlocks: cached.orderedBlocks,
         listDensity: cached.listDensity,
@@ -66,146 +134,124 @@ final class DecisionLayoutPlanner {
           anatomyChoices: cached.trace.anatomyChoices,
         ),
       );
-    }
 
-    final context = DecisionQuestionBank.serializeContext(summary);
-    final batch = await backend.evaluateBatch(
-      context: context,
-      questions: DecisionQuestionBank.questions,
-      imagePaths: summary.photoPaths,
-      timeout: timeout,
-    );
-
-    final archetype = _choice(batch, 'archetype', 'dashboard');
+  ({List<DashboardBlock> activeBlocks, List<BlockDecisionRecord> records})
+  _evaluateBlocks(
+    DecisionBatchResult batch,
+    NotebookSummary summary,
+    String archetype,
+  ) {
     final expected =
         DecisionQuestionBank.expectedBlocksByArchetype[archetype] ?? const {};
-
     final records = <BlockDecisionRecord>[];
     final activeBlocks = <DashboardBlock>[];
 
     for (final block in _canonicalOrder) {
-      final gateId = _gateQuestionId(block);
-      final prob = _boolProb(batch, gateId);
-      final threshold = block == DashboardBlock.riskBanner
-          ? 0.75
-          : (expected.contains(block) ? 0.50 : 0.55);
-      final salience = block == DashboardBlock.notesDigest
-          ? 0.0
-          : _score(batch, _salienceQuestionId(block));
-      final backed = _isDataBacked(block, summary);
+      final record = _scoreBlock(batch, summary, block, expected);
+      if (record.included) activeBlocks.add(block);
+      records.add(record);
+    }
 
-      String? exclusionReason;
-      var included = true;
-      if (!backed) {
-        included = false;
-        exclusionReason = 'No backing data in notebook';
-      } else if (prob < threshold) {
-        included = false;
-        exclusionReason =
-            'Gate p=${prob.toStringAsFixed(2)} < ${threshold.toStringAsFixed(2)}';
-      }
+    if (activeBlocks.isEmpty && summary.noteCount > 0) {
+      _promoteFallbackBlocks(summary, records, activeBlocks);
+    }
 
-      if (included) activeBlocks.add(block);
-      records.add(
-        BlockDecisionRecord(
-          block: block,
-          gateProbability: prob,
-          threshold: threshold,
-          salienceScore: salience,
-          included: included,
-          exclusionReason: exclusionReason,
-        ),
+    final scoreByBlock = {for (final r in records) r.block: r.salienceScore};
+    activeBlocks.sort((a, b) => _compareBlocks(a, b, scoreByBlock));
+    return (activeBlocks: activeBlocks, records: records);
+  }
+
+  BlockDecisionRecord _scoreBlock(
+    DecisionBatchResult batch,
+    NotebookSummary summary,
+    DashboardBlock block,
+    Set<DashboardBlock> expected,
+  ) {
+    final prob = _boolProb(batch, _gateQuestionId(block));
+    final threshold = block == DashboardBlock.riskBanner
+        ? 0.75
+        : (expected.contains(block) ? 0.50 : 0.55);
+    final salience = block == DashboardBlock.notesDigest
+        ? 0.0
+        : _score(batch, _salienceQuestionId(block));
+    final backed = _isDataBacked(block, summary);
+
+    if (!backed) {
+      return BlockDecisionRecord(
+        block: block,
+        gateProbability: prob,
+        threshold: threshold,
+        salienceScore: salience,
+        included: false,
+        exclusionReason: 'No backing data in notebook',
       );
     }
+    if (prob < threshold) {
+      return BlockDecisionRecord(
+        block: block,
+        gateProbability: prob,
+        threshold: threshold,
+        salienceScore: salience,
+        included: false,
+        exclusionReason:
+            'Gate p=${prob.toStringAsFixed(2)} < ${threshold.toStringAsFixed(2)}',
+      );
+    }
+    return BlockDecisionRecord(
+      block: block,
+      gateProbability: prob,
+      threshold: threshold,
+      salienceScore: salience,
+      included: true,
+    );
+  }
 
-    // Never render a blank Smart View for a non-empty notebook: if every gate
-    // was filtered out, promote the highest-probability data-backed blocks
-    // (or fall back to NotesDigest).
-    if (activeBlocks.isEmpty && summary.noteCount > 0) {
-      final backedCandidates =
-          records
-              .where(
-                (r) =>
-                    r.block != DashboardBlock.notesDigest &&
-                    _isDataBacked(r.block, summary),
-              )
-              .toList()
-            ..sort((a, b) => b.gateProbability.compareTo(a.gateProbability));
-      final promoted = backedCandidates.where((r) => r.gateProbability >= 0.35);
-      final chosen = promoted.isNotEmpty
-          ? promoted.map((r) => r.block).toSet()
-          : (backedCandidates.isNotEmpty
-                ? {backedCandidates.first.block}
-                : {DashboardBlock.notesDigest});
-      for (var i = 0; i < records.length; i++) {
-        final r = records[i];
-        if (chosen.contains(r.block)) {
-          activeBlocks.add(r.block);
-          records[i] = BlockDecisionRecord(
-            block: r.block,
-            gateProbability: r.gateProbability,
-            threshold: r.threshold,
-            salienceScore: r.salienceScore,
-            included: true,
-            exclusionReason: 'Promoted: prevented empty dashboard',
-          );
-        }
+  void _promoteFallbackBlocks(
+    NotebookSummary summary,
+    List<BlockDecisionRecord> records,
+    List<DashboardBlock> activeBlocks,
+  ) {
+    final backedCandidates =
+        records
+            .where(
+              (r) =>
+                  r.block != DashboardBlock.notesDigest &&
+                  _isDataBacked(r.block, summary),
+            )
+            .toList()
+          ..sort((a, b) => b.gateProbability.compareTo(a.gateProbability));
+    final promoted = backedCandidates.where((r) => r.gateProbability >= 0.35);
+    final chosen = promoted.isNotEmpty
+        ? promoted.map((r) => r.block).toSet()
+        : (backedCandidates.isNotEmpty
+              ? {backedCandidates.first.block}
+              : {DashboardBlock.notesDigest});
+    for (var i = 0; i < records.length; i++) {
+      final r = records[i];
+      if (chosen.contains(r.block)) {
+        activeBlocks.add(r.block);
+        records[i] = BlockDecisionRecord(
+          block: r.block,
+          gateProbability: r.gateProbability,
+          threshold: r.threshold,
+          salienceScore: r.salienceScore,
+          included: true,
+          exclusionReason: 'Promoted: prevented empty dashboard',
+        );
       }
     }
+  }
 
-    // Sort active blocks: NotesDigest always trails last; primary blocks sort by
-    // descending salience with canonical order tie-break.
-    final scoreByBlock = {for (final r in records) r.block: r.salienceScore};
-    activeBlocks.sort((a, b) {
-      if (a == DashboardBlock.notesDigest) return 1;
-      if (b == DashboardBlock.notesDigest) return -1;
-      final scoreCmp = (scoreByBlock[b] ?? 0).compareTo(scoreByBlock[a] ?? 0);
-      if (scoreCmp != 0) return scoreCmp;
-      return _canonicalOrder.indexOf(a).compareTo(_canonicalOrder.indexOf(b));
-    });
-
-    final listDensity = _choice(batch, 'list_density', 'cards');
-    final budgetMode = _choice(batch, 'budget_mode', 'progress');
-    final timelineMode = _choice(batch, 'timeline_mode', 'chronological');
-    final checklistGrouping = _choice(batch, 'checklist_grouping', 'flat');
-    final primaryAction = _choice(batch, 'primary_action', 'open_capture');
-    final bannerTone = _choice(batch, 'banner_tone', 'warning');
-    final showPhotoEvidence =
-        _choice(batch, 'photo_evidence_strip', 'hide') == 'show' &&
-        summary.photoPaths.isNotEmpty;
-
-    final plan = LayoutPlan(
-      notebookId: summary.notebookId,
-      factHash: summary.factHash,
-      archetype: archetype,
-      orderedBlocks: activeBlocks,
-      listDensity: listDensity,
-      budgetMode: budgetMode,
-      timelineMode: timelineMode,
-      checklistGrouping: checklistGrouping,
-      primaryAction: primaryAction,
-      bannerTone: bannerTone,
-      showPhotoEvidence: showPhotoEvidence,
-      trace: DecisionTrace(
-        backendName: backend.backendName,
-        modelId: batch.modelId,
-        latencyMs: batch.latencyMs,
-        cacheHit: false,
-        archetype: archetype,
-        blockRecords: records,
-        anatomyChoices: {
-          'list_density': listDensity,
-          'budget_mode': budgetMode,
-          'timeline_mode': timelineMode,
-          'checklist_grouping': checklistGrouping,
-          'primary_action': primaryAction,
-          'banner_tone': bannerTone,
-          'photo_evidence_strip': showPhotoEvidence ? 'show' : 'hide',
-        },
-      ),
-    );
-    _planCache[cacheKey] = plan;
-    return plan;
+  static int _compareBlocks(
+    DashboardBlock a,
+    DashboardBlock b,
+    Map<DashboardBlock, double> scoreByBlock,
+  ) {
+    if (a == DashboardBlock.notesDigest) return 1;
+    if (b == DashboardBlock.notesDigest) return -1;
+    final scoreCmp = (scoreByBlock[b] ?? 0).compareTo(scoreByBlock[a] ?? 0);
+    if (scoreCmp != 0) return scoreCmp;
+    return _canonicalOrder.indexOf(a).compareTo(_canonicalOrder.indexOf(b));
   }
 
   static bool _isDataBacked(DashboardBlock block, NotebookSummary summary) {

@@ -28,15 +28,15 @@ abstract final class JotBoardActions {
   static const String addItem = 'add_item';
 }
 
-/// Pure-Dart [ComponentApi] schemas shared by the compiler (Track 3A) and the
-/// Flutter widget implementations (Track 3B).
+/// Pure-Dart [ComponentApi] schemas shared by the compiler and the Flutter
+/// widget implementations.
 abstract final class JotBoardComponentSchemas {
   static final Schema budgetBarSchema = S.object(
     properties: {
       'title': S.string(),
       'spent': S.number(),
       'cap': S.number(),
-      'mode': S.string(),
+      'mode': S.string(enumValues: ['progress', 'over_alert']),
       'items': S.list(
         items: S.object(
           properties: {
@@ -62,7 +62,7 @@ abstract final class JotBoardComponentSchemas {
   static final Schema timelineSchema = S.object(
     properties: {
       'title': S.string(),
-      'mode': S.string(),
+      'mode': S.string(enumValues: ['chronological', 'conflict_grouped']),
       'events': S.list(
         items: S.object(
           properties: {
@@ -88,7 +88,9 @@ abstract final class JotBoardComponentSchemas {
             'name': S.string(),
             'values': S.list(items: S.string()),
             'badge': S.string(),
-            'badgeTone': S.string(),
+            'badgeTone': S.string(
+              enumValues: ['info', 'success', 'warning', 'danger'],
+            ),
           },
           required: ['name', 'values'],
         ),
@@ -98,14 +100,18 @@ abstract final class JotBoardComponentSchemas {
   );
 
   static final Schema riskBannerSchema = S.object(
-    properties: {'title': S.string(), 'detail': S.string(), 'tone': S.string()},
+    properties: {
+      'title': S.string(),
+      'detail': S.string(),
+      'tone': S.string(enumValues: ['info', 'warning', 'danger']),
+    },
     required: ['title', 'detail', 'tone'],
   );
 
   static final Schema assignmentGridSchema = S.object(
     properties: {
       'title': S.string(),
-      'density': S.string(),
+      'density': S.string(enumValues: ['compact', 'cards']),
       'items': S.list(
         items: S.object(
           properties: {
@@ -117,14 +123,6 @@ abstract final class JotBoardComponentSchemas {
           },
           required: ['id', 'person', 'item', 'done'],
         ),
-      ),
-      'action': S.object(
-        properties: {
-          'event': S.object(
-            properties: {'name': S.string(), 'context': S.object()},
-            required: ['name'],
-          ),
-        },
       ),
     },
     required: ['title', 'items'],

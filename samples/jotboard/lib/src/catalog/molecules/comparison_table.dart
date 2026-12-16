@@ -66,9 +66,15 @@ Widget buildComparisonTable(
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
-                      for (final val
-                          in (row['values'] as List<Object?>? ?? const []))
-                        DataCell(Text('$val')),
+                      for (var i = 0; i < columns.length; i++)
+                        DataCell(
+                          Text(
+                            _cellValue(
+                              row['values'] as List<Object?>? ?? const [],
+                              i,
+                            ),
+                          ),
+                        ),
                       DataCell(_buildBadge(theme, scheme, row)),
                     ],
                   ),
@@ -80,6 +86,9 @@ Widget buildComparisonTable(
     ),
   );
 }
+
+String _cellValue(List<Object?> values, int index) =>
+    index < values.length ? '${values[index]}' : '-';
 
 Widget _buildBadge(
   ThemeData theme,

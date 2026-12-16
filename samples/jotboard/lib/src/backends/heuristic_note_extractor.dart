@@ -31,28 +31,37 @@ final class HeuristicNoteExtractor implements NoteExtractor {
     final tasks = <TaskFact>[];
 
     final capMatch = RegExp(
-      r'(?:under|cap|budget(?:\s+of)?|max)\s*\$(\d+(?:\.\d{1,2})?)',
+      r'(?:under|cap|budget(?:\s+of)?|max)\s*\$(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)',
       caseSensitive: false,
     ).firstMatch(text);
     if (capMatch != null) {
       amounts.add(
         AmountFact(
           label: 'Budget cap',
-          cost: double.parse(capMatch.group(1)!),
+          cost: double.parse(capMatch.group(1)!.replaceAll(',', '')),
           isBudgetCap: true,
         ),
       );
-    } else {
-      final spendMatches = RegExp(r'\$(\d+(?:\.\d{1,2})?)').allMatches(text);
-      for (final m in spendMatches) {
-        amounts.add(
-          AmountFact(
-            label: _shortLabel(text, fallback: 'Expense'),
-            cost: double.parse(m.group(1)!),
-            category: 'Note',
-          ),
-        );
+    }
+    final spendMatches = RegExp(
+      r'\$(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)',
+    ).allMatches(text);
+    var spendIndex = 0;
+    for (final m in spendMatches) {
+      if (capMatch != null &&
+          m.start >= capMatch.start &&
+          m.end <= capMatch.end) {
+        continue;
       }
+      spendIndex++;
+      final base = _shortLabel(text, fallback: 'Expense');
+      amounts.add(
+        AmountFact(
+          label: spendIndex == 1 ? base : '$base (#$spendIndex)',
+          cost: double.parse(m.group(1)!.replaceAll(',', '')),
+          category: 'Note',
+        ),
+      );
     }
 
     if (lower.contains('gluten-free') || lower.contains('gluten free')) {
@@ -105,6 +114,7 @@ final class HeuristicNoteExtractor implements NoteExtractor {
     final lower = imagePath.toLowerCase();
     if (lower.contains('hardware_receipt')) {
       return const ExtractedFacts(
+        title: 'Hardware Store Receipt',
         amounts: [
           AmountFact(
             label: 'Deck screws & joist hangers (Hardware Co.)',
@@ -121,6 +131,7 @@ final class HeuristicNoteExtractor implements NoteExtractor {
     }
     if (lower.contains('conference_schedule')) {
       return ExtractedFacts(
+        title: 'Conference Day 2 Schedule',
         events: [
           EventFact(
             title: 'On-Device GenAI Workshop',

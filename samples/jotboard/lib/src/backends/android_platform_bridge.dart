@@ -27,11 +27,12 @@ const String kOnDeviceAiChannelName = 'com.a2ui.jotboard/on_device_ai';
 /// Queries live Android Airplane Mode and ML Kit GenAI feature availability.
 Future<DeviceSignals> fetchAndroidDeviceSignals({
   MethodChannel channel = const MethodChannel(kOnDeviceAiChannelName),
+  Duration timeout = const Duration(seconds: 5),
 }) async {
   try {
-    final raw = await channel.invokeMapMethod<String, Object?>(
-      'getDeviceSignals',
-    );
+    final raw = await channel
+        .invokeMapMethod<String, Object?>('getDeviceSignals')
+        .timeout(timeout);
     if (raw == null) return DeviceSignals.offlineLocal;
     return DeviceSignals(
       airplaneMode: raw['airplaneMode'] as bool? ?? false,
@@ -40,6 +41,8 @@ Future<DeviceSignals> fetchAndroidDeviceSignals({
       structuredOutputAvailable:
           raw['structuredOutputAvailable'] as bool? ?? false,
     );
+  } on TimeoutException {
+    return DeviceSignals.offlineLocal;
   } on MissingPluginException {
     return DeviceSignals.offlineLocal;
   } on PlatformException {
@@ -62,7 +65,6 @@ final class AndroidDecisionBackend implements DecisionBackend {
   Future<DecisionBatchResult> evaluateBatch({
     required String context,
     required List<DecisionQuestion> questions,
-    List<String> imagePaths = const [],
     Duration timeout = const Duration(seconds: 15),
   }) async {
     try {
@@ -70,7 +72,6 @@ final class AndroidDecisionBackend implements DecisionBackend {
           .invokeMapMethod<String, Object?>('evaluateDecisionBatch', {
             'context': context,
             'questions': questions.map((q) => q.toWireMap()).toList(),
-            'imagePaths': imagePaths,
           })
           .timeout(timeout);
 
@@ -138,6 +139,16 @@ final class AndroidDecisionBackend implements DecisionBackend {
         'Android ML Kit Decisions channel not registered on this platform',
         code: 'unavailable',
       );
+    } on TypeError catch (e) {
+      throw DecisionBackendException(
+        'Malformed ML Kit Decisions payload: $e',
+        code: 'invalid_payload',
+      );
+    } on FormatException catch (e) {
+      throw DecisionBackendException(
+        'Malformed ML Kit Decisions payload: ${e.message}',
+        code: 'invalid_payload',
+      );
     }
   }
 }
@@ -191,6 +202,16 @@ final class AndroidNoteExtractor implements NoteExtractor {
         'Android extraction channel unavailable',
         code: 'unavailable',
       );
+    } on TypeError catch (e) {
+      throw ExtractionException(
+        'Malformed extraction payload: $e',
+        code: 'invalid_payload',
+      );
+    } on FormatException catch (e) {
+      throw ExtractionException(
+        'Malformed extraction payload: ${e.message}',
+        code: 'invalid_payload',
+      );
     }
   }
 
@@ -212,7 +233,8 @@ final class AndroidNoteExtractor implements NoteExtractor {
   }
 }
 
-/// Android on-device [SpeechCaptureService] backed by `SpeechRecognizer`.
+/// Android [SpeechCaptureService] backed by `SpeechRecognizer` (prefers
+/// `createOnDeviceSpeechRecognizer` on Android 12+ when available).
 final class AndroidSpeechCaptureService implements SpeechCaptureService {
   const AndroidSpeechCaptureService({
     this.channel = const MethodChannel(kOnDeviceAiChannelName),
@@ -227,8 +249,11 @@ final class AndroidSpeechCaptureService implements SpeechCaptureService {
   Future<String?> startListening() async {
     try {
       return await channel.invokeMethod<String>('startSpeechToText');
-    } on PlatformException {
-      return null;
+    } on PlatformException catch (e) {
+      throw ExtractionException(
+        e.message ?? 'Speech recognition failed (${e.code})',
+        code: e.code,
+      );
     } on MissingPluginException {
       return null;
     }

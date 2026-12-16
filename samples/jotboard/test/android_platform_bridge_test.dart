@@ -75,10 +75,9 @@ void main() {
               '4_high',
             ]),
           ],
-          imagePaths: const ['/tmp/receipt.jpg'],
         );
 
-        expect(capturedArgs!['imagePaths'], ['/tmp/receipt.jpg']);
+        expect(capturedArgs!.containsKey('imagePaths'), isFalse);
         expect(result.latencyMs, 92);
         expect(
           (result.answers['archetype']! as ChoiceAnswer).selectedLabel,
@@ -91,6 +90,41 @@ void main() {
         expect(
           (result.answers['salience_budget_bar']! as ScoreAnswer).score,
           4.0,
+        );
+      },
+    );
+
+    test(
+      'wraps malformed probability payload as DecisionBackendException',
+      () async {
+        messenger.setMockMethodCallHandler(channel, (_) async {
+          return {
+            'latencyMs': 42,
+            'answers': {
+              'archetype': {
+                'kind': 'choice',
+                'selectedLabel': 'dashboard',
+                'probabilities': {'dashboard': 'not_a_number'},
+              },
+            },
+          };
+        });
+
+        const backend = AndroidDecisionBackend();
+        await expectLater(
+          () => backend.evaluateBatch(
+            context: 'ctx',
+            questions: const [
+              ChoiceQuestion('archetype', 'Pick?', ['dashboard', 'timeline']),
+            ],
+          ),
+          throwsA(
+            isA<DecisionBackendException>().having(
+              (e) => e.code,
+              'code',
+              'invalid_payload',
+            ),
+          ),
         );
       },
     );

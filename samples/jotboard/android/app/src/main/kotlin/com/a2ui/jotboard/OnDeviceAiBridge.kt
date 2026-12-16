@@ -14,19 +14,25 @@
 
 package com.a2ui.jotboard
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.google.mlkit.genai.common.ExperimentalGenAiApi
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.decision.BooleanQuestion
@@ -54,8 +60,10 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,38 +82,62 @@ import org.json.JSONObject
  * JSON prompt fallback otherwise), offline `SpeechRecognizer`, and Airplane
  * Mode signals on Pixel 10.
  */
-class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallHandler {
+class OnDeviceAiBridge(private val activity: Activity) : MethodChannel.MethodCallHandler {
+    private val context: Context = activity.applicationContext
+
     companion object {
         const val CHANNEL_NAME = "com.a2ui.jotboard/on_device_ai"
         private const val TAG = "JotBoardAI"
+        private const val REQUEST_RECORD_AUDIO = 4102
         private const val JSON_EXTRACTION_GUIDE =
             "Return ONLY a valid JSON object (no markdown fences) with keys: " +
                 "\"title\" (short 3-6 word human-readable title string?), " +
                 "\"amounts\" ([{\"label\":string,\"cost\":number,\"isBudgetCap\":boolean,\"category\":string?}]), " +
                 "\"events\" ([{\"title\":string,\"start\":ISO8601_UTC,\"end\":ISO8601_UTC,\"location\":string?}]), " +
                 "\"options\" ([{\"name\":string,\"attributes\":{string:string},\"badge\":string?,\"badgeTone\":\"info\"|\"success\"|\"warning\"|\"danger\"?}]), " +
-                "\"tasks\" ([{\"id\":string,\"label\":string,\"done\":false,\"owner\":string?}]), " +
-                "\"assignments\" ([{\"id\":string,\"person\":string,\"item\":string,\"done\":false,\"dietaryTags\":[string]}]), " +
+                "\"tasks\" ([{\"label\":string,\"done\":false,\"owner\":string?}]), " +
+                "\"assignments\" ([{\"person\":string,\"item\":string,\"done\":false,\"dietaryTags\":[string]}]), " +
                 "\"constraints\" ([{\"label\":string,\"severity\":\"info\"|\"warning\"|\"danger\",\"requiredTag\":string?}]). " +
                 "Use empty arrays for keys not present."
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val decisionClient: DecisionMaker by lazy { DecisionMaking.getClient() }
-    private val promptClient: GenerativeModel by lazy { Generation.getClient() }
-    private val textRecognizer: TextRecognizer by lazy {
+    private val decisionClientLazy = lazy { DecisionMaking.getClient() }
+    private val promptClientLazy = lazy { Generation.getClient() }
+    private val textRecognizerLazy = lazy {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
-    private var promptDownloadStarted = false
+    private val decisionClient: DecisionMaker get() = decisionClientLazy.value
+    private val promptClient: GenerativeModel get() = promptClientLazy.value
+    private val textRecognizer: TextRecognizer get() = textRecognizerLazy.value
+    private val promptDownloadStarted = AtomicBoolean(false)
     private var speechRecognizer: SpeechRecognizer? = null
+    private var pendingSpeechResult: MethodChannel.Result? = null
+    private var pendingPermissionResult: MethodChannel.Result? = null
 
     fun dispose() {
+        scope.cancel()
+        pendingSpeechResult?.success(null)
+        pendingSpeechResult = null
+        pendingPermissionResult?.error("cancelled", "Bridge disposed", null)
+        pendingPermissionResult = null
         speechRecognizer?.destroy()
         speechRecognizer = null
-        runCatching { decisionClient.close() }
-        runCatching { promptClient.close() }
-        runCatching { textRecognizer.close() }
-        scope.cancel()
+        if (decisionClientLazy.isInitialized()) runCatching { decisionClient.close() }
+        if (promptClientLazy.isInitialized()) runCatching { promptClient.close() }
+        if (textRecognizerLazy.isInitialized()) runCatching { textRecognizer.close() }
+    }
+
+    fun onRequestPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {
+        if (requestCode != REQUEST_RECORD_AUDIO) return false
+        val pending = pendingPermissionResult ?: return true
+        pendingPermissionResult = null
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startSpeechInternal(pending)
+        } else {
+            pending.error("permission_denied", "Microphone permission denied", null)
+        }
+        return true
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -230,6 +262,8 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                         "modelId" to "mlkit-genai-decision-1.0.0-alpha1",
                     ),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Decision batch failed", e)
                 result.error("decision_error", e.message ?: "Decision batch failed", null)
@@ -284,6 +318,8 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                         "modelId" to "mlkit-genai-prompt-1.0.0",
                     ),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Text extraction failed", e)
                 result.error("extraction_error", e.message ?: "Text extraction failed", null)
@@ -300,13 +336,13 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                 val rawFactsMap = withContext(Dispatchers.IO) {
                     val ocrStartMs = System.currentTimeMillis()
                     val ocrText = runCatching { recognizeText(imagePath) }
-                        .onFailure { Log.w(TAG, "OCR failed for $imagePath: ${it.message}") }
+                        .onFailure { Log.w(TAG, "OCR failed: ${it.message}") }
                         .getOrDefault("")
                         .trim()
                     val ocrMs = (System.currentTimeMillis() - ocrStartMs).toInt()
                     Log.i(
                         TAG,
-                        "extractFromImage OCR: chars=${ocrText.length} in ${ocrMs}ms preview=${ocrText.replace('\n', ' ').take(120)}",
+                        "extractFromImage OCR: chars=${ocrText.length} in ${ocrMs}ms",
                     )
 
                     val structured = runCatching {
@@ -378,15 +414,11 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                 }
                 val factsMap = sanitizeFactsMap(rawFactsMap)
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
-                val titleSummary = factsMap["title"] as? String ?: ""
-                val amountSummary = (factsMap["amounts"] as? List<*>)
-                    ?.mapNotNull { it as? Map<*, *> }
-                    ?.joinToString(", ") { "${it["label"]}=$${it["cost"]}" }
-                    ?: ""
+                val amountCount = (factsMap["amounts"] as? List<*>)?.size ?: 0
                 val optionCount = (factsMap["options"] as? List<*>)?.size ?: 0
                 Log.i(
                     TAG,
-                    "extractFromImage: path=$imagePath completed in ${elapsed}ms title='$titleSummary' amounts=[$amountSummary] options=$optionCount",
+                    "extractFromImage: completed in ${elapsed}ms amounts=$amountCount options=$optionCount",
                 )
                 result.success(
                     mapOf(
@@ -395,8 +427,10 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                         "modelId" to "mlkit-ocr+genai-prompt-1.0.0",
                     ),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Image extraction failed for $imagePath", e)
+                Log.e(TAG, "Image extraction failed", e)
                 result.error("extraction_error", e.message ?: "Image extraction failed", null)
             }
         }
@@ -495,10 +529,26 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
         val start = rawText.indexOf('{')
         val end = rawText.lastIndexOf('}')
         if (start < 0 || end <= start) {
-            throw IllegalStateException("Model did not return JSON: ${rawText.take(120)}")
+            throw IllegalStateException("Model did not return JSON (length=${rawText.length})")
         }
         val json = JSONObject(rawText.substring(start, end + 1))
-        return jsonObjectToMap(json)
+        val map = jsonObjectToMap(json).toMutableMap()
+        val ts = System.currentTimeMillis()
+        (map["tasks"] as? List<*>)?.let { rawTasks ->
+            map["tasks"] = rawTasks.mapIndexedNotNull { idx, item ->
+                val task = (item as? Map<*, *>)?.toMutableMap() ?: return@mapIndexedNotNull null
+                task["id"] = "nano_task_${ts}_$idx"
+                task
+            }
+        }
+        (map["assignments"] as? List<*>)?.let { rawAssignments ->
+            map["assignments"] = rawAssignments.mapIndexedNotNull { idx, item ->
+                val assign = (item as? Map<*, *>)?.toMutableMap() ?: return@mapIndexedNotNull null
+                assign["id"] = "nano_assign_${ts}_$idx"
+                assign
+            }
+        }
+        return map
     }
 
     private fun jsonObjectToMap(obj: JSONObject): Map<String, Any?> {
@@ -527,12 +577,36 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
     }
 
     private fun handleStartSpeech(result: MethodChannel.Result) {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            result.error("speech_unavailable", "On-device SpeechRecognizer unavailable", null)
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingPermissionResult?.error("cancelled", "Superseded by new speech request", null)
+            pendingPermissionResult = result
+            ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                REQUEST_RECORD_AUDIO,
+            )
             return
         }
+        startSpeechInternal(result)
+    }
+
+    private fun startSpeechInternal(result: MethodChannel.Result) {
+        val useOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        if (!useOnDevice && !SpeechRecognizer.isRecognitionAvailable(context)) {
+            result.error("speech_unavailable", "SpeechRecognizer unavailable on this device", null)
+            return
+        }
+        pendingSpeechResult?.success(null)
+        pendingSpeechResult = result
         speechRecognizer?.destroy()
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+        val recognizer = if (useOnDevice) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }
         speechRecognizer = recognizer
 
         var completed = false
@@ -549,6 +623,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                 override fun onError(error: Int) {
                     if (!completed) {
                         completed = true
+                        if (pendingSpeechResult === result) pendingSpeechResult = null
                         result.error("speech_error", "SpeechRecognizer error code $error", null)
                     }
                 }
@@ -556,6 +631,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                 override fun onResults(results: Bundle?) {
                     if (!completed) {
                         completed = true
+                        if (pendingSpeechResult === result) pendingSpeechResult = null
                         val matches = results
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         result.success(matches?.firstOrNull())
@@ -577,74 +653,80 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
     @OptIn(ExperimentalGenAiApi::class)
     private fun handleDeviceSignals(result: MethodChannel.Result) {
         scope.launch {
-            val airplaneMode = Settings.Global.getInt(
-                context.contentResolver,
-                Settings.Global.AIRPLANE_MODE_ON,
-                0,
-            ) != 0
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-            val isOffline = caps == null ||
-                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            try {
+                val airplaneMode = Settings.Global.getInt(
+                    context.contentResolver,
+                    Settings.Global.AIRPLANE_MODE_ON,
+                    0,
+                ) != 0
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                val isOffline = caps == null ||
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 
-            val (decisionStatus, promptAvailable) = withContext(Dispatchers.IO) {
-                val dStatus = runCatching {
-                    when (decisionClient.checkStatus()) {
-                        FeatureStatus.AVAILABLE -> {
-                            scope.launch(Dispatchers.IO) { runCatching { decisionClient.warmup() } }
-                            "AVAILABLE"
+                val (decisionStatus, promptAvailable) = withContext(Dispatchers.IO) {
+                    val dStatus = runCatching {
+                        when (decisionClient.checkStatus()) {
+                            FeatureStatus.AVAILABLE -> {
+                                scope.launch(Dispatchers.IO) { runCatching { decisionClient.warmup() } }
+                                "AVAILABLE"
+                            }
+                            FeatureStatus.DOWNLOADABLE -> "DOWNLOADABLE"
+                            FeatureStatus.DOWNLOADING -> "DOWNLOADING"
+                            else -> "UNAVAILABLE"
                         }
-                        FeatureStatus.DOWNLOADABLE -> "DOWNLOADABLE"
-                        FeatureStatus.DOWNLOADING -> "DOWNLOADING"
-                        else -> "UNAVAILABLE"
-                    }
-                }.getOrDefault("UNAVAILABLE")
+                    }.getOrDefault("UNAVAILABLE")
 
-                val pAvail = runCatching {
-                    val structuredReady = runCatching {
-                        promptClient.isStructuredOutputFeatureAvailable()
-                    }.getOrDefault(false)
-                    val promptStatus = promptClient.checkStatus()
-                    Log.i(
-                        TAG,
-                        "promptClient status=$promptStatus structuredReady=$structuredReady",
-                    )
-                    if (promptStatus == FeatureStatus.DOWNLOADABLE && !isOffline && !promptDownloadStarted) {
-                        promptDownloadStarted = true
-                        scope.launch(Dispatchers.IO) {
-                            Log.i(TAG, "Starting promptClient.download()...")
-                            runCatching {
-                                promptClient.download().collect { dlStatus ->
-                                    Log.i(TAG, "promptClient.download: $dlStatus")
+                    val pAvail = runCatching {
+                        val structuredReady = runCatching {
+                            promptClient.isStructuredOutputFeatureAvailable()
+                        }.getOrDefault(false)
+                        val promptStatus = promptClient.checkStatus()
+                        Log.i(
+                            TAG,
+                            "promptClient status=$promptStatus structuredReady=$structuredReady",
+                        )
+                        if (promptStatus == FeatureStatus.DOWNLOADABLE &&
+                            !isOffline &&
+                            promptDownloadStarted.compareAndSet(false, true)
+                        ) {
+                            scope.launch(Dispatchers.IO) {
+                                Log.i(TAG, "Starting promptClient.download()...")
+                                runCatching {
+                                    promptClient.download().collect { dlStatus ->
+                                        Log.i(TAG, "promptClient.download: $dlStatus")
+                                    }
+                                }.onFailure { err ->
+                                    Log.e(TAG, "promptClient.download failed", err)
+                                    promptDownloadStarted.set(false)
                                 }
-                            }.onFailure { err ->
-                                Log.e(TAG, "promptClient.download failed", err)
-                                promptDownloadStarted = false
                             }
                         }
-                    }
-                    structuredReady ||
-                        promptStatus == FeatureStatus.AVAILABLE ||
-                        promptStatus == FeatureStatus.DOWNLOADABLE ||
-                        promptStatus == FeatureStatus.DOWNLOADING
-                }.getOrDefault(false)
+                        structuredReady || promptStatus == FeatureStatus.AVAILABLE
+                    }.getOrDefault(false)
 
-                Pair(dStatus, pAvail)
+                    Pair(dStatus, pAvail)
+                }
+
+                Log.i(
+                    TAG,
+                    "getDeviceSignals: airplaneMode=$airplaneMode isOffline=$isOffline " +
+                        "decisionStatus=$decisionStatus promptAvailable=$promptAvailable",
+                )
+                result.success(
+                    mapOf(
+                        "airplaneMode" to airplaneMode,
+                        "isOffline" to isOffline,
+                        "decisionApiStatus" to decisionStatus,
+                        "structuredOutputAvailable" to promptAvailable,
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "getDeviceSignals failed", e)
+                result.error("signals_error", e.message ?: "Failed to read device signals", null)
             }
-
-            Log.i(
-                TAG,
-                "getDeviceSignals: airplaneMode=$airplaneMode isOffline=$isOffline " +
-                    "decisionStatus=$decisionStatus promptAvailable=$promptAvailable",
-            )
-            result.success(
-                mapOf(
-                    "airplaneMode" to airplaneMode,
-                    "isOffline" to isOffline,
-                    "decisionApiStatus" to decisionStatus,
-                    "structuredOutputAvailable" to promptAvailable,
-                ),
-            )
         }
     }
 }

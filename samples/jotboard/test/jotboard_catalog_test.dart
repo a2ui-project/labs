@@ -146,4 +146,50 @@ void main() {
       expect(receivedAction!.context['done'], isTrue);
     },
   );
+
+  testWidgets('ComparisonTable pads rows with fewer values than columns', (
+    tester,
+  ) async {
+    final processor = MessageProcessor<ComponentImplementation>(
+      catalogs: [buildJotBoardCatalog()],
+    );
+    processor.processMessages([
+      {
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': 'cmp_pad',
+          'catalogId': jotBoardCatalogId,
+        },
+      },
+      {
+        'version': '1.0',
+        'updateComponents': {
+          'surfaceId': 'cmp_pad',
+          'components': [
+            {
+              'id': 'root',
+              'component': 'ComparisonTable',
+              'title': 'Quotes',
+              'columns': ['Price', 'Delivery'],
+              'rows': [
+                {
+                  'name': 'Vendor A',
+                  'values': [r'$390'],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+
+    final surface = processor.model.getSurface('cmp_pad')!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: A2uiSurface(surface: surface)),
+      ),
+    );
+    expect(find.text('Vendor A'), findsOneWidget);
+    expect(find.text('-'), findsOneWidget);
+  });
 }

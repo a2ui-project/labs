@@ -102,5 +102,52 @@ void main() {
         expect(captureKind, NoteKind.image);
       },
     );
+
+    test(
+      'emits cap 0.0 for uncapped expense notebooks and escapes task IDs',
+      () async {
+        final potluck = KeynoteNotebooks.buildSeeds().firstWhere(
+          (n) => n.id == 'potluck',
+        );
+        final withSpecialTask = potluck.copyWith(
+          notes: [
+            ...potluck.notes,
+            NoteEntry(
+              id: 'special_task_note',
+              kind: NoteKind.text,
+              rawText: 'Special task',
+              createdAt: DateTime.utc(2026, 5, 19),
+              facts: const ExtractedFacts(
+                tasks: [TaskFact(id: 'a/b~c', label: 'Escaped task')],
+              ),
+            ),
+          ],
+        );
+        final summary = const NotebookFactReducer().reduce(withSpecialTask);
+        final plan = await DecisionLayoutPlanner(
+          backend: const RecordedDecisionBackend(),
+        ).plan(summary);
+        final envelopes = const A2uiSurfaceCompiler().compileInitial(
+          plan,
+          summary,
+        );
+        final comps =
+            (envelopes[1]['updateComponents']!
+                    as Map<String, Object?>)['components']!
+                as List<Object?>;
+        final budget = comps.whereType<Map<String, Object?>>().firstWhere(
+          (c) => c['component'] == 'BudgetBar',
+        );
+        expect(budget['cap'], 0.0);
+
+        final escapedCheckBox = comps
+            .whereType<Map<String, Object?>>()
+            .firstWhere(
+              (c) =>
+                  c['component'] == 'CheckBox' && c['label'] == 'Escaped task',
+            );
+        expect(escapedCheckBox['value'], {'@path': '/tasks/a~1b~0c'});
+      },
+    );
   });
 }

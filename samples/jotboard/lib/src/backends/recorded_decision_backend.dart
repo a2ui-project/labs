@@ -31,7 +31,6 @@ final class RecordedDecisionBackend implements DecisionBackend {
   Future<DecisionBatchResult> evaluateBatch({
     required String context,
     required List<DecisionQuestion> questions,
-    List<String> imagePaths = const [],
     Duration timeout = const Duration(seconds: 3),
   }) async {
     final counts = _parseCounts(context);
@@ -47,7 +46,7 @@ final class RecordedDecisionBackend implements DecisionBackend {
     final hasRisks = (counts['risks'] ?? 0) > 0;
     final hasDanger = context.contains('[danger]');
     final tasksHaveOwners = context.contains('tasks_have_owners: true');
-    final hasPhotos = (counts['photos'] ?? 0) > 0 || imagePaths.isNotEmpty;
+    final hasPhotos = (counts['photos'] ?? 0) > 0;
 
     final archetype = _pickArchetype(
       hasBudget: hasBudget,

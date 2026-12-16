@@ -23,7 +23,17 @@ dashboards across personal notebooks in Airplane Mode.
 
 - Flutter `>= 3.47.0` / Dart `>= 3.13.0` (`stable` channel)
 - Initialized `third_party/a2ui` git submodule (`git submodule update --init --remote third_party/a2ui`)
-- For on-device Android AI execution: Pixel 10 running Android AICore (`minSdk = 26`)
+- An Android device or emulator (`minSdk = 26`) to run the app (`android/` is
+  the only checked-in Flutter runner; `flutter test` runs headlessly on any
+  host).
+- For on-device Android AI execution: Pixel 10 with Android AICore. On first
+  launch with network access, the app triggers the ML Kit GenAI Prompt model
+  download (`promptClient.download()`), does not auto-download the Decisions
+  model, and selects backends once at launch (restart after downloads complete).
+  Otherwise it falls back to `RecordedDecisionBackend` and
+  `HeuristicNoteExtractor`.
+- Voice capture requests `RECORD_AUDIO` at runtime and prefers Android's
+  on-device `SpeechRecognizer` (Android 12+) when available.
 
 ## Running & Testing
 

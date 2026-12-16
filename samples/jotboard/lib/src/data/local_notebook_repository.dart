@@ -33,6 +33,13 @@ final class LocalNotebookRepository {
   final bool inMemoryOnly;
 
   List<Notebook>? _cache;
+  Future<void> _writeQueue = Future<void>.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final next = _writeQueue.then((_) => action());
+    _writeQueue = next.then((_) {}, onError: (_) {});
+    return next;
+  }
 
   Future<File> _storeFile() async {
     final dir = await _directoryProvider();
@@ -65,7 +72,7 @@ final class LocalNotebookRepository {
     return List.unmodifiable(_cache!);
   }
 
-  Future<Notebook> saveNotebook(Notebook notebook) async {
+  Future<Notebook> saveNotebook(Notebook notebook) => _serialized(() async {
     final notebooks = List<Notebook>.of(await loadNotebooks());
     final idx = notebooks.indexWhere((n) => n.id == notebook.id);
     if (idx >= 0) {
@@ -76,60 +83,63 @@ final class LocalNotebookRepository {
     _cache = notebooks;
     await _writeAtomic(notebooks);
     return notebook;
-  }
+  });
 
-  Future<Notebook> appendNote(String notebookId, NoteEntry note) async {
-    final notebooks = List<Notebook>.of(await loadNotebooks());
-    final idx = notebooks.indexWhere((n) => n.id == notebookId);
-    if (idx < 0) {
-      throw StateError('Unknown notebook id: $notebookId');
-    }
-    final updated = notebooks[idx].copyWith(
-      notes: [...notebooks[idx].notes, note],
-    );
-    notebooks[idx] = updated;
-    _cache = notebooks;
-    await _writeAtomic(notebooks);
-    return updated;
-  }
+  Future<Notebook> appendNote(String notebookId, NoteEntry note) =>
+      _serialized(() async {
+        final notebooks = List<Notebook>.of(await loadNotebooks());
+        final idx = notebooks.indexWhere((n) => n.id == notebookId);
+        if (idx < 0) {
+          throw StateError('Unknown notebook id: $notebookId');
+        }
+        final updated = notebooks[idx].copyWith(
+          notes: [...notebooks[idx].notes, note],
+        );
+        notebooks[idx] = updated;
+        _cache = notebooks;
+        await _writeAtomic(notebooks);
+        return updated;
+      });
 
-  Future<Notebook> updateNote(String notebookId, NoteEntry updatedNote) async {
-    final notebooks = List<Notebook>.of(await loadNotebooks());
-    final idx = notebooks.indexWhere((n) => n.id == notebookId);
-    if (idx < 0) {
-      throw StateError('Unknown notebook id: $notebookId');
-    }
-    final updatedNotes = notebooks[idx].notes
-        .map((n) => n.id == updatedNote.id ? updatedNote : n)
-        .toList();
-    final updated = notebooks[idx].copyWith(notes: updatedNotes);
-    notebooks[idx] = updated;
-    _cache = notebooks;
-    await _writeAtomic(notebooks);
-    return updated;
-  }
+  Future<Notebook> updateNote(String notebookId, NoteEntry updatedNote) =>
+      _serialized(() async {
+        final notebooks = List<Notebook>.of(await loadNotebooks());
+        final idx = notebooks.indexWhere((n) => n.id == notebookId);
+        if (idx < 0) {
+          throw StateError('Unknown notebook id: $notebookId');
+        }
+        final updatedNotes = notebooks[idx].notes
+            .map((n) => n.id == updatedNote.id ? updatedNote : n)
+            .toList();
+        final updated = notebooks[idx].copyWith(notes: updatedNotes);
+        notebooks[idx] = updated;
+        _cache = notebooks;
+        await _writeAtomic(notebooks);
+        return updated;
+      });
 
-  Future<Notebook> deleteNote(String notebookId, String noteId) async {
-    final notebooks = List<Notebook>.of(await loadNotebooks());
-    final idx = notebooks.indexWhere((n) => n.id == notebookId);
-    if (idx < 0) {
-      throw StateError('Unknown notebook id: $notebookId');
-    }
-    final updatedNotes = notebooks[idx].notes
-        .where((n) => n.id != noteId)
-        .toList();
-    final updated = notebooks[idx].copyWith(notes: updatedNotes);
-    notebooks[idx] = updated;
-    _cache = notebooks;
-    await _writeAtomic(notebooks);
-    return updated;
-  }
+  Future<Notebook> deleteNote(String notebookId, String noteId) =>
+      _serialized(() async {
+        final notebooks = List<Notebook>.of(await loadNotebooks());
+        final idx = notebooks.indexWhere((n) => n.id == notebookId);
+        if (idx < 0) {
+          throw StateError('Unknown notebook id: $notebookId');
+        }
+        final updatedNotes = notebooks[idx].notes
+            .where((n) => n.id != noteId)
+            .toList();
+        final updated = notebooks[idx].copyWith(notes: updatedNotes);
+        notebooks[idx] = updated;
+        _cache = notebooks;
+        await _writeAtomic(notebooks);
+        return updated;
+      });
 
   Future<Notebook> updateTaskStatus(
     String notebookId,
     String taskId,
     bool done,
-  ) async {
+  ) => _serialized(() async {
     final notebooks = List<Notebook>.of(await loadNotebooks());
     final idx = notebooks.indexWhere((n) => n.id == notebookId);
     if (idx < 0) {
@@ -145,29 +155,20 @@ final class LocalNotebookRepository {
         return t;
       }).toList();
       if (!changed) return note;
-      return note.copyWith(
-        facts: ExtractedFacts(
-          amounts: note.facts.amounts,
-          events: note.facts.events,
-          options: note.facts.options,
-          tasks: tasks,
-          assignments: note.facts.assignments,
-          constraints: note.facts.constraints,
-        ),
-      );
+      return note.copyWith(facts: note.facts.copyWith(tasks: tasks));
     }).toList();
     final updated = notebooks[idx].copyWith(notes: updatedNotes);
     notebooks[idx] = updated;
     _cache = notebooks;
     await _writeAtomic(notebooks);
     return updated;
-  }
+  });
 
   Future<Notebook> updateAssignmentStatus(
     String notebookId,
     String assignmentId,
     bool done,
-  ) async {
+  ) => _serialized(() async {
     final notebooks = List<Notebook>.of(await loadNotebooks());
     final idx = notebooks.indexWhere((n) => n.id == notebookId);
     if (idx < 0) {
@@ -184,14 +185,7 @@ final class LocalNotebookRepository {
       }).toList();
       if (!changed) return note;
       return note.copyWith(
-        facts: ExtractedFacts(
-          amounts: note.facts.amounts,
-          events: note.facts.events,
-          options: note.facts.options,
-          tasks: note.facts.tasks,
-          assignments: assignments,
-          constraints: note.facts.constraints,
-        ),
+        facts: note.facts.copyWith(assignments: assignments),
       );
     }).toList();
     final updated = notebooks[idx].copyWith(notes: updatedNotes);
@@ -199,18 +193,20 @@ final class LocalNotebookRepository {
     _cache = notebooks;
     await _writeAtomic(notebooks);
     return updated;
-  }
+  });
 
-  Future<void> resetToSeeds() async {
+  Future<void> resetToSeeds() => _serialized(() async {
     _cache = List<Notebook>.of(seedNotebooks);
     await _writeAtomic(_cache!);
-  }
+  });
 
   Future<void> _writeAtomic(List<Notebook> notebooks) async {
     if (inMemoryOnly) return;
     final file = await _storeFile();
     await file.parent.create(recursive: true);
-    final tmp = File('${file.path}.tmp');
+    final tmp = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
     final encoded = jsonEncode(notebooks.map((n) => n.toJson()).toList());
     await tmp.writeAsString(encoded, flush: true);
     await tmp.rename(file.path);

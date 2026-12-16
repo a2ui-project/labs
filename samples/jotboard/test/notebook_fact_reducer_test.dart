@@ -15,59 +15,64 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jotboard/src/backends/heuristic_note_extractor.dart';
 import 'package:jotboard/src/data/local_notebook_repository.dart';
 import 'package:jotboard/src/data/notebook_fact_reducer.dart';
+import 'package:jotboard/src/fixtures/keynote_notebooks.dart';
 import 'package:jotboard/src/models/notebook_models.dart';
 
 void main() {
   const reducer = NotebookFactReducer();
 
   group('NotebookFactReducer', () {
-    test('sums expenses, applies last-write-wins budget cap, and flags over-budget', () {
-      final notebook = Notebook(
-        id: 'deck',
-        title: 'Deck DIY',
-        subtitle: '',
-        iconName: 'home',
-        notes: [
-          NoteEntry(
-            id: 'n1',
-            kind: NoteKind.text,
-            rawText: 'Initial cap 4000, lumber 2500',
-            createdAt: DateTime.utc(2026, 12, 1, 10),
-            facts: const ExtractedFacts(
-              amounts: [
-                AmountFact(label: 'Budget', cost: 4000, isBudgetCap: true),
-                AmountFact(label: 'Lumber', cost: 2500),
-              ],
+    test(
+      'sums expenses, applies last-write-wins budget cap, and flags over-budget',
+      () {
+        final notebook = Notebook(
+          id: 'deck',
+          title: 'Deck DIY',
+          subtitle: '',
+          iconName: 'home',
+          notes: [
+            NoteEntry(
+              id: 'n1',
+              kind: NoteKind.text,
+              rawText: 'Initial cap 4000, lumber 2500',
+              createdAt: DateTime.utc(2026, 12, 1, 10),
+              facts: const ExtractedFacts(
+                amounts: [
+                  AmountFact(label: 'Budget', cost: 4000, isBudgetCap: true),
+                  AmountFact(label: 'Lumber', cost: 2500),
+                ],
+              ),
             ),
-          ),
-          NoteEntry(
-            id: 'n2',
-            kind: NoteKind.image,
-            rawText: 'Hardware receipt',
-            imagePath: 'assets/samples/hardware_receipt.png',
-            createdAt: DateTime.utc(2026, 12, 2, 10),
-            facts: const ExtractedFacts(
-              amounts: [
-                AmountFact(label: 'Budget', cost: 2800, isBudgetCap: true),
-                AmountFact(label: 'Deck screws', cost: 342.80),
-              ],
+            NoteEntry(
+              id: 'n2',
+              kind: NoteKind.image,
+              rawText: 'Hardware receipt',
+              imagePath: 'assets/samples/hardware_receipt.png',
+              createdAt: DateTime.utc(2026, 12, 2, 10),
+              facts: const ExtractedFacts(
+                amounts: [
+                  AmountFact(label: 'Budget', cost: 2800, isBudgetCap: true),
+                  AmountFact(label: 'Deck screws', cost: 342.80),
+                ],
+              ),
             ),
-          ),
-        ],
-      );
+          ],
+        );
 
-      final summary = reducer.reduce(notebook);
-      expect(summary.budgetCap, 2800);
-      expect(summary.totalSpent, closeTo(2842.80, 0.01));
-      expect(summary.isOverBudget, isTrue);
-      expect(
-        summary.risks.any((r) => r.severity == ConstraintSeverity.danger),
-        isTrue,
-      );
-      expect(summary.photoPaths, ['assets/samples/hardware_receipt.png']);
-    });
+        final summary = reducer.reduce(notebook);
+        expect(summary.budgetCap, 2800);
+        expect(summary.totalSpent, closeTo(2842.80, 0.01));
+        expect(summary.isOverBudget, isTrue);
+        expect(
+          summary.risks.any((r) => r.severity == ConstraintSeverity.danger),
+          isTrue,
+        );
+        expect(summary.photoPaths, ['assets/samples/hardware_receipt.png']);
+      },
+    );
 
     test('detects overlapping event windows and unmet dietary constraints', () {
       final notebook = Notebook(
@@ -274,6 +279,81 @@ void main() {
         final notebooks = await repo.loadNotebooks();
         expect(notebooks, hasLength(1));
         expect(notebooks.single.title, 'Recovered Seed');
+      },
+    );
+
+    test(
+      'concurrent task and assignment toggles preserve both writes',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('jotboard_race_');
+        addTearDown(() => dir.delete(recursive: true));
+        final repo = LocalNotebookRepository(
+          directoryProvider: () async => dir,
+          seedNotebooks: KeynoteNotebooks.buildSeeds(),
+        );
+        await repo.loadNotebooks();
+        await Future.wait([
+          repo.updateTaskStatus('potluck', 'pot_t1', true),
+          repo.updateAssignmentStatus('potluck', 'pot_a2', true),
+        ]);
+        final reloaded = await LocalNotebookRepository(
+          directoryProvider: () async => dir,
+        ).loadNotebooks();
+        final potluck = reloaded.firstWhere((n) => n.id == 'potluck');
+        expect(
+          potluck.notes
+              .expand((n) => n.facts.tasks)
+              .firstWhere((t) => t.id == 'pot_t1')
+              .done,
+          isTrue,
+        );
+        expect(
+          potluck.notes
+              .expand((n) => n.facts.assignments)
+              .firstWhere((a) => a.id == 'pot_a2')
+              .done,
+          isTrue,
+        );
+      },
+    );
+
+    test('preserves multi-item assignments per person in reducer', () {
+      final nb = Notebook(
+        id: 'camp',
+        title: 'Camp',
+        subtitle: '',
+        iconName: 'folder',
+        notes: [
+          NoteEntry(
+            id: 'n1',
+            kind: NoteKind.text,
+            rawText: 'Sam brings tent and stove',
+            createdAt: DateTime.utc(2026, 5, 1),
+            facts: const ExtractedFacts(
+              assignments: [
+                AssignmentFact(id: 'a1', person: 'Sam', item: 'Tent'),
+                AssignmentFact(id: 'a2', person: 'Sam', item: 'Stove'),
+              ],
+            ),
+          ),
+        ],
+      );
+      final summary = const NotebookFactReducer().reduce(nb);
+      expect(summary.assignments, hasLength(2));
+    });
+
+    test(
+      'HeuristicNoteExtractor parses comma-formatted cap and expenses',
+      () async {
+        const extractor = HeuristicNoteExtractor();
+        final facts = await extractor.extractText(
+          r'Keeping total deck budget under $4,000. Ordered cedar boards for $2,450.',
+        );
+        expect(facts.amounts, hasLength(2));
+        expect(facts.amounts.first.isBudgetCap, isTrue);
+        expect(facts.amounts.first.cost, 4000.0);
+        expect(facts.amounts.last.isBudgetCap, isFalse);
+        expect(facts.amounts.last.cost, 2450.0);
       },
     );
   });
