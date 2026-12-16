@@ -153,7 +153,6 @@ class Frame {
       reads = <ArgumentRead>[read];
       return;
     }
-    if (hasRead(read.name)) return;
     reads.add(read);
     if (_readNames case final Set<String> names) {
       names.add(read.name);
@@ -735,12 +734,12 @@ bool _same(Object? a, Object? b) {
       final Iterator<MapEntry<String, Object?>> ai = a.entries.iterator;
       final Iterator<MapEntry<String, Object?>> bi = b.entries.iterator;
       while (ai.moveNext()) {
-        if (!bi.moveNext()) return false;
+        bi.moveNext();
         final MapEntry<String, Object?> ae = ai.current;
         final MapEntry<String, Object?> be = bi.current;
         if (ae.key != be.key || !_same(ae.value, be.value)) return false;
       }
-      return !bi.moveNext();
+      return true;
     case HostHandler() || HostWidget():
       return a == b;
     case EventValue():
