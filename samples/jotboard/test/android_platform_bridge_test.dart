@@ -127,11 +127,19 @@ void main() {
             return {
               'latencyMs': 180,
               'facts': {
+                'title': 'Hardware Store Receipt',
                 'amounts': [
                   {'label': 'Deck stain', 'cost': 128.3, 'isBudgetCap': false},
                 ],
                 'events': <Object?>[],
-                'options': <Object?>[],
+                'options': [
+                  {
+                    'name': 'Cedar Quote',
+                    'attributes': {'Price': r'$390', 'Delivery': 'Tomorrow'},
+                    'badge': 'Fastest',
+                    'badgeTone': 'success',
+                  },
+                ],
                 'tasks': <Object?>[],
                 'assignments': <Object?>[],
                 'constraints': <Object?>[],
@@ -156,7 +164,10 @@ void main() {
         final textFacts = await extractor.extractText('Bought stain \$128.30');
         final imgFacts = await extractor.extractImage('/tmp/receipt.jpg');
         expect(textFacts.amounts.single.cost, closeTo(128.3, 0.01));
+        expect(imgFacts.title, 'Hardware Store Receipt');
         expect(imgFacts.amounts.single.label, 'Deck stain');
+        expect(imgFacts.options.single.name, 'Cedar Quote');
+        expect(imgFacts.options.single.attributes['Price'], r'$390');
 
         final signals = await fetchAndroidDeviceSignals();
         expect(signals.airplaneMode, isTrue);

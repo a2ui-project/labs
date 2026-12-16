@@ -83,7 +83,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                 "\"title\" (short 3-6 word human-readable title string?), " +
                 "\"amounts\" ([{\"label\":string,\"cost\":number,\"isBudgetCap\":boolean,\"category\":string?}]), " +
                 "\"events\" ([{\"title\":string,\"start\":ISO8601_UTC,\"end\":ISO8601_UTC,\"location\":string?}]), " +
-                "\"options\" ([]), " +
+                "\"options\" ([{\"name\":string,\"attributes\":{string:string},\"badge\":string?,\"badgeTone\":\"info\"|\"success\"|\"warning\"|\"danger\"?}]), " +
                 "\"tasks\" ([{\"id\":string,\"label\":string,\"done\":false,\"owner\":string?}]), " +
                 "\"assignments\" ([{\"id\":string,\"person\":string,\"item\":string,\"done\":false,\"dietaryTags\":[string]}]), " +
                 "\"constraints\" ([{\"label\":string,\"severity\":\"info\"|\"warning\"|\"danger\",\"requiredTag\":string?}]). " +
@@ -310,7 +310,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     }.getOrDefault(false)
 
                     val receiptInstruction =
-                        "Extract structured facts (amounts, schedule events, tasks, assignments, or constraints) " +
+                        "Extract structured facts (amounts, schedule events, comparison options, tasks, assignments, or constraints) " +
                             "from this captured receipt, flyer, or schedule.\n" +
                             "Rules for receipts:\n" +
                             "- Extract ONLY the actual purchased line items with their human-readable product names " +
@@ -379,9 +379,10 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                     ?.mapNotNull { it as? Map<*, *> }
                     ?.joinToString(", ") { "${it["label"]}=$${it["cost"]}" }
                     ?: ""
+                val optionCount = (factsMap["options"] as? List<*>)?.size ?: 0
                 Log.i(
                     TAG,
-                    "extractFromImage: path=$imagePath completed in ${elapsed}ms title='$titleSummary' amounts=[$amountSummary]",
+                    "extractFromImage: path=$imagePath completed in ${elapsed}ms title='$titleSummary' amounts=[$amountSummary] options=$optionCount",
                 )
                 result.success(
                     mapOf(

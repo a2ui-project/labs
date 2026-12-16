@@ -42,6 +42,26 @@ data class EventFactSchema(
 )
 
 @Generable
+data class AttributePairSchema(
+    @Guide(description = "Short comparison column header such as Price, Distance, Rating, or Walk")
+    val key: String,
+    @Guide(description = "Short attribute value for this option such as '\$210/nt', '4 min', or '6.2 mi'")
+    val value: String,
+)
+
+@Generable
+data class OptionFactSchema(
+    @Guide(description = "Name of the option, vendor, hotel, trail, or quote being compared")
+    val name: String,
+    @Guide(description = "Key-value comparison attributes for this option")
+    val attributes: List<AttributePairSchema>,
+    @Guide(description = "Optional short callout badge such as 'Closest', 'Best Value', or 'Easy'")
+    val badge: String?,
+    @Guide(description = "Optional badge tone: info, success, warning, or danger")
+    val badgeTone: String?,
+)
+
+@Generable
 data class TaskFactSchema(
     @Guide(description = "Actionable checklist item description")
     val label: String,
@@ -81,6 +101,8 @@ data class ExtractedFactsSchema(
     val amounts: List<AmountFactSchema>,
     @Guide(description = "Extracted dated or timed schedule events")
     val events: List<EventFactSchema>,
+    @Guide(description = "Extracted options, quotes, hotels, trails, or products being compared side by side")
+    val options: List<OptionFactSchema>,
     @Guide(description = "Extracted actionable tasks or packing items")
     val tasks: List<TaskFactSchema>,
     @Guide(description = "Extracted person-to-item assignments")
@@ -106,7 +128,16 @@ data class ExtractedFactsSchema(
                 "location" to it.location,
             )
         },
-        "options" to emptyList<Map<String, Any?>>(),
+        "options" to options.map { opt ->
+            mapOf(
+                "name" to opt.name,
+                "attributes" to opt.attributes
+                    .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+                    .associate { it.key.trim() to it.value.trim() },
+                "badge" to opt.badge?.trim()?.takeIf { it.isNotEmpty() },
+                "badgeTone" to opt.badgeTone?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
+            )
+        },
         "tasks" to tasks.mapIndexed { idx, t ->
             mapOf(
                 "id" to "nano_task_${System.currentTimeMillis()}_$idx",
