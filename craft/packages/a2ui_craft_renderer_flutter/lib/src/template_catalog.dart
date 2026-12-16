@@ -316,17 +316,17 @@ class _TemplateComponentState extends State<_TemplateComponent> {
           if (!_sameValue(a[i], b[i])) return false;
         }
         return true;
-      case Map<Object?, Object?>():
-        if (b is! Map<Object?, Object?> || a.length != b.length) return false;
-        final Iterator<MapEntry<Object?, Object?>> ai = a.entries.iterator;
-        final Iterator<MapEntry<Object?, Object?>> bi = b.entries.iterator;
+      case Map<String, Object?>():
+        if (b is! Map<String, Object?> || a.length != b.length) return false;
+        final Iterator<MapEntry<String, Object?>> ai = a.entries.iterator;
+        final Iterator<MapEntry<String, Object?>> bi = b.entries.iterator;
         while (ai.moveNext()) {
-          if (!bi.moveNext()) return false;
-          final MapEntry<Object?, Object?> ae = ai.current;
-          final MapEntry<Object?, Object?> be = bi.current;
+          bi.moveNext();
+          final MapEntry<String, Object?> ae = ai.current;
+          final MapEntry<String, Object?> be = bi.current;
           if (ae.key != be.key || !_sameValue(ae.value, be.value)) return false;
         }
-        return !bi.moveNext();
+        return true;
       case HostHandler() || HostWidget():
         return a == b;
       default:
