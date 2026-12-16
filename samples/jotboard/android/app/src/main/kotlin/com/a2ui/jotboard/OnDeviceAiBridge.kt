@@ -80,6 +80,7 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
         private const val TAG = "JotBoardAI"
         private const val JSON_EXTRACTION_GUIDE =
             "Return ONLY a valid JSON object (no markdown fences) with keys: " +
+                "\"title\" (short 3-6 word human-readable title string?), " +
                 "\"amounts\" ([{\"label\":string,\"cost\":number,\"isBudgetCap\":boolean,\"category\":string?}]), " +
                 "\"events\" ([{\"title\":string,\"start\":ISO8601_UTC,\"end\":ISO8601_UTC,\"location\":string?}]), " +
                 "\"options\" ([]), " +
@@ -317,7 +318,8 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                             "- Do NOT extract subtotals, tax rates, tax amounts, payment/card charges, phone numbers, " +
                             "barcodes, or duplicate totals.\n" +
                             "- Every amount's label MUST be a descriptive product or store name, NEVER a dollar amount or number.\n" +
-                            "- If no individual line items are listed, extract one entry for the final total using the store name."
+                            "- If no individual line items are listed, extract one entry for the final total using the store name.\n" +
+                            "- Always provide a concise 3-6 word human-readable title summarizing the photo (e.g. 'Target Hardware Receipt')."
 
                     if (ocrText.length >= 20) {
                         val promptText = "$receiptInstruction\n\nOCR text from photo:\n$ocrText"
@@ -372,13 +374,14 @@ class OnDeviceAiBridge(private val context: Context) : MethodChannel.MethodCallH
                 }
                 val factsMap = sanitizeFactsMap(rawFactsMap)
                 val elapsed = (System.currentTimeMillis() - startMs).toInt()
+                val titleSummary = factsMap["title"] as? String ?: ""
                 val amountSummary = (factsMap["amounts"] as? List<*>)
                     ?.mapNotNull { it as? Map<*, *> }
                     ?.joinToString(", ") { "${it["label"]}=$${it["cost"]}" }
                     ?: ""
                 Log.i(
                     TAG,
-                    "extractFromImage: path=$imagePath completed in ${elapsed}ms amounts=[$amountSummary]",
+                    "extractFromImage: path=$imagePath completed in ${elapsed}ms title='$titleSummary' amounts=[$amountSummary]",
                 )
                 result.success(
                     mapOf(

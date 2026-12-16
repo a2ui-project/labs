@@ -238,6 +238,7 @@ final class ConstraintFact {
 @immutable
 final class ExtractedFacts {
   const ExtractedFacts({
+    this.title,
     this.amounts = const [],
     this.events = const [],
     this.options = const [],
@@ -248,6 +249,7 @@ final class ExtractedFacts {
 
   static const ExtractedFacts empty = ExtractedFacts();
 
+  final String? title;
   final List<AmountFact> amounts;
   final List<EventFact> events;
   final List<OptionFact> options;
@@ -264,6 +266,7 @@ final class ExtractedFacts {
       constraints.isEmpty;
 
   Map<String, Object?> toJson() => {
+    if (title != null) 'title': title,
     'amounts': amounts.map((e) => e.toJson()).toList(),
     'events': events.map((e) => e.toJson()).toList(),
     'options': options.map((e) => e.toJson()).toList(),
@@ -278,7 +281,9 @@ final class ExtractedFacts {
       return raw.whereType<Map<String, Object?>>().map(parse).toList();
     }
 
+    final rawTitle = (json['title'] as String?)?.trim();
     return ExtractedFacts(
+      title: rawTitle != null && rawTitle.isNotEmpty ? rawTitle : null,
       amounts: parseList('amounts', AmountFact.fromJson),
       events: parseList('events', EventFact.fromJson),
       options: parseList('options', OptionFact.fromJson),

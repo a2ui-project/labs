@@ -75,6 +75,8 @@ data class ConstraintFactSchema(
  */
 @Generable
 data class ExtractedFactsSchema(
+    @Guide(description = "Short 3-6 word human-readable title summarizing this photo or note (e.g. 'Target Hardware Receipt' or 'Conference Day 2 Schedule')")
+    val title: String?,
     @Guide(description = "Extracted currency expenses or budget caps")
     val amounts: List<AmountFactSchema>,
     @Guide(description = "Extracted dated or timed schedule events")
@@ -87,6 +89,7 @@ data class ExtractedFactsSchema(
     val constraints: List<ConstraintFactSchema>,
 ) {
     fun toWireMap(): Map<String, Any?> = mapOf(
+        "title" to title?.trim()?.takeIf { it.isNotEmpty() },
         "amounts" to amounts.map {
             mapOf(
                 "label" to it.label,

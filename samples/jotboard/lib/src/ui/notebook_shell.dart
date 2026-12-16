@@ -251,7 +251,14 @@ class _NotebookShellState extends State<NotebookShell> {
           captured.kind == NoteKind.image && captured.imagePath != null
           ? await widget.noteExtractor.extractImage(captured.imagePath!)
           : await widget.noteExtractor.extractText(captured.rawText);
+      final generatedTitle = facts.title?.trim();
       final indexedNote = pendingNote.copyWith(
+        rawText:
+            captured.kind == NoteKind.image &&
+                generatedTitle != null &&
+                generatedTitle.isNotEmpty
+            ? generatedTitle
+            : null,
         extractionStatus: ExtractionStatus.indexed,
         facts: facts,
       );
@@ -489,9 +496,16 @@ class _NotebookShellState extends State<NotebookShell> {
       final facts = note.kind == NoteKind.image && note.imagePath != null
           ? await widget.noteExtractor.extractImage(note.imagePath!)
           : await widget.noteExtractor.extractText(note.rawText);
+      final generatedTitle = facts.title?.trim();
       updatedNotebook = await widget.repository.updateNote(
         notebookId,
         pending.copyWith(
+          rawText:
+              note.kind == NoteKind.image &&
+                  generatedTitle != null &&
+                  generatedTitle.isNotEmpty
+              ? generatedTitle
+              : null,
           extractionStatus: ExtractionStatus.indexed,
           facts: facts,
         ),
