@@ -38,16 +38,37 @@ Widget buildBox(BuildContext context, BlockArgs args) {
       ? BorderRadius.circular(radius)
       : null;
 
-  Widget box = Align(
-    alignment:
-        decodeName(args['alignment'], alignments) ??
-        AlignmentDirectional.topStart,
-    // Only the Box's own size (tight when fixed or filled) makes it larger
-    // than its child.
-    widthFactor: 1,
-    heightFactor: 1,
-    child: args.child('child'),
+  final double? minWidth = decodeLength(args['minWidth']);
+  final double? maxWidth = decodeLength(args['maxWidth']);
+  final double? minHeight = decodeLength(args['minHeight']);
+  final double? maxHeight = decodeLength(args['maxHeight']);
+  final int? flex = decodePositiveInt(args['flex']);
+  final Widget? child = args.child('child');
+  final AlignmentGeometry? alignment = decodeName(
+    args['alignment'],
+    alignments,
   );
+  final bool needsSizedBlock =
+      width is! Hug ||
+      height is! Hug ||
+      minWidth != null ||
+      maxWidth != null ||
+      minHeight != null ||
+      maxHeight != null;
+
+  Widget box;
+  if (child == null) {
+    box = const SizedBox.shrink();
+  } else {
+    box = Align(
+      alignment: alignment ?? AlignmentDirectional.topStart,
+      // Only the Box's own size (tight when fixed or filled) makes it larger
+      // than its child.
+      widthFactor: 1,
+      heightFactor: 1,
+      child: child,
+    );
+  }
   if (padding != EdgeInsets.zero) {
     box = Padding(padding: padding, child: box);
   }
@@ -72,41 +93,41 @@ Widget buildBox(BuildContext context, BlockArgs args) {
         ? ClipRect(child: box)
         : ClipRRect(borderRadius: corners, child: box);
   }
-  box = SizedBlock(
-    width: width,
-    height: height,
-    minWidth: decodeLength(args['minWidth']),
-    maxWidth: decodeLength(args['maxWidth']),
-    minHeight: decodeLength(args['minHeight']),
-    maxHeight: decodeLength(args['maxHeight']),
-    growing: decodePositiveInt(args['flex']) != null,
-    child: box,
-  );
+  if (needsSizedBlock) {
+    box = SizedBlock(
+      width: width,
+      height: height,
+      minWidth: minWidth,
+      maxWidth: maxWidth,
+      minHeight: minHeight,
+      maxHeight: maxHeight,
+      growing: flex != null,
+      child: box,
+    );
+  }
   if (decodeNumber(args['opacity']) case final double opacity) {
     box = Opacity(opacity: opacity.clamp(0, 1), child: box);
   }
   final EdgeInsetsGeometry? margin = decodeInsets(args['margin']);
   if (margin != null) box = Padding(padding: margin, child: box);
-  if (decodePositiveInt(args['flex']) case final int flex) {
+  if (flex != null) {
     // The clamps of a growing Box apply to its share, as in CSS.
     final double h = margin?.horizontal ?? 0;
     final double v = margin?.vertical ?? 0;
-    double clamp(String name, double extra, double otherwise) =>
-        (decodeLength(args[name]) ?? otherwise - extra) + extra;
     box = FlexItem(
       role: FlexRole.grow,
       flex: flex,
-      minWidth: clamp('minWidth', h, 0),
-      maxWidth: clamp('maxWidth', h, double.infinity),
-      minHeight: clamp('minHeight', v, 0),
-      maxHeight: clamp('maxHeight', v, double.infinity),
+      minWidth: minWidth != null ? minWidth + h : 0,
+      maxWidth: maxWidth != null ? maxWidth + h : double.infinity,
+      minHeight: minHeight != null ? minHeight + v : 0,
+      maxHeight: maxHeight != null ? maxHeight + v : double.infinity,
       child: box,
     );
-  } else if (width is! Fixed && decodeLength(args['minWidth']) != null) {
+  } else if (width is! Fixed && minWidth != null) {
     // A shrinking Box keeps its minimum width.
     box = FlexItem(
       role: FlexRole.shrink,
-      minWidth: decodeLength(args['minWidth'])! + (margin?.horizontal ?? 0),
+      minWidth: minWidth + (margin?.horizontal ?? 0),
       child: box,
     );
   } else {
