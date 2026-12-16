@@ -173,7 +173,7 @@ import 'model.dart';
 DynamicMap parseDataFile(String file, {CraftLimits? limits}) {
   final CraftLimits checked = limits ?? CraftLimits.defaults;
   _checkSourceSize(file, checked);
-  final parser = _Parser(_tokenize(file), null, checked);
+  final parser = _Parser(_Tokenizer(file), null, checked);
   return parser.readDataFile();
 }
 
@@ -642,7 +642,7 @@ RemoteWidgetLibrary parseLibraryFile(
   final CraftLimits checked = limits ?? CraftLimits.defaults;
   _checkSourceSize(file, checked);
   final parser = _Parser(
-    _tokenize(file),
+    _Tokenizer(file),
     sourceIdentifier,
     checked,
     lineStarts: sourceIdentifier == null ? null : _lineStarts(file),
@@ -653,9 +653,10 @@ RemoteWidgetLibrary parseLibraryFile(
 /// Rejects [file] when its UTF-8 form is longer than `maxSourceBytes`, at the
 /// line and column of the first character that does not fit.
 void _checkSourceSize(String file, CraftLimits limits) {
-  // A UTF-16 code unit never takes less than one byte in UTF-8.
-  if (file.length <= limits.maxSourceBytes &&
-      utf8Length(file) <= limits.maxSourceBytes) {
+  // Every UTF-16 code unit encodes to 1..3 UTF-8 bytes.
+  if (file.length <= limits.maxSourceBytes ~/ 3 ||
+      (file.length <= limits.maxSourceBytes &&
+          utf8Length(file) <= limits.maxSourceBytes)) {
     return;
   }
   var bytes = 0;
@@ -695,12 +696,21 @@ void _checkSourceSize(String file, CraftLimits limits) {
 /// characters (Unicode code points) that the tokenizer reads; CR LF, CR and LF
 /// each end a line.
 List<int> _lineStarts(String file) {
-  final List<int> characters = file.runes.toList();
   final List<int> starts = <int>[0];
-  for (int i = 0; i < characters.length; i += 1) {
-    final int c = characters[i];
-    if (c == 0x0A || (c == 0x0D && characters.elementAtOrNull(i + 1) != 0x0A)) {
-      starts.add(i + 1);
+  final int len = file.length;
+  int runeIndex = 0;
+  for (int pos = 0; pos < len; pos += 1) {
+    final int c = file.codeUnitAt(pos);
+    if (c >= 0xD800 && c <= 0xDBFF && pos + 1 < len) {
+      final int low = file.codeUnitAt(pos + 1);
+      if (low >= 0xDC00 && low <= 0xDFFF) {
+        pos += 1;
+      }
+    }
+    runeIndex += 1;
+    if (c == 0x0A ||
+        (c == 0x0D && (pos + 1 >= len || file.codeUnitAt(pos + 1) != 0x0A))) {
+      starts.add(runeIndex);
     }
   }
   return starts;
@@ -941,1651 +951,1806 @@ String _describeRune(int current) {
   return 'U+${current.toRadixString(16).toUpperCase().padLeft(4, "0")}';
 }
 
-Iterable<_Token> _tokenize(String file) sync* {
-  final List<int> characters = file.runes.toList();
-  var start = 0;
-  var index = 0;
-  var line = 1;
-  var column = 1;
-  var lineStart = true;
-  final buffer = <int>[];
-  final buffer2 = <int>[];
+/// Pull-based tokenizer that scans UTF-16 code units directly (combining
+/// surrogate pairs into Unicode code points) without allocating a full rune
+/// list or a `sync*` generator state machine.
+class _Tokenizer implements Iterator<_Token> {
+  _Tokenizer(this._file) : _length = _file.length;
+
+  final String _file;
+  final int _length;
+  int _pos = 0;
+  int _prevChar = -1;
+  int start = 0;
+  int index = 0;
+  int line = 1;
+  int column = 1;
+  bool lineStart = true;
+  final List<int> buffer = <int>[];
+  final List<int> buffer2 = <int>[];
   _TokenizerMode mode = _TokenizerMode.main;
-  while (true) {
-    final int current;
-    if (index >= characters.length) {
-      current = -1;
+
+  late _Token _current;
+  _Token? _queued;
+  bool _hasCurrent = false;
+  bool _done = false;
+
+  @override
+  _Token get current => _current;
+
+  void _emit(_Token token) {
+    if (!_hasCurrent) {
+      _current = token;
+      _hasCurrent = true;
     } else {
-      current = characters[index];
-      if (current == 0x0D ||
-          (current == 0x0A && (index == 0 || characters[index - 1] != 0x0D))) {
-        // CR LF is one line break; its LF does not start another line.
-        line += 1;
-        column = 1;
-        lineStart = true;
-      } else if (current != 0x0A) {
-        // A line break, and the line's first character after it, are at
-        // column 1 (where RFW reports a line break at column 0).
-        if (lineStart) {
-          lineStart = false;
-        } else {
-          column += 1;
+      _queued = token;
+    }
+  }
+
+  @override
+  bool moveNext() {
+    if (_queued case final _Token queued) {
+      _current = queued;
+      _queued = null;
+      return true;
+    }
+    if (_done) return false;
+    _hasCurrent = false;
+    while (true) {
+      final int current;
+      if (_pos >= _length) {
+        current = -1;
+      } else {
+        int unit = _file.codeUnitAt(_pos++);
+        if (unit >= 0xD800 && unit <= 0xDBFF && _pos < _length) {
+          final int low = _file.codeUnitAt(_pos);
+          if (low >= 0xDC00 && low <= 0xDFFF) {
+            _pos += 1;
+            unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+          }
         }
+        current = unit;
+        if (current == 0x0D ||
+            (current == 0x0A && (index == 0 || _prevChar != 0x0D))) {
+          // CR LF is one line break; its LF does not start another line.
+          line += 1;
+          column = 1;
+          lineStart = true;
+        } else if (current != 0x0A) {
+          // A line break, and the line's first character after it, are at
+          // column 1 (where RFW reports a line break at column 0).
+          if (lineStart) {
+            lineStart = false;
+          } else {
+            column += 1;
+          }
+        }
+        _prevChar = current;
+      }
+      index += 1;
+      switch (mode) {
+        case _TokenizerMode.main:
+          switch (current) {
+            case -1:
+              _emit(_EofToken(line, column, start, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              start = index;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x3E: // U+003E GREATHER THAN SIGN character (>)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(_SymbolToken(current, line, column, start, index));
+              start = index;
+            case 0x22: // U+0022 QUOTATION MARK character (")
+              assert(buffer.isEmpty);
+              mode = _TokenizerMode.doubleQuote;
+            case 0x27: // U+0027 APOSTROPHE character (')
+              assert(buffer.isEmpty);
+              mode = _TokenizerMode.quote;
+            case 0x2D: // U+002D HYPHEN-MINUS character (-)
+              assert(buffer.isEmpty);
+              mode = _TokenizerMode.minus;
+              buffer.add(current);
+            case 0x2E: // U+002E FULL STOP character (.)
+              mode = _TokenizerMode.dot1;
+            case 0x2F: // U+002F SOLIDUS character (/)
+              mode = _TokenizerMode.slash;
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+              assert(buffer.isEmpty);
+              mode = _TokenizerMode.zero;
+              buffer.add(current);
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              assert(buffer.isEmpty);
+              mode = _TokenizerMode.integer;
+              buffer.add(current);
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x47: // U+0047 LATIN CAPITAL LETTER G character
+            case 0x48: // U+0048 LATIN CAPITAL LETTER H character
+            case 0x49: // U+0049 LATIN CAPITAL LETTER I character
+            case 0x4A: // U+004A LATIN CAPITAL LETTER J character
+            case 0x4B: // U+004B LATIN CAPITAL LETTER K character
+            case 0x4C: // U+004C LATIN CAPITAL LETTER L character
+            case 0x4D: // U+004D LATIN CAPITAL LETTER M character
+            case 0x4E: // U+004E LATIN CAPITAL LETTER N character
+            case 0x4F: // U+004F LATIN CAPITAL LETTER O character
+            case 0x50: // U+0050 LATIN CAPITAL LETTER P character
+            case 0x51: // U+0051 LATIN CAPITAL LETTER Q character
+            case 0x52: // U+0052 LATIN CAPITAL LETTER R character
+            case 0x53: // U+0053 LATIN CAPITAL LETTER S character
+            case 0x54: // U+0054 LATIN CAPITAL LETTER T character
+            case 0x55: // U+0055 LATIN CAPITAL LETTER U character
+            case 0x56: // U+0056 LATIN CAPITAL LETTER V character
+            case 0x57: // U+0057 LATIN CAPITAL LETTER W character
+            case 0x58: // U+0058 LATIN CAPITAL LETTER X character
+            case 0x59: // U+0059 LATIN CAPITAL LETTER Y character
+            case 0x5A: // U+005A LATIN CAPITAL LETTER Z character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+            case 0x67: // U+0067 LATIN SMALL LETTER G character
+            case 0x68: // U+0068 LATIN SMALL LETTER H character
+            case 0x69: // U+0069 LATIN SMALL LETTER I character
+            case 0x6A: // U+006A LATIN SMALL LETTER J character
+            case 0x6B: // U+006B LATIN SMALL LETTER K character
+            case 0x6C: // U+006C LATIN SMALL LETTER L character
+            case 0x6D: // U+006D LATIN SMALL LETTER M character
+            case 0x6E: // U+006E LATIN SMALL LETTER N character
+            case 0x6F: // U+006F LATIN SMALL LETTER O character
+            case 0x70: // U+0070 LATIN SMALL LETTER P character
+            case 0x71: // U+0071 LATIN SMALL LETTER Q character
+            case 0x72: // U+0072 LATIN SMALL LETTER R character
+            case 0x73: // U+0073 LATIN SMALL LETTER S character
+            case 0x74: // U+0074 LATIN SMALL LETTER T character
+            case 0x75: // U+0075 LATIN SMALL LETTER U character
+            case 0x76: // U+0076 LATIN SMALL LETTER V character
+            case 0x77: // U+0077 LATIN SMALL LETTER W character
+            case 0x78: // U+0078 LATIN SMALL LETTER X character
+            case 0x79: // U+0079 LATIN SMALL LETTER Y character
+            case 0x7A: // U+007A LATIN SMALL LETTER Z character
+            case 0x5F: // U+005F LOW LINE character (_)
+              assert(buffer.isEmpty);
+              mode = _TokenizerMode.identifier;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)}',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.minus: // "-"
+          assert(buffer.length == 1 && buffer[0] == 0x2D);
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file after minus sign',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              mode = _TokenizerMode.minusInteger;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after minus sign (expected digit)',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.zero: // "0"
+          assert(buffer.length == 1 && buffer[0] == 0x30);
+          switch (current) {
+            case -1:
+              _emit(_IntegerToken(0, line, column, start, index - 1));
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(_IntegerToken(0, line, column, start, index - 1));
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(_IntegerToken(0, line, column, start, index - 1));
+              buffer.clear();
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x2E: // U+002E FULL STOP character (.)
+              mode = _TokenizerMode.numericDot;
+              buffer.add(current);
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              mode = _TokenizerMode.integer;
+              buffer.add(current);
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+              mode = _TokenizerMode.e;
+              buffer.add(current);
+            case 0x58: // U+0058 LATIN CAPITAL LETTER X character
+            case 0x78: // U+0078 LATIN SMALL LETTER X character
+              mode = _TokenizerMode.x;
+              buffer.clear();
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after zero',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.minusInteger: // "-0"
+          switch (current) {
+            case -1:
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x2E: // U+002E FULL STOP character (.)
+              mode = _TokenizerMode.numericDot;
+              buffer.add(current);
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              mode = _TokenizerMode.integer;
+              buffer.add(current);
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+              mode = _TokenizerMode.e;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after negative zero',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.integer: // "00", "1", "-00"
+          switch (current) {
+            case -1:
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x2E: // U+002E FULL STOP character (.)
+              mode = _TokenizerMode.numericDot;
+              buffer.add(current);
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              buffer.add(current);
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+              mode = _TokenizerMode.e;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)}',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.integerOnly:
+          switch (current) {
+            case -1:
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x2E: // U+002E FULL STOP character (.)
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 10),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.dot1;
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              buffer.add(
+                current,
+              ); // https://github.com/dart-lang/sdk/issues/53349
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in integer',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.numericDot: // "0.", "-0.", "00.", "1.", "-00."
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file after decimal point',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              mode = _TokenizerMode.fraction;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in fraction component',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.fraction: // "0.0", "-0.0", "00.0", "1.0", "-00.0"
+          switch (current) {
+            case -1:
+              _emit(
+                _DoubleToken(
+                  double.parse(String.fromCharCodes(buffer)),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(
+                _DoubleToken(
+                  double.parse(String.fromCharCodes(buffer)),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(
+                _DoubleToken(
+                  double.parse(String.fromCharCodes(buffer)),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              buffer.add(current);
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+              mode = _TokenizerMode.e;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in fraction component',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode
+            .e: // "0e", "-0e", "00e", "1e", "-00e", "0.0e", "-0.0e", "00.0e", "1.0e", "-00.0e"
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file after exponent separator',
+                line,
+                column,
+              );
+            case 0x2D: // U+002D HYPHEN-MINUS character (-)
+              mode = _TokenizerMode.negativeExponent;
+              buffer.add(current);
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              mode = _TokenizerMode.exponent;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after exponent separator',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode
+            .negativeExponent: // "0e-", "-0e-", "00e-", "1e-", "-00e-", "0.0e-", "-0.0e-", "00.0e-", "1.0e-", "-00.0e-"
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file after exponent separator and minus sign',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              mode = _TokenizerMode.exponent;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in exponent',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode
+            .exponent: // "0e0", "-0e0", "00e0", "1e0", "-00e0", "0.0e0", "-0.0e0", "00.0e0", "1.0e0", "-00.0e0", "0e-0", "-0e-0", "00e-0", "1e-0", "-00e-0", "0.0e-0", "-0.0e-0", "00.0e-0", "1.0e-0", "-00.0e-0"
+          switch (current) {
+            case -1:
+              _emit(
+                _DoubleToken(
+                  double.parse(String.fromCharCodes(buffer)),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(
+                _DoubleToken(
+                  double.parse(String.fromCharCodes(buffer)),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(
+                _DoubleToken(
+                  double.parse(String.fromCharCodes(buffer)),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in exponent',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.x: // "0x", "0X"
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file after 0x prefix',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              mode = _TokenizerMode.hex;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after 0x prefix',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.hex:
+          switch (current) {
+            case -1:
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 16),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 16),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(
+                _IntegerToken(
+                  int.parse(String.fromCharCodes(buffer), radix: 16),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in hex literal',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.dot1: // "."
+          switch (current) {
+            case -1:
+              _emit(_SymbolToken(0x2E, line, column, start, index - 1));
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(_SymbolToken(0x2E, line, column, start, index - 1));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x22: // U+0022 QUOTATION MARK character (")
+              _emit(_SymbolToken(0x2E, line, column, start, index));
+              assert(buffer.isEmpty);
+              start = index;
+              mode = _TokenizerMode.doubleQuote;
+            case 0x27: // U+0027 APOSTROPHE character (')
+              _emit(_SymbolToken(0x2E, line, column, start, index));
+              assert(buffer.isEmpty);
+              start = index;
+              mode = _TokenizerMode.quote;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(_SymbolToken(0x2E, line, column, start, index - 1));
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x2E: // U+002E FULL STOP character (.)
+              mode = _TokenizerMode.dot2;
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+              _emit(_SymbolToken(0x2E, line, column, start, index - 1));
+              assert(buffer.isEmpty);
+              start = index - 1;
+              mode = _TokenizerMode.integerOnly;
+              buffer.add(current);
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x47: // U+0047 LATIN CAPITAL LETTER G character
+            case 0x48: // U+0048 LATIN CAPITAL LETTER H character
+            case 0x49: // U+0049 LATIN CAPITAL LETTER I character
+            case 0x4A: // U+004A LATIN CAPITAL LETTER J character
+            case 0x4B: // U+004B LATIN CAPITAL LETTER K character
+            case 0x4C: // U+004C LATIN CAPITAL LETTER L character
+            case 0x4D: // U+004D LATIN CAPITAL LETTER M character
+            case 0x4E: // U+004E LATIN CAPITAL LETTER N character
+            case 0x4F: // U+004F LATIN CAPITAL LETTER O character
+            case 0x50: // U+0050 LATIN CAPITAL LETTER P character
+            case 0x51: // U+0051 LATIN CAPITAL LETTER Q character
+            case 0x52: // U+0052 LATIN CAPITAL LETTER R character
+            case 0x53: // U+0053 LATIN CAPITAL LETTER S character
+            case 0x54: // U+0054 LATIN CAPITAL LETTER T character
+            case 0x55: // U+0055 LATIN CAPITAL LETTER U character
+            case 0x56: // U+0056 LATIN CAPITAL LETTER V character
+            case 0x57: // U+0057 LATIN CAPITAL LETTER W character
+            case 0x58: // U+0058 LATIN CAPITAL LETTER X character
+            case 0x59: // U+0059 LATIN CAPITAL LETTER Y character
+            case 0x5A: // U+005A LATIN CAPITAL LETTER Z character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+            case 0x67: // U+0067 LATIN SMALL LETTER G character
+            case 0x68: // U+0068 LATIN SMALL LETTER H character
+            case 0x69: // U+0069 LATIN SMALL LETTER I character
+            case 0x6A: // U+006A LATIN SMALL LETTER J character
+            case 0x6B: // U+006B LATIN SMALL LETTER K character
+            case 0x6C: // U+006C LATIN SMALL LETTER L character
+            case 0x6D: // U+006D LATIN SMALL LETTER M character
+            case 0x6E: // U+006E LATIN SMALL LETTER N character
+            case 0x6F: // U+006F LATIN SMALL LETTER O character
+            case 0x70: // U+0070 LATIN SMALL LETTER P character
+            case 0x71: // U+0071 LATIN SMALL LETTER Q character
+            case 0x72: // U+0072 LATIN SMALL LETTER R character
+            case 0x73: // U+0073 LATIN SMALL LETTER S character
+            case 0x74: // U+0074 LATIN SMALL LETTER T character
+            case 0x75: // U+0075 LATIN SMALL LETTER U character
+            case 0x76: // U+0076 LATIN SMALL LETTER V character
+            case 0x77: // U+0077 LATIN SMALL LETTER W character
+            case 0x78: // U+0078 LATIN SMALL LETTER X character
+            case 0x79: // U+0079 LATIN SMALL LETTER Y character
+            case 0x7A: // U+007A LATIN SMALL LETTER Z character
+            case 0x5F: // U+005F LOW LINE character (_)
+              _emit(_SymbolToken(0x2E, line, column, start, index - 1));
+              assert(buffer.isEmpty);
+              start = index - 1;
+              mode = _TokenizerMode.identifier;
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after period',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.dot2: // ".."
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside "..." symbol',
+                line,
+                column,
+              );
+            case 0x2E: // U+002E FULL STOP character (.)
+              _emit(
+                _SymbolToken(
+                  _SymbolToken.tripleDot,
+                  line,
+                  column,
+                  start,
+                  index,
+                ),
+              );
+              start = index;
+              mode = _TokenizerMode.main;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} inside "..." symbol',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.identifier:
+          switch (current) {
+            case -1:
+              _emit(
+                _IdentifierToken(
+                  String.fromCharCodes(buffer),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              _emit(_EofToken(line, column, index - 1, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              _emit(
+                _IdentifierToken(
+                  String.fromCharCodes(buffer),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(
+                _IdentifierToken(
+                  String.fromCharCodes(buffer),
+                  line,
+                  column,
+                  start,
+                  index - 1,
+                ),
+              );
+              buffer.clear();
+              _emit(_SymbolToken(current, line, column, index - 1, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x2E: // U+002E FULL STOP character (.)
+              _emit(
+                _IdentifierToken(
+                  String.fromCharCodes(buffer),
+                  line,
+                  column,
+                  start,
+                  index,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.dot1;
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x47: // U+0047 LATIN CAPITAL LETTER G character
+            case 0x48: // U+0048 LATIN CAPITAL LETTER H character
+            case 0x49: // U+0049 LATIN CAPITAL LETTER I character
+            case 0x4A: // U+004A LATIN CAPITAL LETTER J character
+            case 0x4B: // U+004B LATIN CAPITAL LETTER K character
+            case 0x4C: // U+004C LATIN CAPITAL LETTER L character
+            case 0x4D: // U+004D LATIN CAPITAL LETTER M character
+            case 0x4E: // U+004E LATIN CAPITAL LETTER N character
+            case 0x4F: // U+004F LATIN CAPITAL LETTER O character
+            case 0x50: // U+0050 LATIN CAPITAL LETTER P character
+            case 0x51: // U+0051 LATIN CAPITAL LETTER Q character
+            case 0x52: // U+0052 LATIN CAPITAL LETTER R character
+            case 0x53: // U+0053 LATIN CAPITAL LETTER S character
+            case 0x54: // U+0054 LATIN CAPITAL LETTER T character
+            case 0x55: // U+0055 LATIN CAPITAL LETTER U character
+            case 0x56: // U+0056 LATIN CAPITAL LETTER V character
+            case 0x57: // U+0057 LATIN CAPITAL LETTER W character
+            case 0x58: // U+0058 LATIN CAPITAL LETTER X character
+            case 0x59: // U+0059 LATIN CAPITAL LETTER Y character
+            case 0x5A: // U+005A LATIN CAPITAL LETTER Z character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+            case 0x67: // U+0067 LATIN SMALL LETTER G character
+            case 0x68: // U+0068 LATIN SMALL LETTER H character
+            case 0x69: // U+0069 LATIN SMALL LETTER I character
+            case 0x6A: // U+006A LATIN SMALL LETTER J character
+            case 0x6B: // U+006B LATIN SMALL LETTER K character
+            case 0x6C: // U+006C LATIN SMALL LETTER L character
+            case 0x6D: // U+006D LATIN SMALL LETTER M character
+            case 0x6E: // U+006E LATIN SMALL LETTER N character
+            case 0x6F: // U+006F LATIN SMALL LETTER O character
+            case 0x70: // U+0070 LATIN SMALL LETTER P character
+            case 0x71: // U+0071 LATIN SMALL LETTER Q character
+            case 0x72: // U+0072 LATIN SMALL LETTER R character
+            case 0x73: // U+0073 LATIN SMALL LETTER S character
+            case 0x74: // U+0074 LATIN SMALL LETTER T character
+            case 0x75: // U+0075 LATIN SMALL LETTER U character
+            case 0x76: // U+0076 LATIN SMALL LETTER V character
+            case 0x77: // U+0077 LATIN SMALL LETTER W character
+            case 0x78: // U+0078 LATIN SMALL LETTER X character
+            case 0x79: // U+0079 LATIN SMALL LETTER Y character
+            case 0x7A: // U+007A LATIN SMALL LETTER Z character
+            case 0x5F: // U+005F LOW LINE character (_)
+              buffer.add(current);
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} inside identifier',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.quote:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside string',
+                line,
+                column,
+              );
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+              throw ParserException(
+                'Unexpected end of line inside string',
+                line,
+                column,
+              );
+            case 0x27: // U+0027 APOSTROPHE character (')
+              _emit(
+                _StringToken(
+                  String.fromCharCodes(buffer),
+                  line,
+                  column,
+                  start,
+                  index,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.endQuote;
+            case 0x5C: // U+005C REVERSE SOLIDUS character (\)
+              mode = _TokenizerMode.quoteEscape;
+            default:
+              buffer.add(current);
+          }
+
+        case _TokenizerMode.quoteEscape:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside string',
+                line,
+                column,
+              );
+            case 0x22: // U+0022 QUOTATION MARK character (")
+            case 0x27: // U+0027 APOSTROPHE character (')
+            case 0x5C: // U+005C REVERSE SOLIDUS character (\)
+            case 0x2F: // U+002F SOLIDUS character (/)
+              buffer.add(current);
+              mode = _TokenizerMode.quote;
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+              buffer.add(0x08);
+              mode = _TokenizerMode.quote;
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer.add(0x0C);
+              mode = _TokenizerMode.quote;
+            case 0x6E: // U+006E LATIN SMALL LETTER N character
+              buffer.add(0x0A);
+              mode = _TokenizerMode.quote;
+            case 0x72: // U+0072 LATIN SMALL LETTER R character
+              buffer.add(0x0D);
+              mode = _TokenizerMode.quote;
+            case 0x74: // U+0074 LATIN SMALL LETTER T character
+              buffer.add(0x09);
+              mode = _TokenizerMode.quote;
+            case 0x75: // U+0075 LATIN SMALL LETTER U character
+              assert(buffer2.isEmpty);
+              mode = _TokenizerMode.quoteEscapeUnicode1;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after backslash in string',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.quoteEscapeUnicode1:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside Unicode escape',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer2.add(current);
+              mode = _TokenizerMode.quoteEscapeUnicode2;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in Unicode escape',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.quoteEscapeUnicode2:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside Unicode escape',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer2.add(current);
+              mode = _TokenizerMode.quoteEscapeUnicode3;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in Unicode escape',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.quoteEscapeUnicode3:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside Unicode escape',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer2.add(current);
+              mode = _TokenizerMode.quoteEscapeUnicode4;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in Unicode escape',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.quoteEscapeUnicode4:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside Unicode escape',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer2.add(current);
+              buffer.add(int.parse(String.fromCharCodes(buffer2), radix: 16));
+              buffer2.clear();
+              mode = _TokenizerMode.quote;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in Unicode escape',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.doubleQuote:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside string',
+                line,
+                column,
+              );
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+              throw ParserException(
+                'Unexpected end of line inside string',
+                line,
+                column,
+              );
+            case 0x22: // U+0022 QUOTATION MARK character (")
+              _emit(
+                _StringToken(
+                  String.fromCharCodes(buffer),
+                  line,
+                  column,
+                  start,
+                  index,
+                ),
+              );
+              buffer.clear();
+              start = index;
+              mode = _TokenizerMode.endQuote;
+            case 0x5C: // U+005C REVERSE SOLIDUS character (\)
+              mode = _TokenizerMode.doubleQuoteEscape;
+            default:
+              buffer.add(current);
+          }
+
+        case _TokenizerMode.doubleQuoteEscape:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside string',
+                line,
+                column,
+              );
+            case 0x22: // U+0022 QUOTATION MARK character (")
+            case 0x27: // U+0027 APOSTROPHE character (')
+            case 0x5C: // U+005C REVERSE SOLIDUS character (\)
+            case 0x2F: // U+002F SOLIDUS character (/)
+              buffer.add(current);
+              mode = _TokenizerMode.doubleQuote;
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+              buffer.add(0x08);
+              mode = _TokenizerMode.doubleQuote;
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer.add(0x0C);
+              mode = _TokenizerMode.doubleQuote;
+            case 0x6E: // U+006E LATIN SMALL LETTER N character
+              buffer.add(0x0A);
+              mode = _TokenizerMode.doubleQuote;
+            case 0x72: // U+0072 LATIN SMALL LETTER R character
+              buffer.add(0x0D);
+              mode = _TokenizerMode.doubleQuote;
+            case 0x74: // U+0074 LATIN SMALL LETTER T character
+              buffer.add(0x09);
+              mode = _TokenizerMode.doubleQuote;
+            case 0x75: // U+0075 LATIN SMALL LETTER U character
+              assert(buffer2.isEmpty);
+              mode = _TokenizerMode.doubleQuoteEscapeUnicode1;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after backslash in string',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.doubleQuoteEscapeUnicode1:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside Unicode escape',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer2.add(current);
+              mode = _TokenizerMode.doubleQuoteEscapeUnicode2;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in Unicode escape',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.doubleQuoteEscapeUnicode2:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside Unicode escape',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer2.add(current);
+              mode = _TokenizerMode.doubleQuoteEscapeUnicode3;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in Unicode escape',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.doubleQuoteEscapeUnicode3:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside Unicode escape',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer2.add(current);
+              mode = _TokenizerMode.doubleQuoteEscapeUnicode4;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in Unicode escape',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.doubleQuoteEscapeUnicode4:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside Unicode escape',
+                line,
+                column,
+              );
+            case 0x30: // U+0030 DIGIT ZERO character (0)
+            case 0x31: // U+0031 DIGIT ONE character (1)
+            case 0x32: // U+0032 DIGIT TWO character (2)
+            case 0x33: // U+0033 DIGIT THREE character (3)
+            case 0x34: // U+0034 DIGIT FOUR character (4)
+            case 0x35: // U+0035 DIGIT FIVE character (5)
+            case 0x36: // U+0036 DIGIT SIX character (6)
+            case 0x37: // U+0037 DIGIT SEVEN character (7)
+            case 0x38: // U+0038 DIGIT EIGHT character (8)
+            case 0x39: // U+0039 DIGIT NINE character (9)
+            case 0x41: // U+0041 LATIN CAPITAL LETTER A character
+            case 0x42: // U+0042 LATIN CAPITAL LETTER B character
+            case 0x43: // U+0043 LATIN CAPITAL LETTER C character
+            case 0x44: // U+0044 LATIN CAPITAL LETTER D character
+            case 0x45: // U+0045 LATIN CAPITAL LETTER E character
+            case 0x46: // U+0046 LATIN CAPITAL LETTER F character
+            case 0x61: // U+0061 LATIN SMALL LETTER A character
+            case 0x62: // U+0062 LATIN SMALL LETTER B character
+            case 0x63: // U+0063 LATIN SMALL LETTER C character
+            case 0x64: // U+0064 LATIN SMALL LETTER D character
+            case 0x65: // U+0065 LATIN SMALL LETTER E character
+            case 0x66: // U+0066 LATIN SMALL LETTER F character
+              buffer2.add(current);
+              buffer.add(int.parse(String.fromCharCodes(buffer2), radix: 16));
+              buffer2.clear();
+              mode = _TokenizerMode.doubleQuote;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} in Unicode escape',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.endQuote:
+          switch (current) {
+            case -1:
+              _emit(_EofToken(line, column, start, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+            case 0x20: // U+0020 SPACE character
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x28: // U+0028 LEFT PARENTHESIS character (()
+            case 0x29: // U+0029 RIGHT PARENTHESIS character ())
+            case 0x2C: // U+002C COMMA character (,)
+            case 0x3A: // U+003A COLON character (:)
+            case 0x3B: // U+003B SEMICOLON character (;)
+            case 0x3D: // U+003D EQUALS SIGN character (=)
+            case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
+            case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
+            case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
+            case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
+              _emit(_SymbolToken(current, line, column, start, index));
+              start = index;
+              mode = _TokenizerMode.main;
+            case 0x2E: // U+002E FULL STOP character (.)
+              mode = _TokenizerMode.dot1;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} after end quote',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.slash:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file inside comment delimiter',
+                line,
+                column,
+              );
+            case 0x2A: // U+002A ASTERISK character (*)
+              mode = _TokenizerMode.blockComment;
+            case 0x2F: // U+002F SOLIDUS character (/)
+              mode = _TokenizerMode.comment;
+            default:
+              throw ParserException(
+                'Unexpected character ${_describeRune(current)} inside comment delimiter',
+                line,
+                column,
+              );
+          }
+
+        case _TokenizerMode.comment:
+          switch (current) {
+            case -1:
+              _emit(_EofToken(line, column, start, index));
+              _done = true;
+              return _hasCurrent;
+            case 0x0A: // U+000A LINE FEED (LF)
+            case 0x0D: // U+000D CARRIAGE RETURN (CR)
+              start = index;
+              mode = _TokenizerMode.main;
+            default:
+              // ignored, comment
+              break;
+          }
+
+        case _TokenizerMode.blockComment:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file in block comment',
+                line,
+                column,
+              );
+            case 0x2A: // U+002A ASTERISK character (*)
+              mode = _TokenizerMode.blockCommentEnd;
+            default:
+              // ignored, comment
+              break;
+          }
+
+        case _TokenizerMode.blockCommentEnd:
+          switch (current) {
+            case -1:
+              throw ParserException(
+                'Unexpected end of file in block comment',
+                line,
+                column,
+              );
+            case 0x2F: // U+002F SOLIDUS character (/)
+              start = index;
+              mode = _TokenizerMode.main;
+            default:
+              // ignored, comment
+              mode = _TokenizerMode.blockComment;
+          }
+      }
+      if (_hasCurrent) return true;
+    }
+  }
+}
+
+/// Pull-based iterator that merges two adjacent `:` tokens into one `::` token.
+class _QualifierMerger implements Iterator<_Token> {
+  _QualifierMerger(this._source);
+
+  final Iterator<_Token> _source;
+  late _Token _current;
+  _Token? _buffered;
+
+  @override
+  _Token get current => _current;
+
+  @override
+  bool moveNext() {
+    final _Token first;
+    if (_buffered case final _Token buffered) {
+      first = buffered;
+      _buffered = null;
+    } else if (_source.moveNext()) {
+      first = _source.current;
+    } else {
+      return false;
+    }
+    if (first is _SymbolToken && first.symbol == _SymbolToken.colon) {
+      if (_source.moveNext()) {
+        final _Token next = _source.current;
+        if (next is _SymbolToken &&
+            next.symbol == _SymbolToken.colon &&
+            next.start == first.end) {
+          _current = _SymbolToken(
+            _SymbolToken.doubleColon,
+            first.line,
+            first.column,
+            first.start,
+            next.end,
+          );
+          return true;
+        }
+        _buffered = next;
       }
     }
-    index += 1;
-    switch (mode) {
-      case _TokenizerMode.main:
-        switch (current) {
-          case -1:
-            yield _EofToken(line, column, start, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            start = index;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x3E: // U+003E GREATHER THAN SIGN character (>)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _SymbolToken(current, line, column, start, index);
-            start = index;
-          case 0x22: // U+0022 QUOTATION MARK character (")
-            assert(buffer.isEmpty);
-            mode = _TokenizerMode.doubleQuote;
-          case 0x27: // U+0027 APOSTROPHE character (')
-            assert(buffer.isEmpty);
-            mode = _TokenizerMode.quote;
-          case 0x2D: // U+002D HYPHEN-MINUS character (-)
-            assert(buffer.isEmpty);
-            mode = _TokenizerMode.minus;
-            buffer.add(current);
-          case 0x2E: // U+002E FULL STOP character (.)
-            mode = _TokenizerMode.dot1;
-          case 0x2F: // U+002F SOLIDUS character (/)
-            mode = _TokenizerMode.slash;
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-            assert(buffer.isEmpty);
-            mode = _TokenizerMode.zero;
-            buffer.add(current);
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            assert(buffer.isEmpty);
-            mode = _TokenizerMode.integer;
-            buffer.add(current);
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x47: // U+0047 LATIN CAPITAL LETTER G character
-          case 0x48: // U+0048 LATIN CAPITAL LETTER H character
-          case 0x49: // U+0049 LATIN CAPITAL LETTER I character
-          case 0x4A: // U+004A LATIN CAPITAL LETTER J character
-          case 0x4B: // U+004B LATIN CAPITAL LETTER K character
-          case 0x4C: // U+004C LATIN CAPITAL LETTER L character
-          case 0x4D: // U+004D LATIN CAPITAL LETTER M character
-          case 0x4E: // U+004E LATIN CAPITAL LETTER N character
-          case 0x4F: // U+004F LATIN CAPITAL LETTER O character
-          case 0x50: // U+0050 LATIN CAPITAL LETTER P character
-          case 0x51: // U+0051 LATIN CAPITAL LETTER Q character
-          case 0x52: // U+0052 LATIN CAPITAL LETTER R character
-          case 0x53: // U+0053 LATIN CAPITAL LETTER S character
-          case 0x54: // U+0054 LATIN CAPITAL LETTER T character
-          case 0x55: // U+0055 LATIN CAPITAL LETTER U character
-          case 0x56: // U+0056 LATIN CAPITAL LETTER V character
-          case 0x57: // U+0057 LATIN CAPITAL LETTER W character
-          case 0x58: // U+0058 LATIN CAPITAL LETTER X character
-          case 0x59: // U+0059 LATIN CAPITAL LETTER Y character
-          case 0x5A: // U+005A LATIN CAPITAL LETTER Z character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-          case 0x67: // U+0067 LATIN SMALL LETTER G character
-          case 0x68: // U+0068 LATIN SMALL LETTER H character
-          case 0x69: // U+0069 LATIN SMALL LETTER I character
-          case 0x6A: // U+006A LATIN SMALL LETTER J character
-          case 0x6B: // U+006B LATIN SMALL LETTER K character
-          case 0x6C: // U+006C LATIN SMALL LETTER L character
-          case 0x6D: // U+006D LATIN SMALL LETTER M character
-          case 0x6E: // U+006E LATIN SMALL LETTER N character
-          case 0x6F: // U+006F LATIN SMALL LETTER O character
-          case 0x70: // U+0070 LATIN SMALL LETTER P character
-          case 0x71: // U+0071 LATIN SMALL LETTER Q character
-          case 0x72: // U+0072 LATIN SMALL LETTER R character
-          case 0x73: // U+0073 LATIN SMALL LETTER S character
-          case 0x74: // U+0074 LATIN SMALL LETTER T character
-          case 0x75: // U+0075 LATIN SMALL LETTER U character
-          case 0x76: // U+0076 LATIN SMALL LETTER V character
-          case 0x77: // U+0077 LATIN SMALL LETTER W character
-          case 0x78: // U+0078 LATIN SMALL LETTER X character
-          case 0x79: // U+0079 LATIN SMALL LETTER Y character
-          case 0x7A: // U+007A LATIN SMALL LETTER Z character
-          case 0x5F: // U+005F LOW LINE character (_)
-            assert(buffer.isEmpty);
-            mode = _TokenizerMode.identifier;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)}',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.minus: // "-"
-        assert(buffer.length == 1 && buffer[0] == 0x2D);
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file after minus sign',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            mode = _TokenizerMode.minusInteger;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after minus sign (expected digit)',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.zero: // "0"
-        assert(buffer.length == 1 && buffer[0] == 0x30);
-        switch (current) {
-          case -1:
-            yield _IntegerToken(0, line, column, start, index - 1);
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(0, line, column, start, index - 1);
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(0, line, column, start, index - 1);
-            buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x2E: // U+002E FULL STOP character (.)
-            mode = _TokenizerMode.numericDot;
-            buffer.add(current);
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            mode = _TokenizerMode.integer;
-            buffer.add(current);
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-            mode = _TokenizerMode.e;
-            buffer.add(current);
-          case 0x58: // U+0058 LATIN CAPITAL LETTER X character
-          case 0x78: // U+0078 LATIN SMALL LETTER X character
-            mode = _TokenizerMode.x;
-            buffer.clear();
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after zero',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.minusInteger: // "-0"
-        switch (current) {
-          case -1:
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x2E: // U+002E FULL STOP character (.)
-            mode = _TokenizerMode.numericDot;
-            buffer.add(current);
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            mode = _TokenizerMode.integer;
-            buffer.add(current);
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-            mode = _TokenizerMode.e;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after negative zero',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.integer: // "00", "1", "-00"
-        switch (current) {
-          case -1:
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x2E: // U+002E FULL STOP character (.)
-            mode = _TokenizerMode.numericDot;
-            buffer.add(current);
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            buffer.add(current);
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-            mode = _TokenizerMode.e;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)}',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.integerOnly:
-        switch (current) {
-          case -1:
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x2E: // U+002E FULL STOP character (.)
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 10),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.dot1;
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            buffer.add(
-              current,
-            ); // https://github.com/dart-lang/sdk/issues/53349
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in integer',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.numericDot: // "0.", "-0.", "00.", "1.", "-00."
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file after decimal point',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            mode = _TokenizerMode.fraction;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in fraction component',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.fraction: // "0.0", "-0.0", "00.0", "1.0", "-00.0"
-        switch (current) {
-          case -1:
-            yield _DoubleToken(
-              double.parse(String.fromCharCodes(buffer)),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _DoubleToken(
-              double.parse(String.fromCharCodes(buffer)),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _DoubleToken(
-              double.parse(String.fromCharCodes(buffer)),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            buffer.add(current);
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-            mode = _TokenizerMode.e;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in fraction component',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode
-          .e: // "0e", "-0e", "00e", "1e", "-00e", "0.0e", "-0.0e", "00.0e", "1.0e", "-00.0e"
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file after exponent separator',
-              line,
-              column,
-            );
-          case 0x2D: // U+002D HYPHEN-MINUS character (-)
-            mode = _TokenizerMode.negativeExponent;
-            buffer.add(current);
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            mode = _TokenizerMode.exponent;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after exponent separator',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode
-          .negativeExponent: // "0e-", "-0e-", "00e-", "1e-", "-00e-", "0.0e-", "-0.0e-", "00.0e-", "1.0e-", "-00.0e-"
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file after exponent separator and minus sign',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            mode = _TokenizerMode.exponent;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in exponent',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode
-          .exponent: // "0e0", "-0e0", "00e0", "1e0", "-00e0", "0.0e0", "-0.0e0", "00.0e0", "1.0e0", "-00.0e0", "0e-0", "-0e-0", "00e-0", "1e-0", "-00e-0", "0.0e-0", "-0.0e-0", "00.0e-0", "1.0e-0", "-00.0e-0"
-        switch (current) {
-          case -1:
-            yield _DoubleToken(
-              double.parse(String.fromCharCodes(buffer)),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _DoubleToken(
-              double.parse(String.fromCharCodes(buffer)),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _DoubleToken(
-              double.parse(String.fromCharCodes(buffer)),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in exponent',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.x: // "0x", "0X"
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file after 0x prefix',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            mode = _TokenizerMode.hex;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after 0x prefix',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.hex:
-        switch (current) {
-          case -1:
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IntegerToken(
-              int.parse(String.fromCharCodes(buffer), radix: 16),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in hex literal',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.dot1: // "."
-        switch (current) {
-          case -1:
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x22: // U+0022 QUOTATION MARK character (")
-            yield _SymbolToken(0x2E, line, column, start, index);
-            assert(buffer.isEmpty);
-            start = index;
-            mode = _TokenizerMode.doubleQuote;
-          case 0x27: // U+0027 APOSTROPHE character (')
-            yield _SymbolToken(0x2E, line, column, start, index);
-            assert(buffer.isEmpty);
-            start = index;
-            mode = _TokenizerMode.quote;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x2E: // U+002E FULL STOP character (.)
-            mode = _TokenizerMode.dot2;
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
-            assert(buffer.isEmpty);
-            start = index - 1;
-            mode = _TokenizerMode.integerOnly;
-            buffer.add(current);
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x47: // U+0047 LATIN CAPITAL LETTER G character
-          case 0x48: // U+0048 LATIN CAPITAL LETTER H character
-          case 0x49: // U+0049 LATIN CAPITAL LETTER I character
-          case 0x4A: // U+004A LATIN CAPITAL LETTER J character
-          case 0x4B: // U+004B LATIN CAPITAL LETTER K character
-          case 0x4C: // U+004C LATIN CAPITAL LETTER L character
-          case 0x4D: // U+004D LATIN CAPITAL LETTER M character
-          case 0x4E: // U+004E LATIN CAPITAL LETTER N character
-          case 0x4F: // U+004F LATIN CAPITAL LETTER O character
-          case 0x50: // U+0050 LATIN CAPITAL LETTER P character
-          case 0x51: // U+0051 LATIN CAPITAL LETTER Q character
-          case 0x52: // U+0052 LATIN CAPITAL LETTER R character
-          case 0x53: // U+0053 LATIN CAPITAL LETTER S character
-          case 0x54: // U+0054 LATIN CAPITAL LETTER T character
-          case 0x55: // U+0055 LATIN CAPITAL LETTER U character
-          case 0x56: // U+0056 LATIN CAPITAL LETTER V character
-          case 0x57: // U+0057 LATIN CAPITAL LETTER W character
-          case 0x58: // U+0058 LATIN CAPITAL LETTER X character
-          case 0x59: // U+0059 LATIN CAPITAL LETTER Y character
-          case 0x5A: // U+005A LATIN CAPITAL LETTER Z character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-          case 0x67: // U+0067 LATIN SMALL LETTER G character
-          case 0x68: // U+0068 LATIN SMALL LETTER H character
-          case 0x69: // U+0069 LATIN SMALL LETTER I character
-          case 0x6A: // U+006A LATIN SMALL LETTER J character
-          case 0x6B: // U+006B LATIN SMALL LETTER K character
-          case 0x6C: // U+006C LATIN SMALL LETTER L character
-          case 0x6D: // U+006D LATIN SMALL LETTER M character
-          case 0x6E: // U+006E LATIN SMALL LETTER N character
-          case 0x6F: // U+006F LATIN SMALL LETTER O character
-          case 0x70: // U+0070 LATIN SMALL LETTER P character
-          case 0x71: // U+0071 LATIN SMALL LETTER Q character
-          case 0x72: // U+0072 LATIN SMALL LETTER R character
-          case 0x73: // U+0073 LATIN SMALL LETTER S character
-          case 0x74: // U+0074 LATIN SMALL LETTER T character
-          case 0x75: // U+0075 LATIN SMALL LETTER U character
-          case 0x76: // U+0076 LATIN SMALL LETTER V character
-          case 0x77: // U+0077 LATIN SMALL LETTER W character
-          case 0x78: // U+0078 LATIN SMALL LETTER X character
-          case 0x79: // U+0079 LATIN SMALL LETTER Y character
-          case 0x7A: // U+007A LATIN SMALL LETTER Z character
-          case 0x5F: // U+005F LOW LINE character (_)
-            yield _SymbolToken(0x2E, line, column, start, index - 1);
-            assert(buffer.isEmpty);
-            start = index - 1;
-            mode = _TokenizerMode.identifier;
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after period',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.dot2: // ".."
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside "..." symbol',
-              line,
-              column,
-            );
-          case 0x2E: // U+002E FULL STOP character (.)
-            yield _SymbolToken(
-              _SymbolToken.tripleDot,
-              line,
-              column,
-              start,
-              index,
-            );
-            start = index;
-            mode = _TokenizerMode.main;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} inside "..." symbol',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.identifier:
-        switch (current) {
-          case -1:
-            yield _IdentifierToken(
-              String.fromCharCodes(buffer),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            yield _EofToken(line, column, index - 1, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            yield _IdentifierToken(
-              String.fromCharCodes(buffer),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _IdentifierToken(
-              String.fromCharCodes(buffer),
-              line,
-              column,
-              start,
-              index - 1,
-            );
-            buffer.clear();
-            yield _SymbolToken(current, line, column, index - 1, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x2E: // U+002E FULL STOP character (.)
-            yield _IdentifierToken(
-              String.fromCharCodes(buffer),
-              line,
-              column,
-              start,
-              index,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.dot1;
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x47: // U+0047 LATIN CAPITAL LETTER G character
-          case 0x48: // U+0048 LATIN CAPITAL LETTER H character
-          case 0x49: // U+0049 LATIN CAPITAL LETTER I character
-          case 0x4A: // U+004A LATIN CAPITAL LETTER J character
-          case 0x4B: // U+004B LATIN CAPITAL LETTER K character
-          case 0x4C: // U+004C LATIN CAPITAL LETTER L character
-          case 0x4D: // U+004D LATIN CAPITAL LETTER M character
-          case 0x4E: // U+004E LATIN CAPITAL LETTER N character
-          case 0x4F: // U+004F LATIN CAPITAL LETTER O character
-          case 0x50: // U+0050 LATIN CAPITAL LETTER P character
-          case 0x51: // U+0051 LATIN CAPITAL LETTER Q character
-          case 0x52: // U+0052 LATIN CAPITAL LETTER R character
-          case 0x53: // U+0053 LATIN CAPITAL LETTER S character
-          case 0x54: // U+0054 LATIN CAPITAL LETTER T character
-          case 0x55: // U+0055 LATIN CAPITAL LETTER U character
-          case 0x56: // U+0056 LATIN CAPITAL LETTER V character
-          case 0x57: // U+0057 LATIN CAPITAL LETTER W character
-          case 0x58: // U+0058 LATIN CAPITAL LETTER X character
-          case 0x59: // U+0059 LATIN CAPITAL LETTER Y character
-          case 0x5A: // U+005A LATIN CAPITAL LETTER Z character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-          case 0x67: // U+0067 LATIN SMALL LETTER G character
-          case 0x68: // U+0068 LATIN SMALL LETTER H character
-          case 0x69: // U+0069 LATIN SMALL LETTER I character
-          case 0x6A: // U+006A LATIN SMALL LETTER J character
-          case 0x6B: // U+006B LATIN SMALL LETTER K character
-          case 0x6C: // U+006C LATIN SMALL LETTER L character
-          case 0x6D: // U+006D LATIN SMALL LETTER M character
-          case 0x6E: // U+006E LATIN SMALL LETTER N character
-          case 0x6F: // U+006F LATIN SMALL LETTER O character
-          case 0x70: // U+0070 LATIN SMALL LETTER P character
-          case 0x71: // U+0071 LATIN SMALL LETTER Q character
-          case 0x72: // U+0072 LATIN SMALL LETTER R character
-          case 0x73: // U+0073 LATIN SMALL LETTER S character
-          case 0x74: // U+0074 LATIN SMALL LETTER T character
-          case 0x75: // U+0075 LATIN SMALL LETTER U character
-          case 0x76: // U+0076 LATIN SMALL LETTER V character
-          case 0x77: // U+0077 LATIN SMALL LETTER W character
-          case 0x78: // U+0078 LATIN SMALL LETTER X character
-          case 0x79: // U+0079 LATIN SMALL LETTER Y character
-          case 0x7A: // U+007A LATIN SMALL LETTER Z character
-          case 0x5F: // U+005F LOW LINE character (_)
-            buffer.add(current);
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} inside identifier',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.quote:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside string',
-              line,
-              column,
-            );
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-            throw ParserException(
-              'Unexpected end of line inside string',
-              line,
-              column,
-            );
-          case 0x27: // U+0027 APOSTROPHE character (')
-            yield _StringToken(
-              String.fromCharCodes(buffer),
-              line,
-              column,
-              start,
-              index,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.endQuote;
-          case 0x5C: // U+005C REVERSE SOLIDUS character (\)
-            mode = _TokenizerMode.quoteEscape;
-          default:
-            buffer.add(current);
-        }
-
-      case _TokenizerMode.quoteEscape:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside string',
-              line,
-              column,
-            );
-          case 0x22: // U+0022 QUOTATION MARK character (")
-          case 0x27: // U+0027 APOSTROPHE character (')
-          case 0x5C: // U+005C REVERSE SOLIDUS character (\)
-          case 0x2F: // U+002F SOLIDUS character (/)
-            buffer.add(current);
-            mode = _TokenizerMode.quote;
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-            buffer.add(0x08);
-            mode = _TokenizerMode.quote;
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer.add(0x0C);
-            mode = _TokenizerMode.quote;
-          case 0x6E: // U+006E LATIN SMALL LETTER N character
-            buffer.add(0x0A);
-            mode = _TokenizerMode.quote;
-          case 0x72: // U+0072 LATIN SMALL LETTER R character
-            buffer.add(0x0D);
-            mode = _TokenizerMode.quote;
-          case 0x74: // U+0074 LATIN SMALL LETTER T character
-            buffer.add(0x09);
-            mode = _TokenizerMode.quote;
-          case 0x75: // U+0075 LATIN SMALL LETTER U character
-            assert(buffer2.isEmpty);
-            mode = _TokenizerMode.quoteEscapeUnicode1;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after backslash in string',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.quoteEscapeUnicode1:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside Unicode escape',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer2.add(current);
-            mode = _TokenizerMode.quoteEscapeUnicode2;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in Unicode escape',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.quoteEscapeUnicode2:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside Unicode escape',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer2.add(current);
-            mode = _TokenizerMode.quoteEscapeUnicode3;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in Unicode escape',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.quoteEscapeUnicode3:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside Unicode escape',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer2.add(current);
-            mode = _TokenizerMode.quoteEscapeUnicode4;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in Unicode escape',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.quoteEscapeUnicode4:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside Unicode escape',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer2.add(current);
-            buffer.add(int.parse(String.fromCharCodes(buffer2), radix: 16));
-            buffer2.clear();
-            mode = _TokenizerMode.quote;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in Unicode escape',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.doubleQuote:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside string',
-              line,
-              column,
-            );
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-            throw ParserException(
-              'Unexpected end of line inside string',
-              line,
-              column,
-            );
-          case 0x22: // U+0022 QUOTATION MARK character (")
-            yield _StringToken(
-              String.fromCharCodes(buffer),
-              line,
-              column,
-              start,
-              index,
-            );
-            buffer.clear();
-            start = index;
-            mode = _TokenizerMode.endQuote;
-          case 0x5C: // U+005C REVERSE SOLIDUS character (\)
-            mode = _TokenizerMode.doubleQuoteEscape;
-          default:
-            buffer.add(current);
-        }
-
-      case _TokenizerMode.doubleQuoteEscape:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside string',
-              line,
-              column,
-            );
-          case 0x22: // U+0022 QUOTATION MARK character (")
-          case 0x27: // U+0027 APOSTROPHE character (')
-          case 0x5C: // U+005C REVERSE SOLIDUS character (\)
-          case 0x2F: // U+002F SOLIDUS character (/)
-            buffer.add(current);
-            mode = _TokenizerMode.doubleQuote;
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-            buffer.add(0x08);
-            mode = _TokenizerMode.doubleQuote;
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer.add(0x0C);
-            mode = _TokenizerMode.doubleQuote;
-          case 0x6E: // U+006E LATIN SMALL LETTER N character
-            buffer.add(0x0A);
-            mode = _TokenizerMode.doubleQuote;
-          case 0x72: // U+0072 LATIN SMALL LETTER R character
-            buffer.add(0x0D);
-            mode = _TokenizerMode.doubleQuote;
-          case 0x74: // U+0074 LATIN SMALL LETTER T character
-            buffer.add(0x09);
-            mode = _TokenizerMode.doubleQuote;
-          case 0x75: // U+0075 LATIN SMALL LETTER U character
-            assert(buffer2.isEmpty);
-            mode = _TokenizerMode.doubleQuoteEscapeUnicode1;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after backslash in string',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.doubleQuoteEscapeUnicode1:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside Unicode escape',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer2.add(current);
-            mode = _TokenizerMode.doubleQuoteEscapeUnicode2;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in Unicode escape',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.doubleQuoteEscapeUnicode2:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside Unicode escape',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer2.add(current);
-            mode = _TokenizerMode.doubleQuoteEscapeUnicode3;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in Unicode escape',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.doubleQuoteEscapeUnicode3:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside Unicode escape',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer2.add(current);
-            mode = _TokenizerMode.doubleQuoteEscapeUnicode4;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in Unicode escape',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.doubleQuoteEscapeUnicode4:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside Unicode escape',
-              line,
-              column,
-            );
-          case 0x30: // U+0030 DIGIT ZERO character (0)
-          case 0x31: // U+0031 DIGIT ONE character (1)
-          case 0x32: // U+0032 DIGIT TWO character (2)
-          case 0x33: // U+0033 DIGIT THREE character (3)
-          case 0x34: // U+0034 DIGIT FOUR character (4)
-          case 0x35: // U+0035 DIGIT FIVE character (5)
-          case 0x36: // U+0036 DIGIT SIX character (6)
-          case 0x37: // U+0037 DIGIT SEVEN character (7)
-          case 0x38: // U+0038 DIGIT EIGHT character (8)
-          case 0x39: // U+0039 DIGIT NINE character (9)
-          case 0x41: // U+0041 LATIN CAPITAL LETTER A character
-          case 0x42: // U+0042 LATIN CAPITAL LETTER B character
-          case 0x43: // U+0043 LATIN CAPITAL LETTER C character
-          case 0x44: // U+0044 LATIN CAPITAL LETTER D character
-          case 0x45: // U+0045 LATIN CAPITAL LETTER E character
-          case 0x46: // U+0046 LATIN CAPITAL LETTER F character
-          case 0x61: // U+0061 LATIN SMALL LETTER A character
-          case 0x62: // U+0062 LATIN SMALL LETTER B character
-          case 0x63: // U+0063 LATIN SMALL LETTER C character
-          case 0x64: // U+0064 LATIN SMALL LETTER D character
-          case 0x65: // U+0065 LATIN SMALL LETTER E character
-          case 0x66: // U+0066 LATIN SMALL LETTER F character
-            buffer2.add(current);
-            buffer.add(int.parse(String.fromCharCodes(buffer2), radix: 16));
-            buffer2.clear();
-            mode = _TokenizerMode.doubleQuote;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} in Unicode escape',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.endQuote:
-        switch (current) {
-          case -1:
-            yield _EofToken(line, column, start, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-          case 0x20: // U+0020 SPACE character
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x28: // U+0028 LEFT PARENTHESIS character (()
-          case 0x29: // U+0029 RIGHT PARENTHESIS character ())
-          case 0x2C: // U+002C COMMA character (,)
-          case 0x3A: // U+003A COLON character (:)
-          case 0x3B: // U+003B SEMICOLON character (;)
-          case 0x3D: // U+003D EQUALS SIGN character (=)
-          case 0x5B: // U+005B LEFT SQUARE BRACKET character ([)
-          case 0x5D: // U+005D RIGHT SQUARE BRACKET character (])
-          case 0x7B: // U+007B LEFT CURLY BRACKET character ({)
-          case 0x7D: // U+007D RIGHT CURLY BRACKET character (})
-            yield _SymbolToken(current, line, column, start, index);
-            start = index;
-            mode = _TokenizerMode.main;
-          case 0x2E: // U+002E FULL STOP character (.)
-            mode = _TokenizerMode.dot1;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} after end quote',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.slash:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file inside comment delimiter',
-              line,
-              column,
-            );
-          case 0x2A: // U+002A ASTERISK character (*)
-            mode = _TokenizerMode.blockComment;
-          case 0x2F: // U+002F SOLIDUS character (/)
-            mode = _TokenizerMode.comment;
-          default:
-            throw ParserException(
-              'Unexpected character ${_describeRune(current)} inside comment delimiter',
-              line,
-              column,
-            );
-        }
-
-      case _TokenizerMode.comment:
-        switch (current) {
-          case -1:
-            yield _EofToken(line, column, start, index);
-            return;
-          case 0x0A: // U+000A LINE FEED (LF)
-          case 0x0D: // U+000D CARRIAGE RETURN (CR)
-            start = index;
-            mode = _TokenizerMode.main;
-          default:
-            // ignored, comment
-            break;
-        }
-
-      case _TokenizerMode.blockComment:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file in block comment',
-              line,
-              column,
-            );
-          case 0x2A: // U+002A ASTERISK character (*)
-            mode = _TokenizerMode.blockCommentEnd;
-          default:
-            // ignored, comment
-            break;
-        }
-
-      case _TokenizerMode.blockCommentEnd:
-        switch (current) {
-          case -1:
-            throw ParserException(
-              'Unexpected end of file in block comment',
-              line,
-              column,
-            );
-          case 0x2F: // U+002F SOLIDUS character (/)
-            start = index;
-            mode = _TokenizerMode.main;
-          default:
-            // ignored, comment
-            mode = _TokenizerMode.blockComment;
-        }
-    }
+    _current = first;
+    return true;
   }
 }
 
@@ -2597,12 +2762,12 @@ Iterable<_Token> _tokenize(String file) sync* {
 /// Test library files can be parsed by using [readLibraryFile].
 class _Parser {
   _Parser(
-    Iterable<_Token> source,
+    Iterator<_Token> source,
     this.sourceIdentifier,
     this._limits, {
     List<int>? lineStarts,
   }) : _lineStarts = lineStarts,
-       _source = _mergeQualifiers(source).iterator..moveNext();
+       _source = _QualifierMerger(source)..moveNext();
 
   /// See [_lineStarts]; null when source locations are not tracked.
   final List<int>? _lineStarts;
@@ -2654,39 +2819,6 @@ class _Parser {
     final T result = read();
     _depth -= 1;
     return result;
-  }
-
-  /// Merges two adjacent `:` tokens into one `::` token, so the parser can
-  /// tell `core::Button` from a `key: value` separator without lookahead.
-  static Iterable<_Token> _mergeQualifiers(Iterable<_Token> source) sync* {
-    _SymbolToken? pendingColon;
-    for (final _Token token in source) {
-      final bool isColon =
-          token is _SymbolToken && token.symbol == _SymbolToken.colon;
-      if (pendingColon != null) {
-        if (isColon && token.start == pendingColon.end) {
-          yield _SymbolToken(
-            _SymbolToken.doubleColon,
-            pendingColon.line,
-            pendingColon.column,
-            pendingColon.start,
-            token.end,
-          );
-          pendingColon = null;
-          continue;
-        }
-        yield pendingColon;
-        pendingColon = null;
-      }
-      if (isColon) {
-        pendingColon = token;
-      } else {
-        yield token;
-      }
-    }
-    if (pendingColon != null) {
-      yield pendingColon;
-    }
   }
 
   final Iterator<_Token> _source;
@@ -3092,7 +3224,8 @@ class _Parser {
       return result;
     } else if (_source.current is _StringToken) {
       final String result = (_source.current as _StringToken).value;
-      if (utf8Length(result) > _limits.maxStringBytes) {
+      if (result.length > _limits.maxStringBytes ~/ 3 &&
+          utf8Length(result) > _limits.maxStringBytes) {
         _limitError(
           CraftLimit.maxStringBytes,
           'A string longer than ${_limits.maxStringBytes} bytes',
@@ -3518,19 +3651,19 @@ class _Parser {
     return value;
   }
 
-  Iterable<WidgetDeclaration> _readWidgetDeclarations() sync* {
-    var count = 0;
+  List<WidgetDeclaration> _readWidgetDeclarations() {
+    final List<WidgetDeclaration> declarations = <WidgetDeclaration>[];
     while (_foundIdentifier('widget') || _foundIdentifier('export')) {
-      count += 1;
-      if (count > _limits.maxDeclarations) {
+      if (declarations.length >= _limits.maxDeclarations) {
         _limitError(
           CraftLimit.maxDeclarations,
           'More than ${_limits.maxDeclarations} declarations',
           _source.current,
         );
       }
-      yield _readWidgetDeclaration();
+      declarations.add(_readWidgetDeclaration());
     }
+    return declarations;
   }
 
   Import _readImport() {
@@ -3544,10 +3677,12 @@ class _Parser {
     return _withSourceRange(Import(LibraryName(parts)), start);
   }
 
-  Iterable<Import> _readImports() sync* {
+  List<Import> _readImports() {
+    final List<Import> imports = <Import>[];
     while (_foundIdentifier('import')) {
-      yield _readImport();
+      imports.add(_readImport());
     }
+    return imports;
   }
 
   DynamicMap readDataFile() {
@@ -3558,8 +3693,8 @@ class _Parser {
 
   RemoteWidgetLibrary readLibraryFile() {
     final result = RemoteWidgetLibrary(
-      _readImports().toList(),
-      _readWidgetDeclarations().toList(),
+      _readImports(),
+      _readWidgetDeclarations(),
     );
     if (result.widgets.isEmpty) {
       _expectEof('keywords "import" or "widget", or end of file');
