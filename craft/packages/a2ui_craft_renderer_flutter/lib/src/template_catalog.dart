@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_craft/a2ui_craft.dart';
@@ -282,16 +281,58 @@ class _TemplateComponentState extends State<_TemplateComponent> {
   void didUpdateWidget(_TemplateComponent oldWidget) {
     super.didUpdateWidget(oldWidget);
     final TemplateArgs next = widget.template.args(widget.props);
-    final bool changed = _key(next) != _key(_args);
+    final bool changed = !_sameTemplateArgs(_args, next);
     _args = next;
     if (changed) _runtime.args = next.args;
   }
 
-  static String _key(TemplateArgs args) => switch (args.beyondLimits) {
-    // The arguments may be too deep to encode; the runtime stops on them.
-    final CraftLimitException failure => 'beyond ${failure.limit.name}',
-    null => jsonEncode(canonicalExpansionValue(args.args)),
-  };
+  static bool _sameTemplateArgs(TemplateArgs a, TemplateArgs b) {
+    if (a.beyondLimits != null || b.beyondLimits != null) {
+      return a.beyondLimits?.limit == b.beyondLimits?.limit;
+    }
+    return _sameValue(a.args, b.args);
+  }
+
+  /// Canonical structural equality for A2UI template argument values: matches
+  /// `jsonEncode(canonicalExpansionValue(a)) == jsonEncode(canonicalExpansionValue(b))`
+  /// without allocating intermediate canonical trees or JSON strings.
+  static bool _sameValue(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    switch (a) {
+      case null:
+        return b == null;
+      case String() || bool():
+        return a == b;
+      case num():
+        if (b is! num) return false;
+        if ((a is int) != (b is int)) return false;
+        if (a.isNaN && b.isNaN) return true;
+        return a == b && a.isNegative == b.isNegative;
+      case Missing():
+        return b is Missing;
+      case List<Object?>():
+        if (b is! List<Object?> || a.length != b.length) return false;
+        for (int i = 0; i < a.length; i += 1) {
+          if (!_sameValue(a[i], b[i])) return false;
+        }
+        return true;
+      case Map<Object?, Object?>():
+        if (b is! Map<Object?, Object?> || a.length != b.length) return false;
+        final Iterator<MapEntry<Object?, Object?>> ai = a.entries.iterator;
+        final Iterator<MapEntry<Object?, Object?>> bi = b.entries.iterator;
+        while (ai.moveNext()) {
+          if (!bi.moveNext()) return false;
+          final MapEntry<Object?, Object?> ae = ai.current;
+          final MapEntry<Object?, Object?> be = bi.current;
+          if (ae.key != be.key || !_sameValue(ae.value, be.value)) return false;
+        }
+        return !bi.moveNext();
+      case HostHandler() || HostWidget():
+        return a == b;
+      default:
+        return a == b;
+    }
+  }
 
   void _onEvent(HostEvent event) {
     for (final A2uiEffect effect in _args.effects(event)) {
