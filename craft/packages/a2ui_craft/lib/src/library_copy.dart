@@ -27,31 +27,23 @@ RemoteWidgetLibrary frozenLibraryCopy(RemoteWidgetLibrary library) =>
       library.imports.isEmpty
           ? const <Import>[]
           : UnmodifiableListView<Import>(
-              List<Import>.generate(
-                library.imports.length,
-                (int i) {
-                  final Import import = library.imports[i];
-                  return Import(import.name)..propagateSource(import);
-                },
-                growable: false,
-              ),
+              List<Import>.generate(library.imports.length, (int i) {
+                final Import import = library.imports[i];
+                return Import(import.name)..propagateSource(import);
+              }, growable: false),
             ),
       library.widgets.isEmpty
           ? const <WidgetDeclaration>[]
           : UnmodifiableListView<WidgetDeclaration>(
-              List<WidgetDeclaration>.generate(
-                library.widgets.length,
-                (int i) {
-                  final WidgetDeclaration d = library.widgets[i];
-                  return WidgetDeclaration(
-                    d.name,
-                    d.initialState == null ? null : _map(d.initialState!),
-                    _node(d.root),
-                    exported: d.exported,
-                  )..propagateSource(d);
-                },
-                growable: false,
-              ),
+              List<WidgetDeclaration>.generate(library.widgets.length, (int i) {
+                final WidgetDeclaration d = library.widgets[i];
+                return WidgetDeclaration(
+                  d.name,
+                  d.initialState == null ? null : _map(d.initialState!),
+                  _node(d.root),
+                  exported: d.exported,
+                )..propagateSource(d);
+              }, growable: false),
             ),
     );
 
