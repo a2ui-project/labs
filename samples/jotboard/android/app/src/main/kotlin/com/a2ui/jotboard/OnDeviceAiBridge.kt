@@ -496,8 +496,11 @@ class OnDeviceAiBridge(private val activity: Activity) : MethodChannel.MethodCal
             ?: return factsMap
 
         val bareNumberRegex = Regex("""^\$?\s*\d+([.,]\d+)?%?$""")
-        val summaryWordRegex = Regex(
-            """\b(subtotal|sub\s+total|grand\s+total|total|tax|mastercard|visa|amex|change|cash|balance\s+due)\b""",
+        // Matches receipt summary rows only: the label must start with a summary
+        // word ("Total", "Subtotal due") or end with "tax" ("CA tax"), so product
+        // names that merely contain one ("Oil change") are kept.
+        val summaryLabelRegex = Regex(
+            """^(subtotal|sub\s+total|grand\s+total|total|tax|sales\s+tax|balance\s+due|amount\s+due|mastercard|visa|amex|cash|change)\b|\btax$""",
             RegexOption.IGNORE_CASE,
         )
 
@@ -521,9 +524,22 @@ class OnDeviceAiBridge(private val activity: Activity) : MethodChannel.MethodCal
 
         val lineItems = cleaned.filterNot {
             val l = (it["label"] as String).trim()
-            summaryWordRegex.containsMatchIn(l)
+            summaryLabelRegex.containsMatchIn(l)
         }
-        val finalAmounts = if (lineItems.isNotEmpty()) lineItems else cleaned
+        val withoutSummaryRows = if (lineItems.isNotEmpty()) lineItems else cleaned
+        // The model sometimes adds the receipt total as one more amount under
+        // the store name. Drop an entry whose cost equals the sum of all the
+        // others, so the total is not counted twice.
+        val finalAmounts = if (withoutSummaryRows.size >= 3) {
+            val sum = withoutSummaryRows.sumOf { it["cost"] as Double }
+            val totalRow = withoutSummaryRows.firstOrNull {
+                val cost = it["cost"] as Double
+                kotlin.math.abs(cost - (sum - cost)) < 0.01
+            }
+            if (totalRow != null) withoutSummaryRows - totalRow else withoutSummaryRows
+        } else {
+            withoutSummaryRows
+        }
         return factsMap.toMutableMap().apply {
             this["amounts"] = finalAmounts
         }

@@ -37,7 +37,7 @@ abstract final class KeynoteNotebooks {
   static const List<SamplePhotoOption> samplePhotos = [
     SamplePhotoOption(
       id: 'hardware_receipt',
-      label: 'Hardware Store Receipt (\$342.80)',
+      label: 'Hardware Store Receipt (\$742.80)',
       subtitle: 'Deck screws, joist hangers, and cedar stain',
       assetPath: 'assets/samples/hardware_receipt.png',
     ),

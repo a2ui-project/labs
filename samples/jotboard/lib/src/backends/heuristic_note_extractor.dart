@@ -118,12 +118,12 @@ final class HeuristicNoteExtractor implements NoteExtractor {
         amounts: [
           AmountFact(
             label: 'Deck screws & joist hangers (Hardware Co.)',
-            cost: 214.50,
+            cost: 314.50,
             category: 'Hardware',
           ),
           AmountFact(
-            label: 'Cedar deck stain (2 gal)',
-            cost: 128.30,
+            label: 'Cedar deck stain (5 gal)',
+            cost: 428.30,
             category: 'Finish',
           ),
         ],

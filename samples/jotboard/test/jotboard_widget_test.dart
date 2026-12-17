@@ -96,16 +96,18 @@ void main() {
       expect(find.text('Budget & Spend'), findsOneWidget);
       expect(find.text('CedarCraft Framing'), findsOneWidget);
 
-      // Live beat: capture bundled hardware receipt photo ($342.80).
+      // Live beat: capture bundled hardware receipt photo ($742.80).
       await tester.tap(find.text('Capture'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Photo'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Hardware Store Receipt (\$342.80)'));
+      await tester.tap(find.text('Hardware Store Receipt (\$742.80)'));
       await tester.pumpAndSettle();
 
-      // Total spend updates from $3340 to $3683 (near budget cap -> RiskBanner).
-      expect(find.text('\$3683 spent'), findsOneWidget);
+      // Total spend goes from $3340 to $4083, over the $4000 cap, which
+      // adds the over-budget RiskBanner.
+      expect(find.text('\$4083 spent'), findsOneWidget);
+      expect(find.text('Over budget by \$83'), findsOneWidget);
 
       // Notebook 2: Conference Trip renders Timeline + hotel ComparisonTable.
       await tester.tap(find.text('Conference Trip'));
