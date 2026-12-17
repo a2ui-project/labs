@@ -44,3 +44,9 @@ flutter test
 dart analyze
 flutter run
 ```
+
+## Demo Video
+
+[`tool/demo_video/`](tool/demo_video/README.md) regenerates the narrated demo
+video from a narration file and a storyboard of UI events. It needs a connected
+Pixel 10 and a `GEMINI_API_KEY`.
