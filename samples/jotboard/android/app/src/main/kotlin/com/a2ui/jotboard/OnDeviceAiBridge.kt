@@ -448,11 +448,45 @@ class OnDeviceAiBridge(private val activity: Activity) : MethodChannel.MethodCal
         return suspendCancellableCoroutine { cont ->
             textRecognizer.process(inputImage)
                 .addOnSuccessListener { visionText ->
-                    if (cont.isActive) cont.resume(visionText.text)
+                    if (cont.isActive) cont.resume(formatRowAlignedOcr(visionText))
                 }
                 .addOnFailureListener { e ->
                     if (cont.isActive) cont.resumeWithException(e)
                 }
+        }
+    }
+
+    /**
+     * Reconstructs reading order row-by-row using line bounding boxes so
+     * two-column receipts keep each item name on the same line as its price.
+     */
+    private fun formatRowAlignedOcr(visionText: com.google.mlkit.vision.text.Text): String {
+        val allLines = visionText.textBlocks.flatMap { it.lines }
+        if (allLines.isEmpty()) return visionText.text
+        val withBoxes = allLines.mapNotNull { line ->
+            val box = line.boundingBox ?: return@mapNotNull null
+            Triple(line.text.trim(), box.centerY(), box)
+        }.filter { it.first.isNotEmpty() }
+            .sortedBy { it.second }
+        if (withBoxes.isEmpty()) return visionText.text
+
+        val rows = mutableListOf<MutableList<Triple<String, Int, android.graphics.Rect>>>()
+        for (entry in withBoxes) {
+            val row = rows.lastOrNull()
+            if (row == null) {
+                rows.add(mutableListOf(entry))
+            } else {
+                val refBox = row.first().third
+                val tolerance = (refBox.height() * 0.6f).toInt().coerceAtLeast(12)
+                if (kotlin.math.abs(entry.second - row.first().second) <= tolerance) {
+                    row.add(entry)
+                } else {
+                    rows.add(mutableListOf(entry))
+                }
+            }
+        }
+        return rows.joinToString("\n") { row ->
+            row.sortedBy { it.third.left }.joinToString("  ") { it.first }
         }
     }
 
@@ -462,21 +496,9 @@ class OnDeviceAiBridge(private val activity: Activity) : MethodChannel.MethodCal
             ?: return factsMap
 
         val bareNumberRegex = Regex("""^\$?\s*\d+([.,]\d+)?%?$""")
-        val summaryLabels = setOf(
-            "subtotal",
-            "sub total",
-            "tax",
-            "sales tax",
-            "ca tax",
-            "total",
-            "grand total",
-            "mastercard",
-            "mastercard charge",
-            "visa",
-            "visa charge",
-            "amex",
-            "change",
-            "cash",
+        val summaryWordRegex = Regex(
+            """\b(subtotal|sub\s+total|grand\s+total|total|tax|mastercard|visa|amex|change|cash|balance\s+due)\b""",
+            RegexOption.IGNORE_CASE,
         )
 
         val cleaned = mutableListOf<Map<String, Any?>>()
@@ -498,8 +520,8 @@ class OnDeviceAiBridge(private val activity: Activity) : MethodChannel.MethodCal
         }
 
         val lineItems = cleaned.filterNot {
-            val l = (it["label"] as String).lowercase()
-            summaryLabels.contains(l) || l.startsWith("tax ") || l.endsWith(" tax")
+            val l = (it["label"] as String).trim()
+            summaryWordRegex.containsMatchIn(l)
         }
         val finalAmounts = if (lineItems.isNotEmpty()) lineItems else cleaned
         return factsMap.toMutableMap().apply {
