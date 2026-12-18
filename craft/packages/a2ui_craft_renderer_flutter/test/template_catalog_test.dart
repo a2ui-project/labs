@@ -806,10 +806,9 @@ void main() {
       expect(h.templateErrors, isEmpty);
     });
 
-    testWidgets('a v1.0 catalog is rejected on a v0.9 surface', (
-      WidgetTester tester,
-    ) async {
+    test('a v1.0 catalog is rejected on a v0.9 surface', () {
       final _Harness h = _Harness();
+      addTearDown(h.processor.model.dispose);
       expect(
         () => h.processor.processMessages(<Map<String, Object?>>[
           <String, Object?>{

@@ -24,7 +24,7 @@ The A2UI terms (catalog, component schema, common types, dynamic values, `Child`
 
 - A **template catalog** for a template library `L` registered in a template registry MUST have one component for each component the registry offers for `L` (`craft_template_registry`, requirement 9), in that order, named like its declaration, and no other. A name with no registered template library has no components.
 - Each component's schema MUST be derived from its declaration as requirements 2 to 4 specify.
-- A catalog MUST target protocol v1.0 unless the host asks for v0.9, so that it can serve the surfaces of a host that speaks v0.9; its components and schemas are the same.
+- A catalog MUST target protocol v1.0 unless the host asks for v0.9 (to serve the surfaces of a host that speaks v0.9); its components and schemas are the same.
 - A catalog with no components rejects every component an agent names, so making one MUST be reported to the host at once, with the first of these reasons that holds: no template library is registered at all (`no_template_libraries`); `L` is not a registered template library (`not_a_template_library`; the report names the registered template libraries); `L` has no exported declaration (`no_exported_components`); none of `L`'s components is available (`no_available_components`). Unless the host handles the report itself, it MUST reach the host's error reporting and, in a development build (where assertions run), making the catalog MUST fail. A catalog with components reports nothing.
 
 ### **2. Argument kinds**
