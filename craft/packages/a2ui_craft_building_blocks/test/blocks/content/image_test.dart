@@ -91,6 +91,53 @@ void main() {
       expect(images[1].fit, BoxFit.cover);
     });
 
+    testWidgets('loads only absolute http and https urls with a host', (
+      WidgetTester tester,
+    ) async {
+      const List<String> loaded = <String>[
+        'https://example.com/a.png',
+        'http://example.com/b.png',
+        'HTTPS://example.com/c.png',
+      ];
+      const List<String> refused = <String>[
+        'a.png',
+        '/images/a.png',
+        '//example.com/a.png',
+        'file:///etc/hosts',
+        'data:image/png;base64,iVBORw0KGgo=',
+        'ftp://example.com/a.png',
+        'javascript:alert(1)',
+        'https://',
+        'https:///a.png',
+        'http://[::1',
+      ];
+      await render(
+        tester,
+        """
+        widget root = Column(children: [
+          ...for url in data.urls: Image(url: url, height: 10),
+        ]);
+      """,
+        data: <String, Object?>{
+          'urls': <String>[...loaded, ...refused],
+        },
+      );
+      await tester.pump();
+      expect(
+        tester
+            .widgetList<Image>(find.byType(Image))
+            .map((Image i) => (i.image as NetworkImage).url),
+        loaded,
+      );
+      expect(
+        find.byWidgetPredicate(
+          (Widget w) => w is ColoredBox && w.color == const Color(0x1F000000),
+        ),
+        findsAtLeastNWidgets(refused.length),
+        reason: 'refused urls show the placeholder',
+      );
+    });
+
     testWidgets('label is its accessible name; without it, decorative', (
       WidgetTester tester,
     ) async {

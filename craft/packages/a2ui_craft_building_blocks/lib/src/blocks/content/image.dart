@@ -33,6 +33,16 @@ const Map<String, BoxFit> _fits = <String, BoxFit>{
 /// The color of an image's box while it has no picture.
 const Color imagePlaceholderColor = Color(0x1F000000);
 
+/// Whether [url] is one `Image` loads: an absolute `http` or `https` URL with
+/// a host. Others would resolve against the app's origin or read local or
+/// inline data, which a template from an agent must not choose.
+bool _isImageUrl(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  return uri != null &&
+      (uri.isScheme('http') || uri.isScheme('https')) &&
+      uri.host.isNotEmpty;
+}
+
 /// Builds `Image`.
 Widget buildImage(BuildContext context, BlockArgs args) {
   final Extent width = decodeExtent(args['width']) ?? const Fill();
@@ -43,16 +53,19 @@ Widget buildImage(BuildContext context, BlockArgs args) {
   };
   final String url = decodeString(args['url']) ?? '';
   const Widget placeholder = ColoredBox(color: imagePlaceholderColor);
-  Widget image = url.isEmpty
+  Widget image = !_isImageUrl(url)
       ? placeholder
       : Image.network(
           url,
           fit: decodeName(args['fit'], _fits) ?? BoxFit.cover,
           width: double.infinity,
           height: double.infinity,
-          frameBuilder:
-              (BuildContext context, Widget child, int? frame, bool sync) =>
-                  frame == null && !sync ? placeholder : child,
+          frameBuilder: (
+            BuildContext context,
+            Widget child,
+            int? frame,
+            bool sync,
+          ) => frame == null && !sync ? placeholder : child,
           errorBuilder: (BuildContext context, Object error, StackTrace? _) =>
               placeholder,
         );

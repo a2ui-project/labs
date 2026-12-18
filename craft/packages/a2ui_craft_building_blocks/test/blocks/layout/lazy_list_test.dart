@@ -173,29 +173,30 @@ void main() {
         reason: '$items',
       );
     }
-    for (final (List<Object?> items, String problem) in <(List<Object?>, String)>[
-      (
-        <Object?>[
-          <String, Object?>{'id': 'a'},
-          <String, Object?>{'id': 'a'},
-        ],
-        'LazyList items repeat the id a, so items are keyed by index',
-      ),
-      (
-        <Object?>[
-          <String, Object?>{'id': 'a'},
-          <String, Object?>{'name': 'b'},
-        ],
-        'LazyList item 1 has no string or integer id, so items are keyed by index',
-      ),
-      (
-        <Object?>[
-          <String, Object?>{'id': 2},
-          <String, Object?>{'id': true},
-        ],
-        'LazyList item 1 has no string or integer id, so items are keyed by index',
-      ),
-    ]) {
+    for (final (List<Object?> items, String problem)
+        in <(List<Object?>, String)>[
+          (
+            <Object?>[
+              <String, Object?>{'id': 'a'},
+              <String, Object?>{'id': 'a'},
+            ],
+            'LazyList items repeat the id a, so items are keyed by index',
+          ),
+          (
+            <Object?>[
+              <String, Object?>{'id': 'a'},
+              <String, Object?>{'name': 'b'},
+            ],
+            'LazyList item 1 has no string or integer id, so items are keyed by index',
+          ),
+          (
+            <Object?>[
+              <String, Object?>{'id': 2},
+              <String, Object?>{'id': true},
+            ],
+            'LazyList item 1 has no string or integer id, so items are keyed by index',
+          ),
+        ]) {
       expect(
         lazyListKeys(items),
         _keys(<Object>[0, 1], problem),
