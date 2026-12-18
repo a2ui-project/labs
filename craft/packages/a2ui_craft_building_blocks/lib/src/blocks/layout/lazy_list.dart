@@ -15,6 +15,7 @@
 // `LazyList` (see the `craft_building_blocks` blueprint, requirement 6).
 
 import 'package:a2ui_craft/names.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 
 import '../../block_args.dart';
@@ -26,6 +27,9 @@ import '../shared.dart';
 /// The least extent of a LazyList item along its axis, so that items of no
 /// extent still fill the viewport and the items built stay bounded.
 const double _minItemExtent = 1;
+
+/// The extent, in pixels, built beyond each edge of the view.
+const double _cacheExtent = 250;
 
 /// Builds `LazyList`.
 Widget buildLazyList(BuildContext context, BlockArgs args) {
@@ -60,6 +64,9 @@ Widget buildLazyList(BuildContext context, BlockArgs args) {
       child: builder == null
           ? null
           : ListView.builder(
+              // Not the framework default, which newer Flutter versions make
+              // a fraction of the viewport.
+              scrollCacheExtent: const ScrollCacheExtent.pixels(_cacheExtent),
               scrollDirection: direction,
               itemCount: items.length,
               findChildIndexCallback: (Key key) => switch (key) {
