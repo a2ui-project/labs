@@ -61,6 +61,10 @@ enum ExpansionErrorKind {
 
   /// The expansion has more than `maxNodes` nodes.
   nodesExceeded,
+
+  /// A widget call of an imported library that failed to load (see
+  /// `TemplateRegistry.setFailedLibrary`).
+  libraryUnavailable,
 }
 
 /// A primitive in an expansion: its fully qualified [name] and its arguments,
@@ -110,6 +114,21 @@ final class HostWidgetNode {
 
   /// The host's identifier.
   final String id;
+
+  /// Where the node is.
+  final ExpansionPath path;
+}
+
+/// A widget call of [library], which is still loading (see
+/// `TemplateRegistry.setPendingLibrary`): the adapter shows a placeholder,
+/// and the next expansion after the library is registered fills it in. Not
+/// an error.
+final class PendingNode {
+  /// Creates the placeholder of a call of [library] at [path].
+  PendingNode(this.library, this.path);
+
+  /// The library being loaded.
+  final LibraryName library;
 
   /// Where the node is.
   final ExpansionPath path;
@@ -321,8 +340,31 @@ final class Expansion {
     this.nodes = 0,
   });
 
-  /// The root node: a [WidgetNode], a [HostWidgetNode] or an [ErrorNode].
+  /// The root node: a [WidgetNode], a [HostWidgetNode], a [PendingNode] or
+  /// an [ErrorNode].
   final Object root;
+
+  /// The libraries of the [PendingNode]s in the tree, in document order:
+  /// what the host should fetch. Each call walks the tree, so that subtrees
+  /// that an incremental expansion reuses count too.
+  Set<LibraryName> get pendingLibraries {
+    final Set<LibraryName> found = <LibraryName>{};
+    void walk(Object node) {
+      switch (node) {
+        case PendingNode():
+          found.add(node.library);
+        case WidgetNode():
+          node.arguments.values.forEach(walk);
+        case List<Object>():
+          node.forEach(walk);
+        case Map<String, Object>():
+          node.values.forEach(walk);
+      }
+    }
+
+    walk(root);
+    return found;
+  }
 
   /// The stateful instances expanded, in document order.
   final List<ExpandedState> states;
@@ -370,6 +412,10 @@ Object? canonicalExpansionValue(Object value) => switch (value) {
   HostWidgetNode() => <String, Object?>{r'$': 'hostWidget', 'id': value.id},
   HostWidget() => <String, Object?>{r'$': 'hostWidget', 'id': value.id},
   ErrorNode() => <String, Object?>{r'$': 'error', 'kind': value.kind.name},
+  PendingNode() => <String, Object?>{
+    r'$': 'pending',
+    'library': value.library.toString(),
+  },
   BuilderNode() => <String, Object?>{r'$': 'builder'},
   EventValue() => <String, Object?>{
     r'$': 'event',

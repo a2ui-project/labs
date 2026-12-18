@@ -30,6 +30,7 @@ export 'src/dependencies.dart';
 export 'src/evaluator.dart' hide checkCallArguments;
 export 'src/expansion.dart';
 export 'src/functions.dart' hide stringKeyedValue;
+export 'src/library_loader.dart';
 export 'src/limits.dart' hide truncated;
 export 'src/media_context.dart';
 export 'src/name_resolution.dart';
@@ -63,6 +64,7 @@ export 'src/runtime.dart'
         Stop,
         TemplateThunk,
         Thunk,
+        UnloadedThunk,
         hashesOf;
 export 'src/standard_functions.dart';
 export 'src/template_registry.dart';

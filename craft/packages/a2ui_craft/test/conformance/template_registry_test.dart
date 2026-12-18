@@ -217,6 +217,12 @@ Object _kind(CallKind kind) => switch (kind) {
     'widget': '${widget.library}::${widget.name}',
   },
   FunctionCall(:final String key) => <String, Object?>{'function': key},
+  PendingWidgetCall(:final LibraryName library) => <String, Object?>{
+    'pending': '$library',
+  },
+  UnavailableWidgetCall(:final LibraryName library) => <String, Object?>{
+    'unavailable': '$library',
+  },
   UnknownCall() => 'unknown',
 };
 

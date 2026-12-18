@@ -105,6 +105,7 @@ class _Harness {
     Map<LibraryName, PrimitiveWidgetLibrary>? libraries,
     Widget Function(BuildContext context, HostWidgetNode node)?
     hostWidgetBuilder,
+    Widget Function(BuildContext context, PendingNode node)? pendingBuilder,
   }) => Directionality(
     textDirection: TextDirection.ltr,
     child: CraftView(
@@ -115,6 +116,7 @@ class _Harness {
       onEvent: events.add,
       onError: errors.add,
       hostWidgetBuilder: hostWidgetBuilder,
+      pendingBuilder: pendingBuilder,
     ),
   );
 }
@@ -165,6 +167,35 @@ void main() {
 
     await tester.pumpWidget(h.view());
     expect(find.byType(Text), findsNothing);
+    expect(h.errors, isEmpty);
+  });
+
+  testWidgets('pending nodes render through the host until loaded', (
+    WidgetTester tester,
+  ) async {
+    const LibraryName charts = LibraryName(<String>['charts']);
+    final _Harness h = _Harness('''
+      import core;
+      import charts;
+      widget root = Column(children: [Text(text: "a"), charts::Bar()]);
+    ''');
+    h.registry.setPendingLibrary(charts);
+    await tester.pumpWidget(
+      h.view(
+        pendingBuilder: (BuildContext context, PendingNode node) =>
+            Text('loading ${node.library}'),
+      ),
+    );
+    expect(find.text('a'), findsOneWidget);
+    expect(find.text('loading charts'), findsOneWidget);
+
+    h.registry.setTemplateLibrary(
+      charts,
+      parseLibraryFile('import core; export widget Bar = Text(text: "bar");'),
+    );
+    await tester.pump();
+    expect(find.text('bar'), findsOneWidget);
+    expect(find.text('loading charts'), findsNothing);
     expect(h.errors, isEmpty);
   });
 
