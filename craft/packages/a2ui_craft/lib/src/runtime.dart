@@ -1072,6 +1072,15 @@ class TemplateThunk extends Thunk {
   final Map<String, Argument> arguments;
 }
 
+/// A widget call of a library that is still loading, or failed to load
+/// when [failed]; its arguments are not evaluated.
+class UnloadedThunk extends Thunk {
+  UnloadedThunk(this.library, super.site, super.call, {required this.failed});
+
+  final LibraryName library;
+  final bool failed;
+}
+
 class _Builder {
   _Builder(this.node, this.env);
 
@@ -1302,6 +1311,16 @@ class Pass {
         );
         _node();
         return node;
+      case UnloadedThunk(failed: false):
+        _node();
+        return PendingNode(thunk.library, NamePath.of(path));
+      case UnloadedThunk():
+        throw _failure(
+          ExpansionErrorKind.libraryUnavailable,
+          'Library ${thunk.library} failed to load.',
+          thunk.site,
+          thunk.call,
+        );
       case TemplateThunk():
         final WidgetDeclaration declaration = thunk.resolved.declaration!;
         if (thunk.site.chain.any(
@@ -1734,6 +1753,7 @@ class Pass {
             'the widget ${_shortName(name)}',
           TemplateThunk(:final ResolvedName resolved) =>
             'the widget ${_shortName(resolved.fullName)}',
+          UnloadedThunk(:final LibraryName library) => 'a widget of $library',
           HostWidget() => 'a host widget',
           _Builder() => 'a widget builder',
           _ => 'a handler',
@@ -1794,6 +1814,10 @@ class Pass {
                 env,
                 call,
               );
+      case PendingWidgetCall(:final LibraryName library):
+        return UnloadedThunk(library, env, call, failed: false);
+      case UnavailableWidgetCall(:final LibraryName library):
+        return UnloadedThunk(library, env, call, failed: true);
       case FunctionCall(:final String key):
         final LocalFunction function = registry.functionsFor(env.library)[key]!;
         checkCallArguments(call, function.arguments.keys.toSet());

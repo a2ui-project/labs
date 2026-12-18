@@ -48,6 +48,35 @@ abstract class PrimitiveLibrary extends WidgetLibrary {
   Map<String, Map<String, Object?>> get widgetMeta;
 }
 
+/// Where a library that the host declared but has not registered stands.
+enum LibraryLoadState {
+  /// The host is fetching it.
+  pending,
+
+  /// Fetching or parsing it failed.
+  failed,
+}
+
+/// A library that the host knows of but has not registered as a template
+/// library yet (see `TemplateRegistry.setPendingLibrary`). A qualified call
+/// `lib::Name` of it, from a library that imports it, resolves to
+/// [UnresolvedReason.libraryPending] or [UnresolvedReason.libraryFailed]
+/// instead of [UnresolvedReason.notFound].
+final class UnloadedLibrary extends WidgetLibrary {
+  /// Creates the placeholder of a library in [state], which will export
+  /// [exports], or any name when null.
+  const UnloadedLibrary(this.state, {this.exports});
+
+  /// Whether it is still being fetched or failed.
+  final LibraryLoadState state;
+
+  /// The names the host expects it to export, or null when unknown.
+  final Set<String>? exports;
+
+  /// Whether a call of [name] may be one of its widgets.
+  bool mayDefine(String name) => exports?.contains(name) ?? true;
+}
+
 /// The outcome of resolving a name.
 sealed class NameResolution {
   const NameResolution();
@@ -89,6 +118,12 @@ enum UnresolvedReason {
   /// The name is a private (not exported) declaration of another library, or
   /// of the catalog.
   notExported,
+
+  /// The qualifier names an imported [UnloadedLibrary] that is still loading.
+  libraryPending,
+
+  /// The qualifier names an imported [UnloadedLibrary] that failed to load.
+  libraryFailed,
 }
 
 /// The name could not be resolved.
@@ -179,6 +214,19 @@ class NameResolver {
           '$name: library $qualifier is not imported by $from. '
           'Add "import $qualifier;".',
         );
+      }
+      if (_libraries[qualifier] case final UnloadedLibrary unloaded
+          when qualifier != from && unloaded.mayDefine(bare)) {
+        return switch (unloaded.state) {
+          LibraryLoadState.pending => UnresolvedName(
+            UnresolvedReason.libraryPending,
+            '$name: library $qualifier is still loading.',
+          ),
+          LibraryLoadState.failed => UnresolvedName(
+            UnresolvedReason.libraryFailed,
+            '$name: library $qualifier failed to load.',
+          ),
+        };
       }
       final bool hidden =
           qualifier == from && !ownDeclarations && library is! PrimitiveLibrary;
