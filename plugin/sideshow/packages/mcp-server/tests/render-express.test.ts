@@ -26,9 +26,12 @@ import {
 } from '../src/server.js';
 import {ExpressWorker} from '../src/express-worker.js';
 import {TemplateRegistry} from '../src/template-registry.js';
+import {z} from 'zod';
 import {
   handleRenderA2ui,
+  renderA2uiSchema,
   resolveMessages,
+  resolveRenderMode,
   createdSurfaceIds,
   mergeRootDataUpdates,
   unpackUpdates,
@@ -159,6 +162,65 @@ describe('render_sideshow Express paths', () => {
       {worker, templates},
     );
     expect((ok as any).authored).toBe('template');
+  });
+
+  it('defaults omitted mode to inline for surface=inline templates and pane otherwise', async () => {
+    writeFileSync(
+      join(templatesDir, 'board.a2ui'),
+      '// @sideshow id=board surface=pane\n// @summary Pane board.\n// @data /title\n$/title = "Board"\nroot = Card(Text($/title))\n',
+    );
+    templates.invalidate();
+
+    expect(z.object(renderA2uiSchema).parse({template: 'greeting'}).mode).toBeUndefined();
+    expect(resolveRenderMode(undefined, 'greeting', templates)).toBe('inline');
+    expect(resolveRenderMode('pane', 'greeting', templates)).toBe('pane');
+    expect(resolveRenderMode(undefined, 'board', templates)).toBe('pane');
+    expect(resolveRenderMode('inline', 'board', templates)).toBe('inline');
+    expect(resolveRenderMode(undefined, undefined, templates)).toBe('pane');
+
+    const inlineDefault = await handleRenderA2ui(
+      {conversationId: 'conv-default-inline', template: 'greeting', dsl: '$/name = "Greg"'},
+      server.getState,
+      server.catalogs,
+      tempDir,
+      undefined,
+      {worker, templates},
+    );
+    expect(inlineDefault.isError).toBeUndefined();
+    expect(inlineDefault.content[0].text).toContain('<agent-embed');
+
+    const explicitPane = await handleRenderA2ui(
+      {
+        conversationId: 'conv-explicit-pane',
+        template: 'greeting',
+        dsl: '$/name = "Greg"',
+        mode: 'pane',
+      },
+      server.getState,
+      server.catalogs,
+      tempDir,
+      undefined,
+      {worker, templates},
+    );
+    expect(explicitPane.isError).toBeUndefined();
+    expect(explicitPane.content[0].text).not.toContain('<agent-embed');
+    expect(server.getState('conv-explicit-pane').hasSurface('main')).toBe(true);
+  });
+
+  it('rejects undeclared $/key assignments in template dsl', async () => {
+    const bad = await resolveMessages(
+      {template: 'greeting', dsl: '$/actionLabel = "Go"\n$/items = []'},
+      {worker, templates},
+    );
+    expect((bad as any).isError).toBe(true);
+    expect((bad as any).content[0].text).toContain('unknown data keys `actionLabel`, `items`');
+    expect((bad as any).content[0].text).toContain('Declared data keys: name');
+
+    const customOverride = await resolveMessages(
+      {template: 'greeting', dsl: '$/subtitle = "Hi"\nroot = Card(Text($/subtitle))'},
+      {worker, templates},
+    );
+    expect((customOverride as any).authored).toBe('template');
   });
 
   it('reports unknown templates and invalid surface ids', async () => {

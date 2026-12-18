@@ -168,12 +168,7 @@ export function checkTemplateData(
 ): string | undefined {
   if (declared.length === 0) return undefined;
   const byName = new Map(declared.map(k => [k.name, k]));
-  const declaredList = declared
-    .map(
-      k =>
-        `${k.name}${k.isList ? '[]' : ''}${k.rowFields.length ? ` {${k.rowFields.join(',')}}` : ''}`,
-    )
-    .join(', ');
+  const declaredList = formatDeclaredDataList(declared);
   const unknown: string[] = [];
   const problems: string[] = [];
   for (const [rawKey, value] of Object.entries(data)) {
@@ -205,6 +200,137 @@ export function checkTemplateData(
     `Template '${templateId}' does not read the data you passed: ${problems.join('; ')}. ` +
     `Declared data keys: ${declaredList}. ` +
     `Rename the keys to match (the surface would otherwise render empty), or author the surface with \`dsl\` instead.`
+  );
+}
+
+function consumeTripleString(dsl: string, start: number, raw: boolean, out: string[]): number {
+  let i = start;
+  while (i < dsl.length && !dsl.startsWith('"""', i)) {
+    if (!raw && dsl[i] === '\\' && i + 1 < dsl.length) {
+      if (dsl[i + 1] === '\n') out.push('\n');
+      i += 2;
+      continue;
+    }
+    out.push(dsl[i] === '\n' ? '\n' : ' ');
+    i += 1;
+  }
+  return dsl.startsWith('"""', i) ? i + 3 : i;
+}
+
+function consumeQuotedString(
+  dsl: string,
+  start: number,
+  quote: string,
+  raw: boolean,
+  out: string[],
+): number {
+  let i = start;
+  while (i < dsl.length && dsl[i] !== quote && dsl[i] !== '\n') {
+    i += !raw && dsl[i] === '\\' && i + 1 < dsl.length ? 2 : 1;
+  }
+  out.push(' ');
+  return i < dsl.length && dsl[i] === quote ? i + 1 : i;
+}
+
+function consumeBlockComment(dsl: string, start: number, out: string[]): number {
+  let i = start;
+  while (i < dsl.length && !dsl.startsWith('*/', i)) {
+    if (dsl[i] === '\n') out.push('\n');
+    i += 1;
+  }
+  return dsl.startsWith('*/', i) ? i + 2 : i;
+}
+
+function isRawStringStart(dsl: string, i: number): boolean {
+  const ch = dsl[i];
+  if (ch !== 'r' && ch !== 'R') return false;
+  if (i > 0 && /[A-Za-z0-9_]/.test(dsl[i - 1])) return false;
+  return dsl[i + 1] === '"';
+}
+
+/**
+ * Replaces Express string literals (`"""..."""`, `"..."`, `'...'`, and raw `r"..."`/`r"""..."""`)
+ * and comments (`//`, `#`, `--`, `/* ... *\/`) with spaces while preserving line breaks.
+ */
+function stripDslStringsAndComments(dsl: string): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < dsl.length) {
+    const raw = isRawStringStart(dsl, i);
+    const strPos = raw ? i + 1 : i;
+    if (dsl.startsWith('"""', strPos)) {
+      i = consumeTripleString(dsl, strPos + 3, raw, out);
+    } else if (raw || dsl[i] === '"' || dsl[i] === "'") {
+      i = consumeQuotedString(dsl, strPos + 1, dsl[strPos], raw, out);
+    } else if (dsl.startsWith('//', i) || dsl.startsWith('--', i) || dsl[i] === '#') {
+      const nl = dsl.indexOf('\n', i);
+      i = nl === -1 ? dsl.length : nl;
+    } else if (dsl.startsWith('/*', i)) {
+      i = consumeBlockComment(dsl, i + 2, out);
+    } else {
+      out.push(dsl[i]);
+      i += 1;
+    }
+  }
+  return out.join('');
+}
+
+const DSL_DATA_ASSIGN_RE = /^\s*\$\/([A-Za-z0-9_-]+)(?:\/[^\s=]*)?\s*=(?!=)(.*)$/;
+
+function formatDeclaredDataList(declared: DeclaredDataKey[]): string {
+  return declared
+    .map(
+      k =>
+        `${k.name}${k.isList ? '[]' : ''}${k.rowFields.length ? ` {${k.rowFields.join(',')}}` : ''}`,
+    )
+    .join(', ');
+}
+
+/**
+ * Checks top-level `$/<key> = ...` assignments in caller `dsl` against a template's `@data` keys.
+ * Undeclared keys are rejected unless referenced elsewhere in the caller's own `dsl` (such as
+ * inside a custom component override), catching typos and dead assignments that would otherwise
+ * compile silently and render template defaults.
+ */
+export function checkTemplateDslData(
+  templateId: string,
+  declared: DeclaredDataKey[],
+  dsl: string,
+): string | undefined {
+  if (declared.length === 0 || !dsl.trim()) return undefined;
+  const declaredNames = new Set(declared.map(k => k.name));
+  const stripped = stripDslStringsAndComments(dsl);
+  const assignedKeys: string[] = [];
+  const seenAssigned = new Set<string>();
+  const nonLhsParts: string[] = [];
+
+  for (const stmt of stripped.split(/[\r\n;]+/)) {
+    const match = DSL_DATA_ASSIGN_RE.exec(stmt);
+    if (match) {
+      const key = match[1];
+      if (!seenAssigned.has(key)) {
+        seenAssigned.add(key);
+        assignedKeys.push(key);
+      }
+      nonLhsParts.push(match[2]);
+    } else {
+      nonLhsParts.push(stmt);
+    }
+  }
+
+  const nonLhsText = nonLhsParts.join('\n');
+  const unknown = assignedKeys.filter(key => {
+    if (declaredNames.has(key)) return false;
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return !new RegExp(`\\$/?${escaped}(?![A-Za-z0-9_-])`).test(nonLhsText);
+  });
+
+  if (unknown.length === 0) return undefined;
+  return (
+    `Template '${templateId}' does not read the data you passed: ` +
+    `unknown data key${unknown.length > 1 ? 's' : ''} ${unknown.map(k => `\`${k}\``).join(', ')}. ` +
+    `Declared data keys: ${formatDeclaredDataList(declared)}. ` +
+    `Rename the keys to match (the surface would otherwise render template defaults), or author the surface with \`dsl\` instead.`
   );
 }
 

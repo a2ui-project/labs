@@ -21,6 +21,7 @@ import {join} from 'node:path';
 import {
   TemplateRegistry,
   checkTemplateData,
+  checkTemplateDslData,
   parseDeclaredDataKeys,
   parseTemplateHeader,
 } from '../src/template-registry.js';
@@ -242,5 +243,67 @@ describe('TemplateRegistry', () => {
     expect(new TemplateRegistry([{dir: join(root, 'none'), source: 'plugin'}]).renderIndex()).toBe(
       '',
     );
+  });
+});
+
+describe('checkTemplateDslData', () => {
+  const confirmGateDeclared = parseDeclaredDataKeys([
+    '/title',
+    '/summary',
+    '/confirmLabel',
+    '/confirmed',
+    '/confirmButtonLabel',
+    '/cancelLabel',
+  ]);
+
+  it('rejects undeclared top-level $/key assignments', () => {
+    const dsl = [
+      '$/title = "### Land this work"',
+      '$/actionLabel = "Push & Open PR"',
+      '$/items = [{label: "Branch", value: "main"}]',
+    ].join('\n');
+    const problem = checkTemplateDslData('confirm_gate', confirmGateDeclared, dsl);
+    expect(problem).toBeDefined();
+    expect(problem).toContain("Template 'confirm_gate' does not read the data you passed");
+    expect(problem).toContain('unknown data keys `actionLabel`, `items`');
+    expect(problem).toContain(
+      'Declared data keys: title, summary, confirmLabel, confirmed, confirmButtonLabel, cancelLabel',
+    );
+  });
+
+  it('accepts declared keys and nested path updates', () => {
+    const declared = parseDeclaredDataKeys(['/title', '/items[]', '{label,status}']);
+    const dsl = '$/title = "Board"\n$/items/0/status = "Done"\n';
+    expect(checkTemplateDslData('progress_board', declared, dsl)).toBeUndefined();
+  });
+
+  it('ignores $/key = ... inside triple-quoted strings, regular strings, and comments', () => {
+    const dsl = [
+      '// $/commented = "nope"',
+      '# $/hashComment = 1',
+      '-- $/sqlComment = 2',
+      '/* $/blockComment = 3 */',
+      '$/title = "Example: $/inline = 1"',
+      '$/summary = """',
+      'Line 1',
+      '$/tripleFake = "should be ignored"',
+      '"""',
+    ].join('\n');
+    expect(checkTemplateDslData('confirm_gate', confirmGateDeclared, dsl)).toBeUndefined();
+  });
+
+  it('allows undeclared $/key when referenced elsewhere in caller dsl', () => {
+    const dsl = ['$/customNote = "Extra context"', 'extra_text = Text($/customNote)'].join('\n');
+    expect(checkTemplateDslData('confirm_gate', confirmGateDeclared, dsl)).toBeUndefined();
+  });
+
+  it('handles raw strings with trailing backslashes and semicolon-separated statements', () => {
+    const rawDsl = '$/summary = r"""C:\\path\\"""\n$/bogus = "x"';
+    const rawProblem = checkTemplateDslData('confirm_gate', confirmGateDeclared, rawDsl);
+    expect(rawProblem).toContain('unknown data key `bogus`');
+
+    const semiDsl = '$/title = "Hi"; $/bogus = "x"';
+    const semiProblem = checkTemplateDslData('confirm_gate', confirmGateDeclared, semiDsl);
+    expect(semiProblem).toContain('unknown data key `bogus`');
   });
 });
