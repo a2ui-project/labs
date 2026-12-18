@@ -166,4 +166,20 @@ void main() {
     expect(sliderValue(4.6, 0.0, 10, 10), isA<double>());
     expect(sliderValue(7.4, 2, 12, 5), 8);
   });
+
+  test('slider values: ranges beyond the largest double or int', () {
+    // max - min overflows to infinity.
+    expect(sliderValue(0, -1e308, 1e308, 2), 0.0);
+    expect(sliderValue(1e308, -1e308, 1e308, 2), 1e308);
+    expect(sliderValue(-1e308, -1e308, 1e308, 4), -1e308);
+    expect(sliderValue(1e307, 0, 1e308, 10), 1e307);
+    // (v - min) * steps overflows.
+    expect(sliderValue(1e308, 0, 1e308, 1 << 40), 1e308);
+    // max - min wraps around as an int.
+    const int big = 9000000000000000000;
+    expect(sliderValue(0, -big, big, 2), 0);
+    expect(sliderValue(0, -big, big, 2), isA<int>());
+    expect(sliderValue(9e18, -big, big, 2), big);
+    expect(sliderValue(-9e18, -big, big, 3), -big);
+  });
 }

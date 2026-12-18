@@ -67,12 +67,27 @@ Widget buildSlider(BuildContext context, BlockArgs args) {
 /// with [steps], the nearest of the evenly spaced values, computed as
 /// `min + k × (max − min) / steps` (an integer when [min] and [max] are
 /// integers and the step is whole); otherwise [v].
+///
+/// A range beyond the largest double or int still gives values from [min] to
+/// [max]: then the steps are computed from halves, or exactly.
 num sliderValue(double v, num min, num max, int? steps) {
   if (steps == null) return v;
-  final int k = ((v - min) * steps / (max - min)).round();
-  final num range = max - min;
-  if (min is int && range is int && range % steps == 0) {
-    return min + k * (range ~/ steps);
+  final double range = max.toDouble() - min.toDouble();
+  final double position = range.isFinite
+      ? (v - min) * steps / range
+      : (v / 2 - min / 2) / (max / 2 - min / 2) * steps;
+  final int k = (position.isFinite ? position : (v - min) / range * steps)
+      .round()
+      .clamp(0, steps);
+  if (min is int && max is int) {
+    final BigInt exact = BigInt.from(max) - BigInt.from(min);
+    final BigInt step = BigInt.from(steps);
+    if (exact % step == BigInt.zero) {
+      return (BigInt.from(min) + BigInt.from(k) * (exact ~/ step)).toInt();
+    }
   }
-  return min + k * range / steps;
+  final num value = min + k * range / steps;
+  if (value.isFinite) return value;
+  final double f = k / steps;
+  return min * (1 - f) + max * f;
 }
