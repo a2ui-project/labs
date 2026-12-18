@@ -21,8 +21,8 @@ publish_to: none
 repository: https://github.com/a2ui-project/labs/tree/main/craft/packages/a2ui_craft_renderer_flutter
 
 environment:
-  sdk: ^3.10.0
-  flutter: ">=3.38.0"
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
 
 dependencies:
   a2ui_core: ^0.11.0

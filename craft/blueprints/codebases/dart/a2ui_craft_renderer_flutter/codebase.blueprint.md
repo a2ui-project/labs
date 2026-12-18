@@ -19,7 +19,7 @@ Craft templates as catalog components of the A2UI Flutter renderer (`a2ui_craft_
 
 ## **Local Technical Decisions & Overrides**
 
-- **Published A2UI packages**: `a2ui_core` ^0.8.0 and `a2ui_flutter` ^0.4.0 from pub.dev, the versions in the A2UI repository, rather than a path into `third_party/a2ui`. They need Dart 3.10 and Flutter 3.38, so this package requires those minimums (`sdk: ^3.10.0`, `flutter: ">=3.38.0"`), higher than the other Craft packages.
+- **Published A2UI packages**: `a2ui_core` ^0.11.0 and `a2ui_flutter` ^0.7.0 from pub.dev, the versions in the A2UI repository, rather than a path into `third_party/a2ui`. They need Dart 3.13 and Flutter 3.47, so this package requires those minimums (`sdk: ^3.13.0`, `flutter: ">=3.47.0"`), like the building blocks.
 - **One frame for property updates**: new arguments notify the runtime during a build, so `CraftView` renders them after that frame.
 - **v1.0 only**: schemas use the v1.0 common types, so the catalog declares protocol version 1.0.
 

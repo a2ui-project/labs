@@ -15,6 +15,9 @@
 // `LazyList` (see the `craft_building_blocks` blueprint, requirement 6).
 
 import 'package:a2ui_craft/names.dart';
+// Flutter 3.47 doesn't export ScrollCacheExtent from widgets.dart; later
+// versions do.
+// ignore: unnecessary_import
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 
