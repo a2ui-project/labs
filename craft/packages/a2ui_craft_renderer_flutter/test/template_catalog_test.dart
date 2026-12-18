@@ -23,6 +23,7 @@ import 'package:a2ui_craft_flutter/a2ui_craft_flutter.dart';
 import 'package:a2ui_craft_renderer_flutter/a2ui_craft_renderer_flutter.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
+import 'package:a2ui_flutter/v0_9/basic_catalog.dart' as v0_9;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -176,7 +177,11 @@ class _Harness {
   _Harness({
     MediaSource media = MediaSource.layout,
     Widget Function(BuildContext context, ErrorNode node)? errorBuilder,
+    this.protocol = A2uiProtocolVersion.v1_0,
   }) {
+    final CatalogImplementation basic = protocol == A2uiProtocolVersion.v0_9
+        ? v0_9.basicCatalog()
+        : basicCatalog();
     registry
       ..setPrimitiveLibrary(coreLibrary, _core)
       ..setTemplateLibrary(
@@ -196,13 +201,14 @@ class _Harness {
       registry: registry,
       library: _main,
       primitives: <LibraryName, PrimitiveWidgetLibrary>{coreLibrary: _core},
-      functions: basicCatalog().functions.values.toList(),
+      functions: basic.functions.values.toList(),
       onError: (String id, Object error) => templateErrors.add((id, error)),
       media: media,
       errorBuilder: errorBuilder,
+      protocolVersion: protocol,
     );
     processor = MessageProcessor<ComponentImplementation>(
-      catalogs: <CatalogImplementation>[catalog, basicCatalog()],
+      catalogs: <CatalogImplementation>[catalog, basic],
       validationConfig: ValidationConfig.strict,
     );
     processor.model.onAction.subscribe(actions.add);
@@ -212,6 +218,7 @@ class _Harness {
     );
   }
 
+  final A2uiProtocolVersion protocol;
   final TemplateRegistry registry = TemplateRegistry();
   late final CatalogImplementation catalog;
   late final MessageProcessor<ComponentImplementation> processor;
@@ -225,7 +232,7 @@ class _Harness {
   void send(String kind, Map<String, Object?> body) =>
       processor.processMessages(<Map<String, Object?>>[
         <String, Object?>{
-          'version': '1.0',
+          'version': protocol.jsonValue,
           kind: <String, Object?>{'surfaceId': 's', ...body},
         },
       ]);
@@ -237,10 +244,15 @@ class _Harness {
     Widget Function(Widget surface)? wrap,
   }) async {
     addTearDown(processor.model.dispose);
+    final bool v1 = protocol.isAtLeast(A2uiProtocolVersion.v1_0);
     send('createSurface', <String, Object?>{
       'catalogId': _catalogId,
-      'dataModel': ?data,
+      if (v1) 'dataModel': ?data,
     });
+    // v0.9's createSurface has no data model.
+    if (!v1 && data != null) {
+      send('updateDataModel', <String, Object?>{'path': '/', 'value': data});
+    }
     send('updateComponents', <String, Object?>{'components': components});
     await tester.pumpWidget(
       MaterialApp(
@@ -725,5 +737,91 @@ void main() {
       expect(find.text(text), findsOneWidget, reason: media.name);
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  group('a v0.9 catalog', () {
+    test('targets v0.9 with the same components and schemas', () {
+      final _Harness h = _Harness(protocol: A2uiProtocolVersion.v0_9);
+      expect(h.catalog.protocolVersion, A2uiProtocolVersion.v0_9);
+      expect(
+        h.catalog.components['Card']!.schema.value,
+        templateCatalogSchemas(h.registry, _main)['Card'],
+      );
+    });
+
+    testWidgets('renders a template on a v0.9 surface, with data and state', (
+      WidgetTester tester,
+    ) async {
+      final _Harness h = _Harness(protocol: A2uiProtocolVersion.v0_9);
+      await h.pump(
+        tester,
+        <Map<String, Object?>>[
+          <String, Object?>{
+            'id': 'root',
+            'component': 'Counter',
+            'title': <String, Object?>{'path': '/title'},
+          },
+        ],
+        data: <String, Object?>{'title': 'Clicks'},
+      );
+      await tester.pump();
+      expect(find.text('Clicks: 0'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey<String?>('inc')));
+      await tester.pump();
+      expect(find.text('Clicks: 1'), findsOneWidget);
+
+      h.send('updateDataModel', <String, Object?>{
+        'path': '/title',
+        'value': 'Taps',
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Taps: 1'), findsOneWidget, reason: 'state is kept');
+      expect(h.surface.protocolVersion, 'v0.9');
+      expect(h.errors, isEmpty);
+      expect(h.templateErrors, isEmpty);
+    });
+
+    testWidgets('a template event on a v0.9 surface is an action', (
+      WidgetTester tester,
+    ) async {
+      final _Harness h = _Harness(protocol: A2uiProtocolVersion.v0_9);
+      await h.pump(tester, <Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'root',
+          'component': 'Card',
+          'title': 'Trip',
+          'body': 'media',
+          'items': <Object?>[],
+        },
+        <String, Object?>{'id': 'media', 'component': 'Media'},
+      ]);
+      await tester.tap(find.byKey(const ValueKey<String?>('save')));
+      await tester.pump();
+      expect(h.actions.map((A2uiRendererAction a) => a.name), <String>[
+        'saved',
+      ]);
+      expect(h.errors, isEmpty);
+      expect(h.templateErrors, isEmpty);
+    });
+
+    testWidgets('a v1.0 catalog is rejected on a v0.9 surface', (
+      WidgetTester tester,
+    ) async {
+      final _Harness h = _Harness();
+      expect(
+        () => h.processor.processMessages(<Map<String, Object?>>[
+          <String, Object?>{
+            'version': A2uiProtocolVersion.v0_9.jsonValue,
+            'createSurface': <String, Object?>{
+              'surfaceId': 's',
+              'catalogId': _catalogId,
+            },
+          },
+        ]),
+        throwsA(isA<A2uiCatalogError>()),
+      );
+    });
   });
 }

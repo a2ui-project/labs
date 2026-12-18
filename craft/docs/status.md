@@ -25,7 +25,7 @@ yet.
   handlers, within limits on steps, nodes, depth and string length.
 - **Flutter**: the adapter that renders that tree (`a2ui_craft_flutter`), 19
   core building blocks (`a2ui_craft_building_blocks`), and template libraries
-  as A2UI v1.0 catalogs for `a2ui_flutter` (`a2ui_craft_renderer_flutter`),
+  as A2UI v1.0 (or v0.9) catalogs for `a2ui_flutter` (`a2ui_craft_renderer_flutter`),
   with schemas derived from the templates, two-way binding, `@checks` and
   actions.
 - **Specs and tests**: a blueprint per feature in [`blueprints/`](../blueprints/),
