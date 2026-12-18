@@ -110,6 +110,9 @@ void main() {
         'https://',
         'https:///a.png',
         'http://[::1',
+        ' https://example.com/a.png',
+        'https://example.com/a.png ',
+        'https://example.com/a.png\n',
       ];
       await render(
         tester,
