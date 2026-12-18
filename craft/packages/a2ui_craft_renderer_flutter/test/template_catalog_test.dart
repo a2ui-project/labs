@@ -726,4 +726,38 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   });
+
+  testWidgets('arguments that are not finite numbers update the template', (
+    WidgetTester tester,
+  ) async {
+    // JSON has no NaN or infinity, but a host can write them to the data
+    // model (Craft's own functions give absent instead).
+    final _Harness h = _Harness();
+    await h.pump(
+      tester,
+      <Map<String, Object?>>[
+        <String, Object?>{
+          'id': 'root',
+          'component': 'Counter',
+          'title': _bind('/title'),
+        },
+      ],
+      data: <String, Object?>{'title': 'Clicks'},
+    );
+    for (final double value in <double>[
+      double.nan,
+      double.infinity,
+      double.negativeInfinity,
+    ]) {
+      h.surface.dataModel.set('/title', value);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: '$value');
+    }
+    h.surface.dataModel.set('/title', 'Taps');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Taps: 0'), findsOneWidget);
+    expect(h.errors, isEmpty);
+  });
 }
