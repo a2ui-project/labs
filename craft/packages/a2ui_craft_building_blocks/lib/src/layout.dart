@@ -377,11 +377,10 @@ class RenderGridLayout extends RenderBox
   int _columns(double width) {
     final int count = childCount;
     if (count == 0) return 1;
-    final int fit = math.max(
-      1,
-      ((width + _gap) / (_minColumnWidth + _gap)).floor(),
-    );
-    return math.min(fit, count);
+    final double fit = (width + _gap) / (_minColumnWidth + _gap);
+    // A tiny minimum can make the quotient too large to floor.
+    if (!(fit < count)) return count;
+    return math.max(1, fit.floor());
   }
 
   double _track(double width, int columns) =>

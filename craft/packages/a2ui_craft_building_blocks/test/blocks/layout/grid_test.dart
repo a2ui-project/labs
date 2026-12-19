@@ -84,6 +84,22 @@ void main() {
       expect(boxRect(tester, '#000003'), const Rect.fromLTWH(0, 20, 200, 30));
     });
 
+    testWidgets('a minimum too small to divide by gives a column a child', (
+      WidgetTester tester,
+    ) async {
+      // (400 + 0) / 5e-324 is beyond the largest double.
+      await render(
+        tester,
+        'widget root = Grid(minColumnWidth: 5e-324, children: [${cells(3)}]);',
+      );
+      expect(tester.takeException(), isNull);
+      const double track = 400 / 3;
+      expect(
+        boxRect(tester, '#000003'),
+        const Rect.fromLTWH(2 * track, 0, track, 30),
+      );
+    });
+
     testWidgets('a fixed width keeps its width in its cell', (
       WidgetTester tester,
     ) async {
