@@ -18,6 +18,13 @@
 import 'package:a2ui_craft/a2ui_craft.dart';
 import 'package:a2ui_craft_building_blocks/a2ui_craft_building_blocks.dart';
 import 'package:a2ui_craft_flutter/a2ui_craft_flutter.dart';
+import 'package:flutter/rendering.dart'
+    show
+        CacheExtentStyle,
+        ContainerParentDataMixin,
+        RenderSliver,
+        RenderViewportBase,
+        ScrollCacheExtent;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -117,4 +124,21 @@ String sized(String color, num w, num h) =>
 Rect rectOf(Element element) {
   final RenderBox box = element.renderObject! as RenderBox;
   return box.localToGlobal(Offset.zero) & box.size;
+}
+
+/// The pixels the first scroll view builds beyond each edge of its view: the
+/// framework's default cache extent, which Flutter versions set in pixels
+/// (250) or as a fraction of the view, resolved for this view.
+double cacheExtentPixels(WidgetTester tester) {
+  final RenderViewportBase<ContainerParentDataMixin<RenderSliver>> viewport =
+      tester.renderObject(find.byType(Viewport).first);
+  final ScrollCacheExtent extent = viewport.scrollCacheExtent;
+  return switch (extent.style) {
+    CacheExtentStyle.pixel => extent.value,
+    CacheExtentStyle.viewport =>
+      extent.value *
+          (viewport.axis == Axis.vertical
+              ? viewport.size.height
+              : viewport.size.width),
+  };
 }
