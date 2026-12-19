@@ -174,12 +174,23 @@ void main() {
     expect(sliderValue(-1e308, -1e308, 1e308, 4), -1e308);
     expect(sliderValue(1e307, 0, 1e308, 10), 1e307);
     // (v - min) * steps overflows.
-    expect(sliderValue(1e308, 0, 1e308, 1 << 40), 1e308);
+    expect(sliderValue(1e308, 0, 1e308, 1099511627776), 1e308);
     // max - min wraps around as an int.
     const int big = 9000000000000000000;
     expect(sliderValue(0, -big, big, 2), 0);
     expect(sliderValue(0, -big, big, 2), isA<int>());
     expect(sliderValue(9e18, -big, big, 2), big);
     expect(sliderValue(-9e18, -big, big, 3), -big);
+  });
+
+  test('slider values: ranges that vanish as doubles, positions beyond', () {
+    // Adjacent ints whose doubles are equal: the double range is 0.
+    const int two53 = 9007199254740992;
+    expect(sliderValue(two53.toDouble(), two53, two53 + 1, 1), two53);
+    // A position far beyond a tiny range.
+    expect(sliderValue(1e308, 0, 1e-308, 10), 1e-308);
+    expect(sliderValue(-1e308, 0, 1e-308, 10), 0);
+    // Whole doubles beyond 2^63 stay on the double path (ints on the web).
+    expect(sliderValue(1e308, -1e308, 1e308, 2), 1e308);
   });
 }

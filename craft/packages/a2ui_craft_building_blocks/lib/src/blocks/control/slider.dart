@@ -22,6 +22,9 @@ import '../../values.dart';
 import '../shared.dart';
 import 'control.dart';
 
+/// 2^63, exactly, as a double.
+const double _twoTo63 = 9223372036854775808.0;
+
 /// Builds `Slider`.
 Widget buildSlider(BuildContext context, BlockArgs args) {
   final num min = switch (args['min']) {
@@ -73,13 +76,24 @@ Widget buildSlider(BuildContext context, BlockArgs args) {
 num sliderValue(double v, num min, num max, int? steps) {
   if (steps == null) return v;
   final double range = max.toDouble() - min.toDouble();
-  final double position = range.isFinite
-      ? (v - min) * steps / range
-      : (v / 2 - min / 2) / (max / 2 - min / 2) * steps;
-  final int k = (position.isFinite ? position : (v - min) / range * steps)
-      .round()
-      .clamp(0, steps);
-  if (min is int && max is int) {
+  final int k;
+  if (range <= 0) {
+    // Adjacent ints can share a double.
+    k = 0;
+  } else {
+    final double clamped = v.clamp(min.toDouble(), max.toDouble());
+    final double position = range.isFinite
+        ? (clamped - min) * steps / range
+        : (clamped / 2 - min / 2) / (max / 2 - min / 2) * steps;
+    k = (position.isFinite ? position : (clamped - min) / range * steps)
+        .round()
+        .clamp(0, steps);
+  }
+  // On the web, whole doubles are ints too: keep huge ones off BigInt.
+  if (min is int &&
+      max is int &&
+      min.abs() <= _twoTo63 &&
+      max.abs() <= _twoTo63) {
     final BigInt exact = BigInt.from(max) - BigInt.from(min);
     final BigInt step = BigInt.from(steps);
     if (exact % step == BigInt.zero) {
