@@ -11,7 +11,7 @@ Read and use the `sideshow` skill (`render_sideshow`) instead of plain prose or 
 - Compare architectural options with blast-radius consequences (`consequence_cards` or `ChoiceCards`), compare 3 or more options on 3 or more criteria (`comparison_matrix`), or tune API or schema parameters (`contract_workbench`).
 - Compose multi-concern surfaces with `sections: [{id?, block, data?}]` (combining `kpi_strip`, `diff_list`, `code_snippet`, `log_panel`, `tree_panel`, `chart_section`, `decision_group`, `status_grid`, `transition_tabs`, `wave_dag`) or improvise custom A2UI Express (`dsl` without `template`, calling `sideshow_instructions` first) whenever a turn combines two concerns, splits across orthogonal axes, previews candidate layouts in `Tabs`, tunes thresholds with `Slider`, or inspects diffs/logs/trees (`CodeDiff`, `CodeBlock`, `LogViewer`, `TreeView`, `KeyValueList`, `FilterBar`).
 - Use the new developer templates (`patch_review`, `ci_failure_triage`, `pipeline_monitor`, `release_checklist`, `eval_comparison`, inline `chart_card`) for recurring engineering workflows instead of walls of Markdown.
-- Gate a consequential action such as a PR action or branch deletion (`confirm_gate`).
+- Gate a consequential action such as a PR action or branch deletion (`confirm_gate` in `mode: "inline"`).
 - Present 3 or more items to triage (`triage_matrix`), sequence into waves (`sections[]` with `wave_dag`), walk through state transitions (`sections[]` with `transition_tabs`), or track live across phases (`progress_board`).
 - Present a table of PRs or CLs with states and CI status (`stack_board`).
 - Present an implementation plan's waves, PRs, and open questions (`plan_overview`).

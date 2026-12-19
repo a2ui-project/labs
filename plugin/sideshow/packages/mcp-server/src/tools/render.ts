@@ -29,7 +29,11 @@ import {
   ExpressWorkerError,
   ExpressWorkerUnavailableError,
 } from '../express-worker.js';
-import {checkTemplateData, type TemplateRegistry} from '../template-registry.js';
+import {
+  checkTemplateData,
+  checkTemplateDslData,
+  type TemplateRegistry,
+} from '../template-registry.js';
 import {composeSections, type RenderFooter, type RenderSection} from '../section-composer.js';
 import {
   checkChoicePresets,
@@ -135,9 +139,8 @@ export const renderA2uiSchema = {
   mode: z
     .enum(['pane', 'inline'])
     .optional()
-    .default('pane')
     .describe(
-      'Rendering destination: "pane" (live AuxPane side panel) or "inline" (embedded interactive chat card).',
+      'Rendering destination: "pane" (live AuxPane side panel) or "inline" (embedded interactive chat card). Defaults to "inline" for inline-surface templates (such as confirm_gate and chart_card), and "pane" otherwise.',
     ),
   data: z
     .union([z.record(z.unknown()), z.string()])
@@ -298,6 +301,24 @@ export function formatDataAsExpressDsl(data: unknown): string | ToolResult {
   return lines.join('\n');
 }
 
+/**
+ * Resolves the effective render mode for a `render_sideshow` call.
+ * Explicit caller `mode` always wins; when omitted, templates declaring
+ * `@sideshow surface=inline` default to `'inline'`, and all other calls default to `'pane'`.
+ */
+export function resolveRenderMode(
+  explicitMode: 'pane' | 'inline' | undefined,
+  templateId: string | undefined,
+  templates: TemplateRegistry | undefined,
+): 'pane' | 'inline' {
+  if (explicitMode) return explicitMode;
+  if (templateId && templates) {
+    const entry = templates.resolve(templateId);
+    if (entry?.surface === 'inline') return 'inline';
+  }
+  return 'pane';
+}
+
 /** Distinguishes a `ToolResult` error from a parsed data record. */
 function isToolError(value: Record<string, unknown> | ToolResult): value is ToolResult {
   return (value as ToolResult).isError === true;
@@ -418,11 +439,15 @@ export async function resolveMessages(
       );
     }
     try {
-      if (parsedData) {
-        const entry = deps.templates.resolve(args.template as string);
-        if (entry) {
+      const entry = deps.templates.resolve(args.template as string);
+      if (entry) {
+        if (parsedData) {
           const problem = checkTemplateData(entry.id, entry.declaredData, parsedData);
           if (problem) return errorResult(problem);
+        }
+        if (callerDsl) {
+          const dslProblem = checkTemplateDslData(entry.id, entry.declaredData, callerDsl);
+          if (dslProblem) return errorResult(dslProblem);
         }
       }
       source = deps.templates.inflate(args.template as string, surfaceId, {
@@ -621,8 +646,10 @@ export async function handleRenderA2ui(
     };
   }
 
+  const effectiveMode = resolveRenderMode(args.mode, args.template, deps.templates);
+
   // 1. INLINE MODE: Standalone self-contained card
-  if (args.mode === 'inline') {
+  if (effectiveMode === 'inline') {
     const presets = checkChoicePresets(parsedMessages);
     const presetError = formatPresetErrors(presets);
     if (presetError) return errorResult(presetError);
