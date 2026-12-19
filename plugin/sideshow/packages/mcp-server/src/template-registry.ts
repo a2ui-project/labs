@@ -248,20 +248,37 @@ function isRawStringStart(dsl: string, i: number): boolean {
   return dsl[i + 1] === '"';
 }
 
+const INTERPOLATED_KEY_RE = /\$\{\/([A-Za-z0-9_-]+)(?:\/[^}]*)?\}/g;
+
+function collectInterpolatedKeys(text: string, into: Set<string>): void {
+  for (const match of text.matchAll(INTERPOLATED_KEY_RE)) {
+    into.add(match[1]);
+  }
+}
+
 /**
  * Replaces Express string literals (`"""..."""`, `"..."`, `'...'`, and raw `r"..."`/`r"""..."""`)
- * and comments (`//`, `#`, `--`, `/* ... *\/`) with spaces while preserving line breaks.
+ * and comments (`//`, `#`, `--`, `/* ... *\/`) with spaces while preserving line breaks, and
+ * collects top-level `${/<key>}` interpolation keys found inside string literals.
  */
-function stripDslStringsAndComments(dsl: string): string {
+function stripDslStringsAndComments(dsl: string): {
+  stripped: string;
+  interpolatedKeys: Set<string>;
+} {
   const out: string[] = [];
+  const interpolatedKeys = new Set<string>();
   let i = 0;
   while (i < dsl.length) {
     const raw = isRawStringStart(dsl, i);
     const strPos = raw ? i + 1 : i;
     if (dsl.startsWith('"""', strPos)) {
-      i = consumeTripleString(dsl, strPos + 3, raw, out);
+      const end = consumeTripleString(dsl, strPos + 3, raw, out);
+      collectInterpolatedKeys(dsl.slice(strPos + 3, end), interpolatedKeys);
+      i = end;
     } else if (raw || dsl[i] === '"' || dsl[i] === "'") {
-      i = consumeQuotedString(dsl, strPos + 1, dsl[strPos], raw, out);
+      const end = consumeQuotedString(dsl, strPos + 1, dsl[strPos], raw, out);
+      collectInterpolatedKeys(dsl.slice(strPos + 1, end), interpolatedKeys);
+      i = end;
     } else if (dsl.startsWith('//', i) || dsl.startsWith('--', i) || dsl[i] === '#') {
       const nl = dsl.indexOf('\n', i);
       i = nl === -1 ? dsl.length : nl;
@@ -272,7 +289,7 @@ function stripDslStringsAndComments(dsl: string): string {
       i += 1;
     }
   }
-  return out.join('');
+  return {stripped: out.join(''), interpolatedKeys};
 }
 
 const DSL_DATA_ASSIGN_RE = /^\s*\$\/([A-Za-z0-9_-]+)(?:\/[^\s=]*)?\s*=(?!=)(.*)$/;
@@ -299,7 +316,7 @@ export function checkTemplateDslData(
 ): string | undefined {
   if (declared.length === 0 || !dsl.trim()) return undefined;
   const declaredNames = new Set(declared.map(k => k.name));
-  const stripped = stripDslStringsAndComments(dsl);
+  const {stripped, interpolatedKeys} = stripDslStringsAndComments(dsl);
   const assignedKeys: string[] = [];
   const seenAssigned = new Set<string>();
   const nonLhsParts: string[] = [];
@@ -320,7 +337,7 @@ export function checkTemplateDslData(
 
   const nonLhsText = nonLhsParts.join('\n');
   const unknown = assignedKeys.filter(key => {
-    if (declaredNames.has(key)) return false;
+    if (declaredNames.has(key) || interpolatedKeys.has(key)) return false;
     const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return !new RegExp(`\\$/?${escaped}(?![A-Za-z0-9_-])`).test(nonLhsText);
   });

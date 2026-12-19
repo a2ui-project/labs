@@ -297,6 +297,19 @@ describe('checkTemplateDslData', () => {
     expect(checkTemplateDslData('confirm_gate', confirmGateDeclared, dsl)).toBeUndefined();
   });
 
+  it('allows undeclared $/key referenced via ${/key} string interpolation in custom overrides', () => {
+    const dsl = [
+      '$/apiVersion = "v2"',
+      'preview_text = Text(formatString("**Preview:** `${/title}` (${/apiVersion})"))',
+    ].join('\n');
+    expect(checkTemplateDslData('confirm_gate', confirmGateDeclared, dsl)).toBeUndefined();
+
+    const commentedOnly = ['$/apiVersion = "v2"', '// ${/apiVersion}'].join('\n');
+    expect(checkTemplateDslData('confirm_gate', confirmGateDeclared, commentedOnly)).toContain(
+      'unknown data key `apiVersion`',
+    );
+  });
+
   it('handles raw strings with trailing backslashes and semicolon-separated statements', () => {
     const rawDsl = '$/summary = r"""C:\\path\\"""\n$/bogus = "x"';
     const rawProblem = checkTemplateDslData('confirm_gate', confirmGateDeclared, rawDsl);
