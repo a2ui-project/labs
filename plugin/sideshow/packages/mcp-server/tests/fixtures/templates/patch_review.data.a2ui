@@ -1,0 +1,2 @@
+$/title = "### Patch Review: sideshow"
+$/items = [{path: "src/app.ts", unified: "@@ -1,2 +1,2 @@\n-old\n+new", language: "ts", options: [{value: "approve", label: "Approve", badge: "Recommended", tone: "success"}, {value: "skip", label: "Skip", quiet: true}], choice: ["approve"]}]

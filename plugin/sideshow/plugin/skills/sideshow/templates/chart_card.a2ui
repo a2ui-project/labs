@@ -1,0 +1,14 @@
+// @sideshow id=chart_card surface=inline
+// @summary Compact inline chart card supporting all 8 chart variants via main_chart override.
+// @data /title /labels[] /series[] {name,values} /xAxisLabel /yAxisLabel
+// @action inspect_chart
+// @customize main_chart
+
+$/title = "Chart"
+$/labels = []
+$/series = []
+$/xAxisLabel = ""
+$/yAxisLabel = ""
+
+main_chart = Chart("horizontal-bar", $/series, $/labels, $/title, $/xAxisLabel, $/yAxisLabel, 190, false, true, _, Event("inspect_chart"))
+root = Card(main_chart)

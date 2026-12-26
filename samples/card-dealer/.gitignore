@@ -1,0 +1,9 @@
+logs/
+*.jsonl
+client/dist/
+client/node_modules/
+client/.yarn/install-state.gz
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

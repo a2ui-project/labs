@@ -1,0 +1,28 @@
+{
+  "name": "@a2ui-labs/typeahead-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Lit + A2UI v1.0 client for the Typeahead decision-model demo.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@a2ui/lit": "^0.17.0",
+    "@a2ui/markdown-it": "^0.2.5",
+    "@a2ui/web_core": "^0.17.0",
+    "@lit-labs/signals": "^0.3.0",
+    "@lit/context": "^1.1.6",
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "jsdom": "^29.1.1",
+    "typescript": "^5.9.2",
+    "vite": "^8.0.16",
+    "vitest": "^4.1.8"
+  }
+}

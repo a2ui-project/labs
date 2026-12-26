@@ -1,0 +1,16 @@
+// @sideshow id=patch_review surface=pane
+// @summary Review unified diffs with per-file approval choices and shared notes.
+// @data /title /intro /items[] {path,unified,language,options,choice} /note /submitLabel
+// @action submit_patch_review
+// @customize submit_btn
+
+$/title = "### Patch Review"
+$/intro = "Approve, edit, or skip each proposed file change."
+$/items = []
+$/note = ""
+$/submitLabel = "Submit Review"
+
+root = Card(Column([Text($/title), Text($/intro, "caption"), patch_list, Divider(), TextField("Overall review notes", $/note), Row([submit_btn], "end", "center")]))
+patch_list = List(_template($/items, patch_card))
+patch_card = Card(Column([CodeDiff($path, _, $unified, $language), ChoiceCards($options, $choice, "mutuallyExclusive", "horizontal")]))
+submit_btn = Button(Text($/submitLabel), "primary", Event("submit_patch_review", {items: $/items, note: $/note}))

@@ -1,0 +1,13 @@
+// @sideshow kind=block id=transition_tabs export=trans_root
+// @summary Mermaid state diagram above per-transition policy notes (replaces state_walkthrough).
+// @data /title /diagram /t1Desc /t2Desc
+
+$/title = ""
+$/diagram = ""
+$/t1Desc = ""
+$/t2Desc = ""
+
+trans_head = Text($/title)
+trans_diag = Text($/diagram)
+trans_tabs = Tabs([{title: "Transition 1", child: Text($/t1Desc)}, {title: "Transition 2", child: Text($/t2Desc)}])
+trans_root = Column([trans_head, trans_diag, trans_tabs])

@@ -1,0 +1,14 @@
+// @sideshow kind=block id=chart_section export=chart_root
+// @summary Interactive bar chart with title and caption summary.
+// @data /title /caption /labels[] /series[] {name,values} /xAxisLabel /yAxisLabel
+
+$/title = ""
+$/caption = ""
+$/labels = []
+$/series = []
+$/xAxisLabel = ""
+$/yAxisLabel = ""
+
+chart_el = Chart("bar", $/series, $/labels, $/title, $/xAxisLabel, $/yAxisLabel, 220, true, true)
+chart_cap = Text($/caption, "caption")
+chart_root = Column([chart_el, chart_cap])

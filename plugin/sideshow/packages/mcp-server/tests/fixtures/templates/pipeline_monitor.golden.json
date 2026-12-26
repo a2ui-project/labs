@@ -1,0 +1,178 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "pipeline_monitor",
+      "sendDataModel": true,
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "root_child"
+        },
+        {
+          "id": "root_child",
+          "component": "Column",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "root_child_children_0",
+            "root_child_children_1",
+            "root_child_children_2",
+            "root_child_children_3",
+            "root_child_children_4",
+            "root_child_children_5",
+            "root_child_children_6"
+          ]
+        },
+        {
+          "id": "root_child_children_0",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/title"
+          }
+        },
+        {
+          "id": "root_child_children_1",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/subtitle"
+          },
+          "variant": "caption"
+        },
+        {
+          "id": "root_child_children_2",
+          "component": "Stepper",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "steps": {
+            "@path": "/steps"
+          },
+          "current": {
+            "@path": "/current"
+          },
+          "tone": "active"
+        },
+        {
+          "id": "root_child_children_3",
+          "component": "KeyValueList",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "items": {
+            "@path": "/meta"
+          },
+          "layout": "strip"
+        },
+        {
+          "id": "root_child_children_4",
+          "component": "LogViewer",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "entries": {
+            "@path": "/entries"
+          },
+          "searchable": true,
+          "maxHeight": 280
+        },
+        {
+          "id": "root_child_children_5",
+          "component": "Divider",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+        },
+        {
+          "id": "root_child_children_6",
+          "component": "Row",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "refresh_btn",
+            "ack_btn"
+          ],
+          "justify": "spaceBetween",
+          "align": "center"
+        },
+        {
+          "id": "refresh_btn",
+          "component": "Button",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "refresh_btn_child",
+          "variant": "default",
+          "action": {
+            "event": {
+              "name": "refresh_pipeline",
+              "context": {
+                "_oneShot": false
+              }
+            }
+          }
+        },
+        {
+          "id": "refresh_btn_child",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/refreshLabel"
+          }
+        },
+        {
+          "id": "ack_btn",
+          "component": "Button",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "ack_btn_child",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "acknowledge_pipeline"
+            }
+          }
+        },
+        {
+          "id": "ack_btn_child",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/ackLabel"
+          }
+        }
+      ],
+      "dataModel": {
+        "subtitle": "",
+        "refreshLabel": "Retry / Refresh",
+        "ackLabel": "Acknowledge",
+        "title": "### Copybara Roll #42",
+        "steps": [
+          {
+            "label": "Sync"
+          },
+          {
+            "label": "Build"
+          },
+          {
+            "label": "TAP"
+          },
+          {
+            "label": "Submit"
+          }
+        ],
+        "current": 2,
+        "meta": [
+          {
+            "label": "CL",
+            "value": "cl/123456"
+          },
+          {
+            "label": "Targets",
+            "value": "42/42",
+            "tone": "success"
+          }
+        ],
+        "entries": [
+          {
+            "timestamp": "10:01",
+            "level": "INFO",
+            "tone": "info",
+            "message": "TAP build green"
+          }
+        ]
+      }
+    }
+  }
+]

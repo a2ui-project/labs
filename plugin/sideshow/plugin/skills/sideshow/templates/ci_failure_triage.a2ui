@@ -1,0 +1,16 @@
+// @sideshow id=ci_failure_triage surface=pane
+// @summary Group failing CI jobs with stack traces and per-group fix/retry/ignore choices.
+// @data /title /subtitle /items[] {status,tone,label,detail,entries,options,choice} /note /submitLabel
+// @action submit_ci_triage
+// @customize submit_btn
+
+$/title = "### CI Failure Triage"
+$/subtitle = "Inspect failure traces and choose a disposition per group."
+$/items = []
+$/note = ""
+$/submitLabel = "Apply Triage"
+
+root = Card(Column([Text($/title), Text($/subtitle, "caption"), ProgressBar(_, _, _, $/items), ci_list, Divider(), TextField("Notes", $/note), Row([submit_btn], "end", "center")]))
+ci_list = List(_template($/items, ci_card))
+ci_card = Card(Column([Row([Text($label, "body", 1), Badge($status, $tone)], "spaceBetween", "center"), Text($detail, "caption"), LogViewer($entries, _, _, false, 220), ChoiceCards($options, $choice, "mutuallyExclusive", "horizontal")]))
+submit_btn = Button(Text($/submitLabel), "primary", Event("submit_ci_triage", {items: $/items, note: $/note}))

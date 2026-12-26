@@ -1,0 +1,13 @@
+# Local runtime logs and generated artifacts
+logs/
+*.jsonl
+.env
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Client build and dependencies
+client/dist/
+client/node_modules/

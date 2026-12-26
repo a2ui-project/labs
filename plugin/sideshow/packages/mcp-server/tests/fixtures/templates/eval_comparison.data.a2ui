@@ -1,0 +1,5 @@
+$/title = "### Skill Eval Comparison"
+$/kpis = [{label: "Pass rate", value: "92%", delta: "+4%", tone: "success"}]
+$/labels = ["Core", "Edge", "Perf"]
+$/series = [{name: "Baseline", values: [88, 80, 90]}, {name: "Candidate", values: [94, 88, 95]}]
+$/cases = [{id: "case-1", status: {text: "Pass", tone: "success"}, delta: "+1", note: "Fixed flake"}]

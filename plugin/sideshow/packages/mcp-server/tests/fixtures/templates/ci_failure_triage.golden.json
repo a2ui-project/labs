@@ -1,0 +1,234 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "ci_failure_triage",
+      "sendDataModel": true,
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "root_child"
+        },
+        {
+          "id": "root_child",
+          "component": "Column",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "root_child_children_0",
+            "root_child_children_1",
+            "root_child_children_2",
+            "ci_list",
+            "root_child_children_4",
+            "root_child_children_5",
+            "root_child_children_6"
+          ]
+        },
+        {
+          "id": "root_child_children_0",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/title"
+          }
+        },
+        {
+          "id": "root_child_children_1",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/subtitle"
+          },
+          "variant": "caption"
+        },
+        {
+          "id": "root_child_children_2",
+          "component": "ProgressBar",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "items": {
+            "@path": "/items"
+          }
+        },
+        {
+          "id": "root_child_children_4",
+          "component": "Divider",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+        },
+        {
+          "id": "root_child_children_5",
+          "component": "TextField",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "label": "Notes",
+          "value": {
+            "@path": "/note"
+          }
+        },
+        {
+          "id": "root_child_children_6",
+          "component": "Row",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "submit_btn"
+          ],
+          "justify": "end",
+          "align": "center"
+        },
+        {
+          "id": "ci_list",
+          "component": "List",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": {
+            "path": "/items",
+            "componentId": "ci_card"
+          }
+        },
+        {
+          "id": "ci_card",
+          "component": "Card",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "ci_card_child"
+        },
+        {
+          "id": "ci_card_child",
+          "component": "Column",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "ci_card_child_children_0",
+            "ci_card_child_children_1",
+            "ci_card_child_children_2",
+            "ci_card_child_children_3"
+          ]
+        },
+        {
+          "id": "ci_card_child_children_0",
+          "component": "Row",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "ci_card_child_children_0_children_0",
+            "ci_card_child_children_0_children_1"
+          ],
+          "justify": "spaceBetween",
+          "align": "center"
+        },
+        {
+          "id": "ci_card_child_children_0_children_0",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "label"
+          },
+          "variant": "body",
+          "weight": 1
+        },
+        {
+          "id": "ci_card_child_children_0_children_1",
+          "component": "Badge",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "text": {
+            "@path": "status"
+          },
+          "tone": {
+            "@path": "tone"
+          }
+        },
+        {
+          "id": "ci_card_child_children_1",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "detail"
+          },
+          "variant": "caption"
+        },
+        {
+          "id": "ci_card_child_children_2",
+          "component": "LogViewer",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "entries": {
+            "@path": "entries"
+          },
+          "searchable": false,
+          "maxHeight": 220
+        },
+        {
+          "id": "ci_card_child_children_3",
+          "component": "ChoiceCards",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "options": {
+            "@path": "options"
+          },
+          "value": {
+            "@path": "choice"
+          },
+          "variant": "mutuallyExclusive",
+          "direction": "horizontal"
+        },
+        {
+          "id": "submit_btn",
+          "component": "Button",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "submit_btn_child",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "submit_ci_triage",
+              "context": {
+                "items": {
+                  "@path": "/items"
+                },
+                "note": {
+                  "@path": "/note"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "submit_btn_child",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/submitLabel"
+          }
+        }
+      ],
+      "dataModel": {
+        "subtitle": "Inspect failure traces and choose a disposition per group.",
+        "note": "",
+        "submitLabel": "Apply Triage",
+        "title": "### CI Failure Triage",
+        "items": [
+          {
+            "status": "Failed",
+            "tone": "danger",
+            "label": "mcp-server unit tests",
+            "detail": "1 assertion failed",
+            "entries": [
+              {
+                "level": "ERR",
+                "tone": "danger",
+                "message": "Expected 200, got 500"
+              }
+            ],
+            "options": [
+              {
+                "value": "fix",
+                "label": "Fix",
+                "badge": "Recommended",
+                "tone": "success"
+              },
+              {
+                "value": "retry",
+                "label": "Retry"
+              }
+            ],
+            "choice": [
+              "fix"
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

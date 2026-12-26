@@ -1,0 +1,5 @@
+$/title = "### Copybara Roll #42"
+$/steps = [{label: "Sync"}, {label: "Build"}, {label: "TAP"}, {label: "Submit"}]
+$/current = 2
+$/meta = [{label: "CL", value: "cl/123456"}, {label: "Targets", value: "42/42", tone: "success"}]
+$/entries = [{timestamp: "10:01", level: "INFO", tone: "info", message: "TAP build green"}]

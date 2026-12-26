@@ -1,0 +1,18 @@
+// @sideshow id=pipeline_monitor surface=pane
+// @summary Live pipeline status with stage stepper, metadata strip, log stream, and repeatable refresh.
+// @data /title /subtitle /steps[] {label,detail} /current /meta[] {label,value,delta,tone} /entries[] {timestamp,level,tone,message,detail} /refreshLabel /ackLabel
+// @action acknowledge_pipeline
+// @customize refresh_btn ack_btn
+
+$/title = "### Pipeline Monitor"
+$/subtitle = ""
+$/steps = []
+$/current = 0
+$/meta = []
+$/entries = []
+$/refreshLabel = "Retry / Refresh"
+$/ackLabel = "Acknowledge"
+
+root = Card(Column([Text($/title), Text($/subtitle, "caption"), Stepper($/steps, $/current, "active"), KeyValueList($/meta, "strip"), LogViewer($/entries, _, _, true, 280), Divider(), Row([refresh_btn, ack_btn], "spaceBetween", "center")]))
+refresh_btn = Button(Text($/refreshLabel), "default", Event("refresh_pipeline", {_oneShot: false}))
+ack_btn = Button(Text($/ackLabel), "primary", Event("acknowledge_pipeline"))

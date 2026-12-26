@@ -1,0 +1,179 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "patch_review",
+      "sendDataModel": true,
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "root_child"
+        },
+        {
+          "id": "root_child",
+          "component": "Column",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "root_child_children_0",
+            "root_child_children_1",
+            "patch_list",
+            "root_child_children_3",
+            "root_child_children_4",
+            "root_child_children_5"
+          ]
+        },
+        {
+          "id": "root_child_children_0",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/title"
+          }
+        },
+        {
+          "id": "root_child_children_1",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/intro"
+          },
+          "variant": "caption"
+        },
+        {
+          "id": "root_child_children_3",
+          "component": "Divider",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
+        },
+        {
+          "id": "root_child_children_4",
+          "component": "TextField",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "label": "Overall review notes",
+          "value": {
+            "@path": "/note"
+          }
+        },
+        {
+          "id": "root_child_children_5",
+          "component": "Row",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "submit_btn"
+          ],
+          "justify": "end",
+          "align": "center"
+        },
+        {
+          "id": "patch_list",
+          "component": "List",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": {
+            "path": "/items",
+            "componentId": "patch_card"
+          }
+        },
+        {
+          "id": "patch_card",
+          "component": "Card",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "patch_card_child"
+        },
+        {
+          "id": "patch_card_child",
+          "component": "Column",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "children": [
+            "patch_card_child_children_0",
+            "patch_card_child_children_1"
+          ]
+        },
+        {
+          "id": "patch_card_child_children_0",
+          "component": "CodeDiff",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "path": {
+            "@path": "path"
+          },
+          "unified": {
+            "@path": "unified"
+          },
+          "language": {
+            "@path": "language"
+          }
+        },
+        {
+          "id": "patch_card_child_children_1",
+          "component": "ChoiceCards",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/sideshow/catalog.json",
+          "options": {
+            "@path": "options"
+          },
+          "value": {
+            "@path": "choice"
+          },
+          "variant": "mutuallyExclusive",
+          "direction": "horizontal"
+        },
+        {
+          "id": "submit_btn",
+          "component": "Button",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "child": "submit_btn_child",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "submit_patch_review",
+              "context": {
+                "items": {
+                  "@path": "/items"
+                },
+                "note": {
+                  "@path": "/note"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "submit_btn_child",
+          "component": "Text",
+          "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+          "text": {
+            "@path": "/submitLabel"
+          }
+        }
+      ],
+      "dataModel": {
+        "intro": "Approve, edit, or skip each proposed file change.",
+        "note": "",
+        "submitLabel": "Submit Review",
+        "title": "### Patch Review: sideshow",
+        "items": [
+          {
+            "path": "src/app.ts",
+            "unified": "@@ -1,2 +1,2 @@\n-old\n+new",
+            "language": "ts",
+            "options": [
+              {
+                "value": "approve",
+                "label": "Approve",
+                "badge": "Recommended",
+                "tone": "success"
+              },
+              {
+                "value": "skip",
+                "label": "Skip",
+                "quiet": true
+              }
+            ],
+            "choice": [
+              "approve"
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

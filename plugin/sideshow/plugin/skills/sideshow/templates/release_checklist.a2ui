@@ -1,0 +1,20 @@
+// @sideshow id=release_checklist surface=pane
+// @summary Multi-package release orchestrator with stepper, package table, changelog diff, and gated publish.
+// @data /title /subtitle /steps[] {label,detail} /current /packages[] {pkg,version,status} /changelogPath /changelogDiff /confirmLabel /confirmed /submitLabel
+// @action approve_release
+// @customize pkg_table submit_btn
+
+$/title = "### Release Checklist"
+$/subtitle = "Verify package versions and changelog diff before publishing."
+$/steps = []
+$/current = 0
+$/packages = []
+$/changelogPath = "CHANGELOG.md"
+$/changelogDiff = ""
+$/confirmLabel = "I reviewed the dry-run and changelog diff."
+$/confirmed = false
+$/submitLabel = "Publish Release"
+
+root = Card(Column([Text($/title), Text($/subtitle, "caption"), Stepper($/steps, $/current, "active"), pkg_table, Collapsible("Changelog diff preview", CodeDiff($/changelogPath, _, $/changelogDiff, "markdown")), Divider(), CheckBox($/confirmLabel, $/confirmed), Row([submit_btn], "end", "center")]))
+pkg_table = Table([{key: "pkg", label: "Package"}, {key: "version", label: "Version"}, {key: "status", label: "Status", kind: "badge"}], $/packages, _, _, true)
+submit_btn = Button(Text($/submitLabel), "primary", Event("approve_release", {confirmed: $/confirmed}), _, [?and([$/confirmed, true], "Confirm the dry-run before publishing.")])

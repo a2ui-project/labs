@@ -1,0 +1,33 @@
+{
+  "name": "@a2ui/decision-playground",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A2UI Decision Playground Client (Lit)",
+  "type": "module",
+  "packageManager": "yarn@4.13.0",
+  "scripts": {
+    "build": "tsc --pretty",
+    "dev": "vite dev",
+    "test": "tsc --pretty && vitest run --environment jsdom --dir tests",
+    "demo:playground": "cd ../agent && ./run.sh"
+  },
+  "keywords": [],
+  "author": "Google",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "jsdom": "^29.1.1",
+    "typescript": "6.0.3",
+    "vite": "^8.0.16",
+    "vitest": "^4.1.8"
+  },
+  "dependencies": {
+    "@a2a-js/sdk": "^0.3.13",
+    "@a2ui/lit": "^0.17.1",
+    "@a2ui/markdown-it": "^0.2.6",
+    "@a2ui/web_core": "^0.18.0",
+    "@lit-labs/signals": "^0.3.0",
+    "@lit/context": "^1.1.6",
+    "@types/node": "^25.9.3",
+    "lit": "^3.3.3"
+  }
+}

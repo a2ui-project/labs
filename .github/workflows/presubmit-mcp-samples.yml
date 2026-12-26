@@ -1,0 +1,104 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Builds the A2UI over MCP samples (samples/a2ui-kanban and
+# samples/a2ui-over-mcp-filesystem) and runs the Kanban end-to-end tests.
+# Their unit tests run in presubmit-test.yml.
+name: Presubmit MCP Samples
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "samples/a2ui-kanban/**"
+      - "samples/a2ui-over-mcp-filesystem/**"
+      - ".github/workflows/presubmit-mcp-samples.yml"
+  pull_request:
+    paths:
+      - "samples/a2ui-kanban/**"
+      - "samples/a2ui-over-mcp-filesystem/**"
+      - ".github/workflows/presubmit-mcp-samples.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  filesystem-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: samples/a2ui-over-mcp-filesystem
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the latest A2UI main
+        working-directory: .
+        run: git submodule update --init --remote --depth 1 third_party/a2ui
+      - uses: ./third_party/a2ui/.github/actions/setup-node
+        with:
+          install: false
+      - name: Install dependencies
+        run: yarn install --immutable
+      - name: Build
+        run: yarn build
+
+  # The Playwright suite starts the MCP server, the scripted agent (no model)
+  # and the Lit chat host, and drives the communication channels described in
+  # the sample's README.
+  kanban-e2e:
+    runs-on: ubuntu-24.04 # Playwright has no Chromium build for Ubuntu 26.04 yet
+    defaults:
+      run:
+        working-directory: samples/a2ui-kanban
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the latest A2UI main
+        working-directory: .
+        run: git submodule update --init --remote --depth 1 third_party/a2ui
+      - uses: ./third_party/a2ui/.github/actions/setup-node
+        with:
+          install: false
+      - uses: ./third_party/a2ui/.github/actions/setup-python
+      - name: Build the MCP server
+        working-directory: samples/a2ui-kanban/mcp-server
+        run: |
+          yarn install --immutable
+          yarn build
+      - name: Build the chat host
+        working-directory: samples/a2ui-kanban/client
+        run: |
+          yarn install --immutable
+          yarn build
+      - name: Sync the agent
+        run: uv sync --project agent
+      - name: Install Playwright Chromium
+        working-directory: samples/a2ui-kanban/client
+        run: yarn playwright install --with-deps chromium
+      - name: Run the end-to-end tests
+        working-directory: samples/a2ui-kanban/client
+        run: yarn test:e2e
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kanban-playwright-report
+          path: samples/a2ui-kanban/client/playwright-report
+          retention-days: 7

@@ -1,0 +1,2 @@
+Sort the listing by name or by size.
+Open the parent directory with a keyboard shortcut.

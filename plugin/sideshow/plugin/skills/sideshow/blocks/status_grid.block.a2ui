@@ -1,0 +1,10 @@
+// @sideshow kind=block id=status_grid export=grid_root
+// @summary Dense semantic badge parity table (replaces status_matrix).
+// @data /title /rows[] {label,c1,c2,c3,c4}
+
+$/title = ""
+$/rows = []
+
+grid_head = Text($/title)
+grid_tbl = Table([{key: "label", label: "Item"}, {key: "c1", label: "Python", kind: "badge"}, {key: "c2", label: "TypeScript", kind: "badge"}, {key: "c3", label: "Dart", kind: "badge"}, {key: "c4", label: "Swift", kind: "badge"}], $/rows, _, _, true)
+grid_root = Column([grid_head, grid_tbl])

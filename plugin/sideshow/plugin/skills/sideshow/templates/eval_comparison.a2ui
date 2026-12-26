@@ -1,0 +1,20 @@
+// @sideshow id=eval_comparison surface=pane
+// @summary Compare eval runs with KPI strip, chart, and filterable per-case delta table.
+// @data /title /subtitle /kpis[] {label,value,delta,tone} /chartTitle /labels[] /series[] {name,values} /filter {query,tones} /cases[] {id,status,delta,note} /submitLabel
+// @action acknowledge_eval
+// @customize main_chart cases_table submit_btn
+
+$/title = "### Eval Comparison"
+$/subtitle = ""
+$/kpis = []
+$/chartTitle = "Pass Rate by Category"
+$/labels = []
+$/series = []
+$/filter = {query: "", tones: []}
+$/cases = []
+$/submitLabel = "Acknowledge"
+
+root = Card(Column([Text($/title), Text($/subtitle, "caption"), KeyValueList($/kpis, "strip"), main_chart, Divider(), FilterBar($/filter/query, $/filter/tones, "Filter eval cases..."), cases_table, Row([submit_btn], "end", "center")]))
+main_chart = Chart("bar", $/series, $/labels, $/chartTitle, _, _, 200, true, true)
+cases_table = Table([{key: "id", label: "Case"}, {key: "status", label: "Status", kind: "badge"}, {key: "delta", label: "Delta"}, {key: "note", label: "Note"}], $/cases, _, true, true, _, _, $/filter/query, $/filter/tones)
+submit_btn = Button(Text($/submitLabel), "primary", Event("acknowledge_eval"))

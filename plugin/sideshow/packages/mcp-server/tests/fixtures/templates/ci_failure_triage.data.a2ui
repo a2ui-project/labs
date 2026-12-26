@@ -1,0 +1,2 @@
+$/title = "### CI Failure Triage"
+$/items = [{status: "Failed", tone: "danger", label: "mcp-server unit tests", detail: "1 assertion failed", entries: [{level: "ERR", tone: "danger", message: "Expected 200, got 500"}], options: [{value: "fix", label: "Fix", badge: "Recommended", tone: "success"}, {value: "retry", label: "Retry"}], choice: ["fix"]}]

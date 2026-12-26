@@ -1,0 +1,13 @@
+// @sideshow kind=block id=tree_panel export=tree_root
+// @summary Collapsible hierarchical tree explorer with optional selection.
+// @data /title /nodes[] {id,label,icon,badge,tone,meta,children} /selectable /selected /expanded
+
+$/title = ""
+$/nodes = []
+$/selectable = false
+$/selected = []
+$/expanded = []
+
+tree_head = Text($/title)
+tree_el = TreeView($/nodes, $/selectable, $/selected, $/expanded)
+tree_root = Column([tree_head, tree_el])
