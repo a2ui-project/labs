@@ -20,7 +20,7 @@ import 'package:my_app/assistant/chat_session.dart';
 import 'fake_client.dart';
 
 void main() {
-  testWidgets('a2ui_agent 0.2.0 rejects root = <variable> in an update '
+  testWidgets('a2ui_agent rejects root = <variable> in an update '
       'block, and the old root stays', (tester) async {
     final session = ChatSession(
       client: FakeClient([

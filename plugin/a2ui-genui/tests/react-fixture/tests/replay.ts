@@ -38,24 +38,31 @@ export interface ModelRequest {
 }
 
 export const lastText = (request: ModelRequest) => request.contents.at(-1)!.parts[0].text!;
+const firstTurn = (request: ModelRequest) => request.contents[0].parts[0].text ?? '';
 export const toolResult = (request: ModelRequest) =>
   request.contents.at(-1)!.parts[0].functionResponse!;
 
 // Answers request N of the page to the model endpoint with responses[N], so no request leaves the machine.
 // The answer to request N waits for hold(N), so that a test can act while that request runs.
+// Another standing target of the page can send its request first: a request whose first turn matches other gets "OK.", outside the list.
 export async function replay(
   page: Page,
   responses: ModelEvent[][],
   hold?: (request: number) => Promise<void>,
+  other?: (firstTurn: string) => boolean,
 ): Promise<ModelRequest[]> {
   const requests: ModelRequest[] = [];
   await page.addInitScript(() => localStorage.setItem('a2ui-gemini-key', 'replay-no-key'));
   await page.route(
     url => isModel(url.href),
     async route => {
-      const response = responses[requests.length];
-      requests.push(route.request().postDataJSON());
-      await hold?.(requests.length);
+      const request: ModelRequest = route.request().postDataJSON();
+      const mine = !other?.(firstTurn(request));
+      const response = mine ? responses[requests.length] : textResponse(['OK.']);
+      if (mine) {
+        requests.push(request);
+        await hold?.(requests.length);
+      }
       if (response === undefined) {
         await route.fulfill({
           status: 400,
@@ -74,19 +81,20 @@ export async function replay(
   return requests;
 }
 
-// Keeps the events of each model response of the page, in order. A response that is not 200 is a failed attempt of the client, and has no place in a fixture.
+// Keeps the events of each model response whose first turn is the request of the fixture, in order. A response that is not 200 is a failed attempt of the client, and has no place in a fixture.
 export function record(
   page: Page,
   log: (line: string) => void = () => {},
 ): {fixture(request: string): Promise<Fixture>} {
-  const bodies: Promise<string>[] = [];
+  const kept: {turn: string; body: Promise<string>}[] = [];
   const start = Date.now();
   const at = () => `at ${(Date.now() - start) / 1000} s`;
   page.on('response', response => {
     if (!isModel(response.url()) || response.request().method() !== 'POST') return;
     // The line never holds the URL or a header, so it cannot hold the key.
     log(`model request: HTTP ${response.status()} ${at()}`);
-    if (response.status() === 200) bodies.push(response.text());
+    if (response.status() === 200)
+      kept.push({turn: firstTurn(response.request().postDataJSON()), body: response.text()});
   });
   page.on(
     'requestfailed',
@@ -98,6 +106,9 @@ export function record(
       .filter(line => line.startsWith('data:'))
       .map(line => JSON.parse(line.slice(5)));
   return {
-    fixture: async request => ({request, responses: (await Promise.all(bodies)).map(events)}),
+    fixture: async request => {
+      const bodies = kept.filter(({turn}) => turn === request).map(({body}) => body);
+      return {request, responses: (await Promise.all(bodies)).map(events)};
+    },
   };
 }

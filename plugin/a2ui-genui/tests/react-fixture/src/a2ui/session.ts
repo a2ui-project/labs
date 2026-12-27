@@ -186,6 +186,18 @@ export class GenerationSession<T extends ComponentApi> {
     this.generate(target);
   }
 
+  // Shows the app's own content: the surface goes, no request goes out, and a generation for the old key is dropped.
+  clear(name: string): void {
+    const target = this.target(name, true);
+    const old = target.surface;
+    target.key = undefined;
+    target.surface = undefined;
+    target.error = undefined;
+    target.unsent = [];
+    if (old) this.renderer.model.deleteSurface(old.id);
+    this.notify();
+  }
+
   retry(name: string): void {
     this.generate(this.target(name, true));
   }
@@ -241,8 +253,8 @@ export class GenerationSession<T extends ComponentApi> {
     target.errorTurns = 0;
     target.unsent = [];
     void this.enqueue(target, async () => {
-      // A generation queued for a key that is no longer shown never starts.
-      if (target.key !== key) return;
+      // A generation queued for a key that is no longer shown, or before a newer one, never starts.
+      if (target.key !== key || `${target.name}-${target.replies}` !== surfaceId) return;
       target.surfaceId = surfaceId;
       target.turns = [];
       target.unsent = [];
@@ -317,7 +329,8 @@ export class GenerationSession<T extends ComponentApi> {
       target.turns.push({fromUser: false, text: reply});
     }
     if (target.standing) {
-      const current = complete && target.key === key;
+      const current =
+        complete && target.key === key && target.surfaceId === `${target.name}-${target.replies}`;
       for (const part of streamed.parts) {
         if (part.type !== 'surface') continue;
         if (current && part.surface.id === target.surfaceId) {

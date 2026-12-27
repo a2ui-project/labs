@@ -117,9 +117,9 @@ class GenerationSession extends ChangeNotifier {
       defaultVersion: A2uiProtocolVersion.v1_0,
       validationConfig: ValidationConfig.relaxed,
       outboundListener: _sendOutbound,
+      unifiedOutbound: true,
     );
     processor.model.onSurfaceCreated.subscribe(_addSurface);
-    processor.model.onAction.subscribe(_sendAction);
   }
 
   final LlmClient client;
@@ -137,17 +137,14 @@ class GenerationSession extends ChangeNotifier {
   final Duration replyTimeout;
 
   /// The renderer's message processor, with the checks that a half-streamed
-  /// surface would fail turned off. Its calls of the model's functions, and
-  /// its responses to the model's calls, go to the model as the next turn.
+  /// surface would fail turned off. Its actions, calls of the model's
+  /// functions, and responses to the model's calls go to the model as the
+  /// next turn.
   late final MessageProcessor<ComponentImplementation> processor;
 
   static final String _version = A2uiProtocolVersion.v1_0.jsonValue;
 
   late final A2uiRequestProcessor _agent;
-
-  /// The surfaces the model's replies have created, as the agent SDK checks
-  /// each reply against them.
-  late final RendererState _state = _agent.createState();
 
   /// [instructions], [turnInstructions] and the agent SDK's prompt snippet
   /// for the catalogs the renderer supports.
@@ -160,6 +157,8 @@ class GenerationSession extends ChangeNotifier {
   late final Target _conversation = _target('reply', standing: false);
   Target? _running;
   final List<SurfaceModel<ComponentImplementation>> _created = [];
+  int _partsShown = 0;
+  int _textShown = 0;
   final Map<String, Target> _owners = {};
   Future<void> _queue = Future.value();
   int _queued = 0;
@@ -186,6 +185,20 @@ class GenerationSession extends ChangeNotifier {
   }
 
   void retry(String name) => _generate(slot(name));
+
+  /// Removes the surface of [name] and drops its pending answer, with no
+  /// model request, so that its container shows its static content.
+  void clear(String name) {
+    final Target target = slot(name);
+    target._key = null;
+    target.error = null;
+    target._unsent.clear();
+    if (target.surface case final SurfaceModel<ComponentImplementation> old?) {
+      target.surface = null;
+      _delete(old.id);
+    }
+    notify();
+  }
 
   // Makes no model request; later surfaces of the target get the value too.
   void setData(String name, String path, Object? value) {
@@ -272,11 +285,15 @@ class GenerationSession extends ChangeNotifier {
     _created.clear();
     target._turns.add((fromUser: true, text: userTurn));
     _reported.clear();
-    ContinuingResponseStream? stream = _agent.openContinuingStream(
-      state: _state,
+    final answer = StreamedAnswer<ComponentImplementation>(
+      _agent,
+      renderer: processor,
     );
+    _partsShown = 0;
+    _textShown = 0;
     final reply = StringBuffer();
     var complete = true;
+    var reading = true;
     if (!target.standing) breakText();
     final StreamIterator<String> chunks = _reading = StreamIterator(
       client.generate(systemPrompt, List.of(target._turns)),
@@ -285,7 +302,9 @@ class GenerationSession extends ChangeNotifier {
       while (await chunks.moveNext().timeout(replyTimeout)) {
         if (_disposed) break;
         reply.write(chunks.current);
-        stream = _read(target, stream, (s) => s.feed(chunks.current));
+        if (reading) {
+          reading = _read(target, answer, () => answer.feed(chunks.current));
+        }
         notify();
       }
     } on Object catch (error) {
@@ -296,23 +315,13 @@ class GenerationSession extends ChangeNotifier {
     }
     _reading = null;
     if (_disposed) return;
-    if (complete) {
-      _read(target, stream, (s) {
-        final List<StreamPart> parts = s.close();
-        // A standing answer that ends inside its block is cut off: it fails
-        // like a broken stream, and no error turn asks the model to fix it.
-        complete =
-            !target.standing ||
-            !parts.any((p) => p is ErrorPart && p.error is A2uiParseError);
-        return complete ? parts : [];
-      });
-      if (!complete) _fail(target, 'The reply ended inside its block.');
-    } else {
-      // What closing the cut-off reply throws adds nothing to the failure
-      // already shown.
-      try {
-        stream?.close();
-      } on Object catch (_) {}
+    // A standing answer that ends inside its block is cut off: it fails like
+    // a broken stream, and no error turn asks the model to fix it.
+    if (complete && target.standing && answer.isInBlock) {
+      complete = false;
+      _fail(target, 'The reply ended inside its block.');
+    } else if (complete && reading) {
+      _read(target, answer, answer.close);
     }
     if (reply.isEmpty) {
       target._turns.removeLast();
@@ -326,10 +335,7 @@ class GenerationSession extends ChangeNotifier {
     }
   }
 
-  void _delete(String id) {
-    processor.model.deleteSurface(id);
-    _state.apply([DeleteSurfaceMessage(version: _version, surfaceId: id)]);
-  }
+  void _delete(String id) => processor.model.deleteSurface(id);
 
   void _settle(Target target, {required bool current}) {
     final String expected = target._surfaceId!;
@@ -366,48 +372,45 @@ class GenerationSession extends ChangeNotifier {
     if (!current) target._unsent.clear();
   }
 
-  /// Shows the text and processes the messages that [read] gets from
-  /// [stream], and returns [stream], or null once it throws. A block it
-  /// rejects is reported, and the text and blocks after it are still read.
-  ContinuingResponseStream? _read(
+  /// Runs [read] on [answer] and shows its new parts. Returns false once
+  /// [read] throws: that failure is reported, and the rest of the reply is
+  /// not read.
+  bool _read(
     Target target,
-    ContinuingResponseStream? stream,
-    List<StreamPart> Function(ContinuingResponseStream stream) read,
+    StreamedAnswer<ComponentImplementation> answer,
+    void Function() read,
   ) {
-    if (stream == null) return null;
+    Object? failure;
     try {
-      for (final StreamPart part in read(stream)) {
-        switch (part) {
-          case TextPart(:final String text):
-            if (!target.standing) showText(text);
-          case A2uiPart(:final List<AgentToRendererMessage> a2ui):
-            for (final AgentToRendererMessage message in a2ui) {
-              _process(target, message);
-            }
-          case ErrorPart(:final A2uiError error):
-            _reportFailure(target, error, '');
-        }
-      }
-      return stream;
+      read();
     } on Object catch (error) {
-      _reportFailure(target, error, '');
-      return null;
+      failure = error;
     }
+    _show(target, answer.parts);
+    if (failure != null) _reportFailure(target, failure, '');
+    return failure == null;
   }
 
-  void _process(Target target, AgentToRendererMessage message) {
-    if (!target.standing) breakText();
-    try {
-      processor.processMessages(AgentToRendererMessagePayload.of(message));
-    } on Object catch (error) {
-      final String surfaceId = switch (message) {
-        CreateSurfaceMessage(:final String surfaceId) ||
-        UpdateComponentsMessage(:final String surfaceId) ||
-        UpdateDataModelMessage(:final String surfaceId) ||
-        DeleteSurfaceMessage(:final String surfaceId) => surfaceId,
-        _ => '',
-      };
-      _reportFailure(target, error, surfaceId);
+  void _show(Target target, List<AnswerPart<ComponentImplementation>> parts) {
+    for (; _partsShown < parts.length; _partsShown++) {
+      switch (parts[_partsShown]) {
+        case AnswerTextPart(:final String text):
+          if (!target.standing) showText(text.substring(_textShown));
+          _textShown = text.length;
+          // The last text part grows with the next chunk.
+          if (_partsShown == parts.length - 1) return;
+        case AnswerSurfacePart(
+          :final SurfaceModel<ComponentImplementation> surface,
+        ):
+          if (!target.standing) {
+            breakText();
+            showSurface(surface);
+          }
+        case AnswerErrorPart(:final A2uiError error):
+          if (!target.standing) breakText();
+          _reportFailure(target, error, '');
+      }
+      _textShown = 0;
     }
   }
 
@@ -415,13 +418,8 @@ class GenerationSession extends ChangeNotifier {
     surface.onError.subscribe(
       (error) => _report(_owner(error.surfaceId), error),
     );
-    final Target target = _owners[surface.id] = _running ?? _conversation;
-    if (target.standing) {
-      _created.add(surface);
-    } else {
-      showSurface(surface);
-    }
-    notify();
+    _owners[surface.id] = _running ?? _conversation;
+    _created.add(surface);
   }
 
   /// The target whose surface [surfaceId] is; a surface of the answer being
@@ -452,10 +450,11 @@ class GenerationSession extends ChangeNotifier {
   }
 
   /// Sends [message], which [processor] sends to the agent, to the model as
-  /// the next turn. An [ErrorMessage] is dropped, as [processor] also throws
-  /// that error and the session reports it.
+  /// the next turn. An [ErrorMessage] is dropped, as the session reports
+  /// that error itself.
   void _sendOutbound(RendererToAgentMessage message) {
     if (message is ErrorMessage) return;
+    if (message is ActionMessage) return _sendAction(message.action);
     final Target target = _owner(null);
     target._errorTurns = 0;
     final String turn = _clientTurn(target, [message]);
@@ -534,7 +533,9 @@ class GenerationSession extends ChangeNotifier {
   ///
   /// An error already reported since the current turn started is ignored.
   void _report(Target target, A2uiRendererError error) {
-    if (!_reported.add(jsonEncode(error))) return;
+    // The processor also sends a block that the answer rejected to the
+    // onError of the surface it names, so the id is not part of the key.
+    if (!_reported.add('${error.code} ${error.path} ${error.message}')) return;
     final String text =
         '${error.code} on "${error.surfaceId}": ${error.message}';
     errors.add(text);
@@ -573,7 +574,6 @@ class GenerationSession extends ChangeNotifier {
     _disposed = true;
     unawaited(_reading?.cancel());
     processor.dispose();
-    _state.dispose();
     super.dispose();
   }
 }

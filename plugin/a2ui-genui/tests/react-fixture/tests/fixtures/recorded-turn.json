@@ -6,11 +6,213 @@
         "candidates": [
           {
             "content": {
-              "role": "model",
-              "parts": [{"functionCall": {"name": "listNewsletters", "args": {}}}]
-            }
+              "parts": [
+                {
+                  "text": "Here is the newsletter sign-up form. Please enter your email address"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
           }
-        ]
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 6999,
+          "candidatesTokenCount": 14,
+          "totalTokenCount": 7989,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 6999
+            }
+          ],
+          "thoughtsTokenCount": 976,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "aKEaa7uzJOeD7M8PjN3skAE"
+      },
+      {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": " below to subscribe.\n\n<a2ui>\nsurface(\"newsletter-signup\", sendDataModel=true)\n"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
+          }
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 6999,
+          "candidatesTokenCount": 38,
+          "totalTokenCount": 8013,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 6999
+            }
+          ],
+          "thoughtsTokenCount": 976,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "aKEaa7uzJOeD7M8PjN3skAE"
+      },
+      {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "$/email = \"\"\nroot = Card(formColumn)\nformColumn = Column([titleText, emailInput,"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
+          }
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 6999,
+          "candidatesTokenCount": 62,
+          "totalTokenCount": 8037,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 6999
+            }
+          ],
+          "thoughtsTokenCount": 976,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "aKEaa7uzJOeD7M8PjN3skAE"
+      },
+      {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": " submitButton])\ntitleText = Text(\"Subscribe to Our Newsletter\")\nemailInput = TextField(\"Email Address\", $/"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
+          }
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 6999,
+          "candidatesTokenCount": 86,
+          "totalTokenCount": 8061,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 6999
+            }
+          ],
+          "thoughtsTokenCount": 976,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "aKEaa7uzJOeD7M8PjN3skAE"
+      },
+      {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "email, \"you@example.com\", \"shortText\")\nbtnText = Text(\"Subscribe\")\nsubmitButton = Button("
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
+          }
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 6999,
+          "candidatesTokenCount": 113,
+          "totalTokenCount": 8088,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 6999
+            }
+          ],
+          "thoughtsTokenCount": 976,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "aKEaa7uzJOeD7M8PjN3skAE"
+      },
+      {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "btnText, \"primary\", Event(\"subscribe\", {email: $/email}))\n</a2ui>"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
+          }
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 6999,
+          "candidatesTokenCount": 135,
+          "totalTokenCount": 8110,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 6999
+            }
+          ],
+          "thoughtsTokenCount": 976,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "aKEaa7uzJOeD7M8PjN3skAE"
+      },
+      {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "",
+                  "thoughtSignature": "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"
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP",
+            "index": 0
+          }
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 6999,
+          "candidatesTokenCount": 135,
+          "totalTokenCount": 8110,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 6999
+            }
+          ],
+          "thoughtsTokenCount": 976,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "aKEaa7uzJOeD7M8PjN3skAE"
       }
     ],
     [
@@ -18,169 +220,183 @@
         "candidates": [
           {
             "content": {
-              "role": "model",
-              "parts": [{"text": "Here is a sign-up form for the newsletter.\n\n<"}]
-            }
+              "parts": [
+                {
+                  "text": "You have been successfully subscribed to our"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
           }
-        ]
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 7239,
+          "candidatesTokenCount": 7,
+          "totalTokenCount": 7946,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7239
+            }
+          ],
+          "thoughtsTokenCount": 700,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "bqEaa5f4BfmovdIP1Nv3kAY"
       },
       {
         "candidates": [
           {
             "content": {
-              "role": "model",
-              "parts": [{"text": "a2ui>\nsurface(\"newsletter-signup\", sendDataMo"}]
-            }
+              "parts": [
+                {
+                  "text": " newsletter.\n\n<a2ui>\nsurface(\"newsletter-signup\", update=true)\nroot = Card("
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
           }
-        ]
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 7239,
+          "candidatesTokenCount": 31,
+          "totalTokenCount": 7970,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7239
+            }
+          ],
+          "thoughtsTokenCount": 700,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "bqEaa5f4BfmovdIP1Nv3kAY"
       },
       {
         "candidates": [
           {
             "content": {
-              "role": "model",
-              "parts": [{"text": "del=true)\n$/email = \"\"\nroot = Card(body)\nbody"}]
-            }
+              "parts": [
+                {
+                  "text": "confirmColumn)\nconfirmColumn = Column([successBadge, confirmText])\nsuccessBadge = StatusBadge(\"Subscribed"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
           }
-        ]
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 7239,
+          "candidatesTokenCount": 55,
+          "totalTokenCount": 7994,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7239
+            }
+          ],
+          "thoughtsTokenCount": 700,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "bqEaa5f4BfmovdIP1Nv3kAY"
       },
       {
         "candidates": [
           {
             "content": {
-              "role": "model",
-              "parts": [{"text": " = Column([title, digest, emailInput, subscri"}]
-            }
+              "parts": [
+                {
+                  "text": "\", \"success\")\nconfirmText = Text(formatString(\"Thank you! ${/email} has been added to our newsletter list.\"))\n"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
           }
-        ]
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 7239,
+          "candidatesTokenCount": 84,
+          "totalTokenCount": 8023,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7239
+            }
+          ],
+          "thoughtsTokenCount": 700,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "bqEaa5f4BfmovdIP1Nv3kAY"
       },
       {
         "candidates": [
           {
             "content": {
-              "role": "model",
-              "parts": [{"text": "beBtn])\ntitle = Text(\"Subscribe to our newsle"}]
-            }
+              "parts": [
+                {
+                  "text": "</a2ui>"
+                }
+              ],
+              "role": "model"
+            },
+            "index": 0
           }
-        ]
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 7239,
+          "candidatesTokenCount": 89,
+          "totalTokenCount": 8028,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7239
+            }
+          ],
+          "thoughtsTokenCount": 700,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "bqEaa5f4BfmovdIP1Nv3kAY"
       },
       {
         "candidates": [
           {
             "content": {
-              "role": "model",
-              "parts": [{"text": "tter\")\ndigest = StatusBadge(\"Weekly digest\", "}]
-            }
+              "parts": [
+                {
+                  "text": "",
+                  "thoughtSignature": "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"
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP",
+            "index": 0
           }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": "\"info\")\nemailInput = TextField(\"Email address"}]
+        ],
+        "usageMetadata": {
+          "promptTokenCount": 7239,
+          "candidatesTokenCount": 89,
+          "totalTokenCount": 8028,
+          "promptTokensDetails": [
+            {
+              "modality": "TEXT",
+              "tokenCount": 7239
             }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": "\", $/email)\nsubscribeBtn = Button(Text(\"Subsc"}]
-            }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": "ribe\"), action=Event(\"subscribe\", {email: $/e"}]
-            }
-          }
-        ]
-      },
-      {"candidates": [{"content": {"role": "model", "parts": [{"text": "mail}))\n</a2ui>"}]}}]}
-    ],
-    [
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": "Thank you for subscribing. We sent a "}]
-            }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": "confirmation email to ada@example.com"}]
-            }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": ".\n\n<a2ui>\nsurface(\"newsletter-signup\""}]
-            }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": ", update=true)\nroot = Card(done)\ndone"}]
-            }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": " = Column([doneTitle, doneBadge])\ndon"}]
-            }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": "eTitle = Text(\"You're subscribed!\")\nd"}]
-            }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [{"text": "oneBadge = StatusBadge(\"ada@example.c"}]
-            }
-          }
-        ]
-      },
-      {
-        "candidates": [
-          {"content": {"role": "model", "parts": [{"text": "om\", \"success\")\n</a2ui>"}]}}
-        ]
+          ],
+          "thoughtsTokenCount": 700,
+          "serviceTier": "standard"
+        },
+        "modelVersion": "gemini-3.6-flash",
+        "responseId": "bqEaa5f4BfmovdIP1Nv3kAY"
       }
     ]
   ]

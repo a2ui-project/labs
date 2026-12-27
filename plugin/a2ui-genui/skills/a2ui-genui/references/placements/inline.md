@@ -8,7 +8,6 @@
   route, panel, dialog or drawer, not on a new overlay.
 - Only this placement can add a new view. Add a conversation only if a flow
   has a `prompt` trigger.
-- Mount the surface in the container as the stack's Mount heading says.
 
 ## Request
 
@@ -41,8 +40,10 @@ the action handler of the session, and the answer updates that surface.
 Find the container as the Mount heading says. Type the trigger's text,
 send it, wait until the busy signal ends, and add these cases:
 
-1. Two answers in one conversation each end with their own surface, also
-   when the model names no surface id.
+1. Two answers in one conversation each end with their own surface. When
+   the second answer names no surface id, the session gives it its own id,
+   or one error turn goes to the model and the corrected reply shows the
+   surface. The Traps heading of the stack file says which.
 2. If the core test runs here, its case 4 also asserts the order: the text
    before the rejected block, the error entry, then the text and the block
    after it.

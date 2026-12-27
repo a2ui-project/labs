@@ -43,15 +43,33 @@ test('a recording of a replayed run equals the fixture that it replays', async (
   await page.goto('/');
   await ask(page, recording.request);
   const surface = page.locator('li[data-surface-id="newsletter-signup"]');
-  await surface
-    .locator('a2ui-basic-textfield')
-    .filter({hasText: 'Email address'})
-    .getByRole('textbox')
-    .fill('ada@example.com');
+  await surface.getByRole('textbox', {name: 'Email Address'}).fill('ada@example.com');
   await surface.getByRole('button', {name: 'Subscribe'}).click();
-  await expect(page.getByText("You're subscribed!")).toBeVisible();
+  await expect(page.getByText('has been added to our newsletter list.')).toBeVisible();
 
   expect(await recorder.fixture(recording.request)).toEqual(recording);
+});
+
+test('a recording leaves out the response to another standing target', async ({page}) => {
+  const {request, responses} = read('sidebar.json');
+  const requests = await replay(page, [responses[0]], undefined, turn => turn !== request);
+  const recorder = record(page);
+  const homeAnswered = page.waitForResponse(
+    response =>
+      response.status() === 200 &&
+      (response.request().postData() ?? '').includes('the top of the home screen'),
+  );
+  await page.goto('/#home');
+  await homeAnswered;
+  expect(requests).toHaveLength(0);
+  await page.getByRole('link', {name: 'List'}).click();
+  await page.getByRole('checkbox', {name: 'Alpha'}).check();
+  await page.getByRole('button', {name: 'Assistant'}).click();
+  const panel = page.getByRole('complementary', {name: 'Assistant panel'});
+  await expect(panel.locator('a2ui-card')).toHaveCount(1);
+  await expect(panel).toHaveAttribute('aria-busy', 'false');
+
+  expect(await recorder.fixture(request)).toEqual({request, responses: [responses[0]]});
 });
 
 test('a live recording replays: the tool call, then the answer with a surface', async ({page}) => {

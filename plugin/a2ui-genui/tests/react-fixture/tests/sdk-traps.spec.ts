@@ -16,7 +16,7 @@ import {expect, test} from '@playwright/test';
 
 import {replay, textResponse} from './replay';
 
-test('@a2ui/agent 0.1.0 drops root = <variable> in an update block, with no error', async ({
+test('@a2ui/agent 0.3.0 drops root = <variable> in an update block, with no error', async ({
   page,
 }) => {
   await replay(page, [

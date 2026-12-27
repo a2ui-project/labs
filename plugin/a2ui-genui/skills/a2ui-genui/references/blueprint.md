@@ -13,11 +13,11 @@ the user approves the flows.
   "sdk_versions": {"<agent SDK package>": "<version>", "<renderer package>": "<version>"},
   "flows": [
     {
-      "id": "close_week", "placement": "inline", "kind": "act",
-      "trigger": {"type": "prompt", "text": "Mark the entries of last week as done"},
+      "id": "close_entries", "placement": "inline", "kind": "act",
+      "trigger": {"type": "prompt", "text": "Mark the open entries of the Garden list as done"},
       "expected_surface": ["EntryCard", "Button"],
       "test_command": "<one-flow command of the Flow test heading>",
-      "status": "pending", "rounds_used": 0
+      "status": "success", "rounds_used": 1, "record_rounds": 1, "fixture": "live"
     },
     {
       "id": "tag_selection", "placement": "sidebar", "kind": "input",
@@ -47,7 +47,13 @@ the user approves the flows.
 - `test_command`: one command that runs in the app root, where this file
   is. A path in it is relative to the app root.
 - `status`: `pending`, `success` or `failed`. A `failed` flow also has
-  `cause`, one sentence. `rounds_used`: the failed fix rounds, 0 to 5.
+  `cause`, one sentence. `rounds_used`: the failed fix rounds of the flow
+  test, 0 to 5.
+- `record_rounds`: the fix rounds of the record test, 0 to 3. Add it at
+  the first record round. A flow without it has 0.
+- `fixture`: `live` for a recording of a live run, `hand` for a fixture
+  written by hand in a case of Record in `references/flows.md`. Set it with
+  the fixture. Each `success` flow has it.
 
 Do not change the trigger or the `expected_surface` of a flow to fit a
 failed test or a recording. To change a flow, ask the user.
@@ -83,8 +89,8 @@ stay in the host. Pick the tasks that take the user several taps today.
   `context` trigger is at most three steps in the app's own screens.
 - Its outcome can be checked: named components, text from the data, an
   action with known context. The checks use names and values that are the
-  same in each run, not generated ids: a fixture keeps the ids of the run
-  that recorded it.
+  same in each run, not ids that the app makes new in each run: a fixture
+  keeps the values of the run that recorded it.
 - It needs no account, network service or data that a test cannot have.
 - Its data is the same in each run. If the app's data depends on the date,
   the clock or random values, reuse the switches of the app's own

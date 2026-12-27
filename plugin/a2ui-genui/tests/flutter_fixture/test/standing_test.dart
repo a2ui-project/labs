@@ -27,15 +27,14 @@ import 'package:my_app/tasks.dart';
 import 'fake_client.dart';
 
 // The model writes 3 for the count; the host's value must win.
-const sidebarSome = [
-  '<a2ui>\nsurface("sidebar-1")\n\$/context/selected_count = 3\nroot = Card(',
-  'col)\ncol = Column([t, n, b])\nt = Text("Selected items")\nn = Text(\$/con',
-  'text/selected_count)\nb = Button(bt, "primary", Event("pin", {count: \$/co',
-  'ntext/selected_count}))\nbt = Text("Pin selection")\n</a2ui>',
-];
-const sidebarNone = [
-  '<a2ui>\nsurface("sidebar-2")\nroot = Card(Text("Select items to see actio',
-  'ns"))\n</a2ui>',
+final sidebar = readRecording('test/fixtures/sidebar.json');
+final List<String> sidebarOne = sidebar.replies.single;
+// A recording holds one generation, so the next one gets this reply.
+List<String> sidebarMany(String surfaceId) => [
+  for (final String chunk in sidebarOne)
+    chunk
+        .replaceFirst('sidebar-1', surfaceId)
+        .replaceFirst('Selected items', 'Many selected'),
 ];
 const pinned = [
   'Pinned.\n\n<a2ui>\nsurface("sidebar-1", update=true)\nt = Text("Pinned")\n',
@@ -43,8 +42,8 @@ const pinned = [
 ];
 const homePin = [
   '<a2ui>\nsurface("home-1")\nroot = Card(col)\ncol = Column([t, b])\nt = Text(',
-  '\$/today)\nb = Button(bt, "primary", Event("pin", {count: \$/selected_count',
-  '}))\nbt = Text("Pin selection")\n</a2ui>',
+  '\$/today)\nb = Button(bt, "primary", Event("pin", {titles: \$/selected_tit',
+  'les}))\nbt = Text("Pin selection")\n</a2ui>',
 ];
 List<String> homeReply(String surfaceId) => [
   '<a2ui>\nsurface("$surfaceId")\nroot = Card(col)\ncol = Column([d, n])\n',
@@ -127,12 +126,16 @@ Finder busy(Finder container) =>
     inside(container, find.byType(LinearProgressIndicator));
 
 void main() {
-  setUp(() => store = TaskStore()..selected.value = {'Water plants'});
+  setUp(
+    () => store = TaskStore()
+      ..tasks.add(const Task('Buy milk'))
+      ..selected.value = {'Water plants'},
+  );
 
   testWidgets('A: the panel makes one request when it first shows, none '
       'when the sheet opens again, and the request is the host-built '
       'string', (tester) async {
-    final client = FakeClient([sidebarSome]);
+    final client = FakeClient([sidebarOne]);
     final ChatSession session = await pumpList(tester, client);
     await openPanel(tester);
     expect(surfaceText(panel(), 'Selected items'), findsOne);
@@ -143,54 +146,129 @@ void main() {
     await openPanel(tester);
     expect(surfaceText(panel(), 'Selected items'), findsOne);
     expect(client.requests, hasLength(1));
-    expect(
-      client.requests.single.single.text,
-      sidebarRequest('some', 'sidebar-1'),
-    );
+    expect(client.requests.single.single.text, sidebar.request);
+    expect(sidebar.request, sidebarRequest('one', 'sidebar-1'));
     expect(session.errors, isEmpty);
   });
 
   testWidgets('B: a selection change inside the context key reaches the '
       'surface as data, with no request; the host value wins over the '
-      "model's", (tester) async {
-    store.tasks.add(const Task('Buy milk'));
-    final client = FakeClient([sidebarSome]);
-    final ChatSession session = await pumpList(tester, client);
-    await openPanel(tester);
-    expect(surfaceText(panel(), '1'), findsOne);
-    expect(surfaceText(panel(), '3'), findsNothing);
-
+      "model's, and the action context comes from the host path", (
+    tester,
+  ) async {
+    store.tasks.add(const Task('Call mom'));
     store.selected.value = {'Water plants', 'Buy milk'};
-    await tester.pump();
+    final pins = <Object?>[];
+    final client = FakeClient([sidebarMany('sidebar-1'), pinned]);
+    final ChatSession session = newSession(client);
+    session.processor.model.onAction.subscribe(
+      (action) => pins.add(action.context['titles']),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListScreen(
+            session: session,
+            store: store,
+            apiKey: ValueNotifier('test-key'),
+          ),
+        ),
+      ),
+    );
+    await openPanel(tester);
     expect(surfaceText(panel(), '2'), findsOne);
-    expect(surfaceText(panel(), 'Selected items'), findsOne);
+    expect(surfaceText(panel(), '9'), findsNothing);
+
+    store.selected.value = {'Water plants', 'Buy milk', 'Call mom'};
+    await tester.pump();
+    expect(surfaceText(panel(), '3'), findsOne);
+    expect(surfaceText(panel(), 'Many selected'), findsOne);
     expect(client.requests, hasLength(1));
+
+    await tapOn(tester, inside(panel(), find.text('Pin selection')));
+    expect(pins, [
+      ['Water plants', 'Buy milk', 'Call mom'],
+    ]);
+    expect(store.pins.value, 3);
     expect(session.errors, isEmpty);
   });
 
   testWidgets('C: a new context key gives one request, and the new surface '
       'replaces the old one', (tester) async {
-    final client = FakeClient([sidebarSome, sidebarNone]);
+    final client = FakeClient([...sidebar.replies, sidebarMany('sidebar-2')]);
     final ChatSession session = await pumpList(tester, client);
     await openPanel(tester);
     expect(surfaceText(panel(), 'Selected items'), findsOne);
 
-    store.selected.value = {};
+    store.selected.value = {'Water plants', 'Buy milk'};
     await tester.pump();
-    expect(surfaceText(panel(), 'Select items to see actions'), findsOne);
+    expect(surfaceText(panel(), 'Many selected'), findsOne);
     expect(find.text('Selected items'), findsNothing);
     expect(find.byType(A2uiSurface), findsOne);
     expect(session.processor.model.getSurface('sidebar-1'), isNull);
     expect(busy(panel()), findsNothing);
     expect(client.requests, hasLength(2));
     // A new generation starts from its request alone.
-    expect(client.requests[1].single.text, sidebarRequest('none', 'sidebar-2'));
+    expect(client.requests[1].single.text, sidebarRequest('many', 'sidebar-2'));
+    expect(session.errors, isEmpty);
+  });
+
+  testWidgets('C2: the key none makes no request, removes the surface and '
+      'shows the static content; a new selection starts one generation', (
+    tester,
+  ) async {
+    store.selected.value = {};
+    final client = FakeClient([
+      sidebarMany('sidebar-1'),
+      sidebarMany('sidebar-2'),
+    ]);
+    final ChatSession session = await pumpList(tester, client);
+    await openPanel(tester);
+    const hint = 'Select tasks to see what you can do with them.';
+    expect(inside(panel(), find.text(hint)), findsOne);
+    expect(client.requests, isEmpty);
+
+    store.selected.value = {'Water plants', 'Buy milk'};
+    await tester.pump();
+    expect(surfaceText(panel(), 'Many selected'), findsOne);
+    expect(client.requests, hasLength(1));
+
+    store.selected.value = {};
+    await tester.pump();
+    expect(inside(panel(), find.text(hint)), findsOne);
+    expect(find.byType(A2uiSurface), findsNothing);
+    expect(session.processor.model.getSurface('sidebar-1'), isNull);
+    expect(client.requests, hasLength(1));
+
+    store.selected.value = {'Water plants', 'Buy milk'};
+    await tester.pump();
+    expect(surfaceText(panel(), 'Many selected'), findsOne);
+    expect(client.requests, hasLength(2));
+    expect(client.requests[1].single.text, sidebarRequest('many', 'sidebar-2'));
+    expect(session.errors, isEmpty);
+  });
+
+  testWidgets('C3: the key none drops a pending answer', (tester) async {
+    final reply = Completer<void>();
+    final client = FakeClient([sidebarOne], holds: {0: reply.future});
+    final ChatSession session = await pumpList(tester, client);
+    await openPanel(tester);
+    expect(busy(panel()), findsOne);
+
+    store.selected.value = {};
+    await tester.pump();
+    reply.complete();
+    await tester.pump();
+    expect(find.byType(A2uiSurface), findsNothing);
+    expect(session.processor.model.getSurface('sidebar-1'), isNull);
+    expect(busy(panel()), findsNothing);
+    expect(client.requests, hasLength(1));
     expect(session.errors, isEmpty);
   });
 
   testWidgets('D: a press on the panel runs the write handler once, and the '
       'answer updates the panel from its own history', (tester) async {
-    final client = FakeClient([sidebarSome, pinned]);
+    final client = FakeClient([sidebarOne, pinned]);
     final ChatSession session = await pumpList(tester, client);
     await openPanel(tester);
     await tapOn(tester, inside(panel(), find.text('Pin selection')));
@@ -201,7 +279,7 @@ void main() {
     expect(client.requests, hasLength(2));
     final List<ChatTurn> turns = client.requests[1];
     expect(turns.map((turn) => turn.fromUser), [true, false, true]);
-    expect(turns.first.text, sidebarRequest('some', 'sidebar-1'));
+    expect(turns.first.text, sidebar.request);
     expect((jsonDecode(turns.last.text) as Map<String, Object?>)['a2ui'], {
       'messages': [
         {
@@ -209,7 +287,9 @@ void main() {
           'action': allOf(
             containsPair('name', 'pin'),
             containsPair('surfaceId', 'sidebar-1'),
-            containsPair('context', {'count': 1}),
+            containsPair('context', {
+              'titles': ['Water plants'],
+            }),
           ),
         },
       ],
@@ -277,7 +357,7 @@ void main() {
   ) async {
     final client = FakeClient([
       ['<a2ui>\nroot = Card(Text("Wrong id"))\n</a2ui>'],
-      sidebarSome,
+      sidebarOne,
     ]);
     final ChatSession session = await pumpList(tester, client);
     await openPanel(tester);
@@ -314,26 +394,26 @@ void main() {
   ) async {
     final reply = Completer<void>();
     final client = FakeClient(
-      [sidebarSome, sidebarNone],
+      [sidebarOne, sidebarMany('sidebar-2')],
       holds: {0: reply.future},
     );
     final ChatSession session = await pumpList(tester, client);
     await openPanel(tester);
     expect(busy(panel()), findsOne);
 
-    store.selected.value = {};
+    store.selected.value = {'Water plants', 'Buy milk'};
     await tester.pump();
     expect(client.requests, hasLength(1));
     reply.complete();
     await tester.pump();
 
-    expect(surfaceText(panel(), 'Select items to see actions'), findsOne);
+    expect(surfaceText(panel(), 'Many selected'), findsOne);
     expect(find.text('Selected items'), findsNothing);
     expect(session.processor.model.getSurface('sidebar-1'), isNull);
     expect(session.slot('sidebar').surface?.id, 'sidebar-2');
     expect(busy(panel()), findsNothing);
     expect(client.requests, hasLength(2));
-    expect(client.requests[1].single.text, sidebarRequest('none', 'sidebar-2'));
+    expect(client.requests[1].single.text, sidebarRequest('many', 'sidebar-2'));
     expect(session.errors, isEmpty);
   });
 
@@ -342,12 +422,7 @@ void main() {
     tester,
   ) async {
     const wrong = ['<a2ui>\nroot = Card(Text("Wrong id"))\n</a2ui>'];
-    final client = FakeClient([
-      wrong,
-      wrong,
-      wrong,
-      [sidebarSome.join().replaceFirst('sidebar-1', 'sidebar-2')],
-    ]);
+    final client = FakeClient([wrong, wrong, wrong, sidebarMany('sidebar-2')]);
     final ChatSession session = await pumpList(tester, client);
     await openPanel(tester);
 
@@ -369,10 +444,10 @@ void main() {
 
     await tester.tap(inside(panel(), find.text('Retry')));
     await tester.pump();
-    expect(surfaceText(panel(), 'Selected items'), findsOne);
+    expect(surfaceText(panel(), 'Many selected'), findsOne);
     expect(find.text('Retry'), findsNothing);
     expect(client.requests, hasLength(4));
-    expect(client.requests[3].single.text, sidebarRequest('some', 'sidebar-2'));
+    expect(client.requests[3].single.text, sidebarRequest('one', 'sidebar-2'));
     expect(session.errors.last, 'The model did not correct the surface.');
   });
 
@@ -380,19 +455,29 @@ void main() {
       'screen, and a tap on the list behind it gives one new request', (
     tester,
   ) async {
-    final client = FakeClient([homeReply('home-1'), sidebarSome, sidebarNone]);
+    final client = FakeClient([
+      homeReply('home-1'),
+      sidebarOne,
+      sidebarMany('sidebar-2'),
+    ]);
     final ChatSession session = await pumpApp(tester, client);
     await tester.tap(find.text('Tasks'));
     await tester.pumpAndSettle();
     await openPanel(tester);
+    expect(find.byType(BottomSheet), findsOne);
+    // A persistent sheet is in the route of the list; a modal one has its own.
+    expect(
+      ModalRoute.of(tester.element(panel())),
+      ModalRoute.of(tester.element(find.text('Buy milk'))),
+    );
     expect(surfaceText(panel(), 'Selected items'), findsOne);
     expect(client.requests, hasLength(2));
-    expect(client.requests[1].single.text, sidebarRequest('some', 'sidebar-1'));
+    expect(client.requests[1].single.text, sidebar.request);
 
-    await tester.tap(find.text('Water plants'));
+    await tester.tap(find.text('Buy milk'));
     await tester.pump();
-    expect(store.selected.value, isEmpty);
-    expect(surfaceText(panel(), 'Select items to see actions'), findsOne);
+    expect(store.selected.value, hasLength(2));
+    expect(surfaceText(panel(), 'Many selected'), findsOne);
     expect(client.requests, hasLength(3));
     expect(session.errors, isEmpty);
   });
@@ -401,9 +486,9 @@ void main() {
       'the panel shows its error state with one retry control', (tester) async {
     final client = FakeClient(
       [
-        sidebarSome,
-        [sidebarNone.first],
-        [sidebarNone.join().replaceFirst('sidebar-2', 'sidebar-3')],
+        sidebarOne,
+        [sidebarMany('sidebar-2').first],
+        sidebarMany('sidebar-3'),
       ],
       cuts: {2},
     );
@@ -412,7 +497,7 @@ void main() {
 
     void expectOldSurface(String newId) {
       expect(surfaceText(panel(), 'Selected items'), findsOne);
-      expect(find.textContaining('Select items'), findsNothing);
+      expect(find.text('Many selected'), findsNothing);
       expect(session.processor.model.getSurface(newId), isNull);
       expect(session.slot('sidebar').surface?.id, 'sidebar-1');
       expect(inside(panel(), find.text('Retry')), findsOne);
@@ -420,7 +505,7 @@ void main() {
     }
 
     // The stream ends in the middle of the block.
-    store.selected.value = {};
+    store.selected.value = {'Water plants', 'Buy milk'};
     await tester.pump();
     expectOldSurface('sidebar-2');
     expect(client.requests, hasLength(2));
@@ -501,7 +586,9 @@ void main() {
           'action': allOf(
             containsPair('name', 'pin'),
             containsPair('surfaceId', 'home-1'),
-            containsPair('context', {'count': 1}),
+            containsPair('context', {
+              'titles': ['Water plants'],
+            }),
           ),
         },
       ],
@@ -580,10 +667,7 @@ void main() {
   ) async {
     final reply = Completer<void>();
     final client = FakeClient(
-      [
-        sidebarSome,
-        [sidebarNone.join().replaceFirst('sidebar-2', 'sidebar-3')],
-      ],
+      [sidebarOne, sidebarMany('sidebar-3')],
       holds: {0: reply.future},
     );
     final ChatSession session = newSession(client);
@@ -614,7 +698,7 @@ void main() {
           'Here.\n<a2ui>\nsurface("chat-1")\nroot = Card(b)\nb = Button(bt, '
               '"primary", Event("go", {}))\nbt = Text("Go")\n</a2ui>',
         ],
-        sidebarSome,
+        sidebarOne,
         ['Done.'],
       ],
       holds: {1: hold.future},
@@ -629,7 +713,7 @@ void main() {
         home: Scaffold(body: A2uiSurface(surface: surface)),
       ),
     );
-    session.show('sidebar', 'k', (id) => sidebarRequest('some', id));
+    session.show('sidebar', 'k', (id) => sidebarRequest('one', id));
     await tester.pump();
     await tester.tap(find.text('Go'));
     await tester.pump();
@@ -651,21 +735,21 @@ void main() {
     final client = FakeClient(
       [
         ['<a2ui>\nsurface("sidebar-1")\nroot = Bogus("x")\n</a2ui>'],
-        sidebarNone,
+        sidebarMany('sidebar-2'),
         ['ok'],
       ],
       holds: {0: hold.future},
     );
     final ChatSession session = newSession(client);
-    session.show('sidebar', 'a', (id) => sidebarRequest('some', id));
+    session.show('sidebar', 'a', (id) => sidebarRequest('one', id));
     await tester.pump();
-    session.show('sidebar', 'b', (id) => sidebarRequest('none', id));
+    session.show('sidebar', 'b', (id) => sidebarRequest('many', id));
     hold.complete();
     await tester.pump();
     await tester.pump();
 
     expect(client.requests, hasLength(2));
-    expect(client.requests[1].single.text, sidebarRequest('none', 'sidebar-2'));
+    expect(client.requests[1].single.text, sidebarRequest('many', 'sidebar-2'));
     expect(session.slot('sidebar').surface?.id, 'sidebar-2');
   });
 
@@ -674,7 +758,7 @@ void main() {
     const wrong = ['<a2ui>\nroot = Card(Text("Wrong id"))\n</a2ui>'];
     final client = FakeClient([wrong, wrong, wrong]);
     final ChatSession session = newSession(client);
-    session.show('sidebar', 'k', (id) => sidebarRequest('some', id));
+    session.show('sidebar', 'k', (id) => sidebarRequest('one', id));
     for (int i = 0; i < 4; i++) {
       await tester.pump();
     }

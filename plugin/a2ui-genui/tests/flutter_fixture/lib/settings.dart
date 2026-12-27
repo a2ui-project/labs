@@ -12,7 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+const FlutterSecureStorage keyStore = FlutterSecureStorage();
+const String keyName = 'gemini_api_key';
+
+/// The saved key, read once when the app starts. Each change is saved.
+Future<ValueNotifier<String?>> loadApiKey() async {
+  final apiKey = ValueNotifier(await keyStore.read(key: keyName));
+  apiKey.addListener(
+    () => unawaited(keyStore.write(key: keyName, value: apiKey.value)),
+  );
+  return apiKey;
+}
 
 /// The one control that opens the key entry of the app's settings.
 class KeyButton extends StatelessWidget {
@@ -32,7 +47,6 @@ class KeyButton extends StatelessWidget {
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.apiKey});
 
-  // In memory only: the app keeps no store for the key.
   final ValueNotifier<String?> apiKey;
 
   @override
