@@ -49,10 +49,11 @@ void main() {
       _list,
       data: <String, Object?>{'items': _items(1000)},
     );
-    // 600 / 50 = 12 rows in view, and the cache extent's few beyond: count
-    // every builder output, also those built offstage.
+    // 600 / 50 = 12 rows in view, and the rows of the cache extent beyond:
+    // count every builder output, also those built offstage.
     int built() => find.byType(Text, skipOffstage: false).evaluate().length;
-    expect(built(), inInclusiveRange(12, 20));
+    final double cache = cacheExtentPixels(tester);
+    expect(built(), inInclusiveRange(12, ((600 + cache) / 50).ceil() + 3));
     expect(find.text('Item 0'), findsOneWidget);
     expect(find.text('Item 999'), findsNothing);
     expect(tester.getSize(find.byType(ListView)), const Size(400, 600));
@@ -64,7 +65,8 @@ void main() {
     await tester.pump();
     expect(find.text('Item 500'), findsOneWidget);
     expect(find.text('Item 0'), findsNothing);
-    expect(built(), inInclusiveRange(12, 25));
+    // Now with the cache extent before the view too.
+    expect(built(), inInclusiveRange(12, ((600 + 2 * cache) / 50).ceil() + 3));
     expect(r.errors, isEmpty);
   });
 

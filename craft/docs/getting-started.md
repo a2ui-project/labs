@@ -27,8 +27,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  a2ui_core: ^0.8.0
-  a2ui_flutter: ^0.4.0
+  a2ui_core: ^0.11.0
+  a2ui_flutter: ^0.7.0
   material_ui: ^1.11.1
   a2ui_craft:
     git:

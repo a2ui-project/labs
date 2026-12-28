@@ -83,8 +83,11 @@ widget root = LazyList(
       data: _items(20000),
     );
     expect(watch.elapsed, lessThan(timeBound(5000)));
-    // The 600 pixels of the view and the cache extent's 250 beyond.
-    expect(_built(), inInclusiveRange(600, 900));
+    // The 600 pixels of the view and the cache extent beyond, one item each.
+    expect(
+      _built(),
+      inInclusiveRange(600, 600 + cacheExtentPixels(tester).ceil() + 50),
+    );
     expect(find.text('i19999', skipOffstage: false), findsNothing);
     expect(
       tester.getSize(
@@ -106,7 +109,10 @@ widget root = LazyList(
       'builder: (item) => Box(width: 0, child: Text(text: item.t)));',
       data: _items(5000),
     );
-    expect(_built(), inInclusiveRange(400, 700));
+    expect(
+      _built(),
+      inInclusiveRange(400, 400 + cacheExtentPixels(tester).ceil() + 50),
+    );
     expect(
       tester.getSize(
         find
@@ -127,7 +133,10 @@ widget root = LazyList(
       'builder: (item) => Box(height: 50, child: Text(text: item.t)));',
       data: _items(1000),
     );
-    expect(_built(), inInclusiveRange(12, 20));
+    expect(
+      _built(),
+      inInclusiveRange(12, ((600 + cacheExtentPixels(tester)) / 50).ceil() + 3),
+    );
     expect(tester.binding.hasScheduledFrame, isFalse, reason: 'none deferred');
     expect(r.errors, isEmpty);
   });
@@ -189,8 +198,14 @@ widget root = LazyList(
         await tester.pump();
         expect(watch.elapsed, lessThan(timeBound(1000)), reason: what);
       }
-      // The view's length and the cache extent's 250 pixels beyond.
-      expect(_built(), lessThanOrEqualTo(min(n, 900)), reason: what);
+      // The view's length and the cache extent beyond, one item per pixel at
+      // most.
+      final int view = horizontal ? 400 : 600;
+      expect(
+        _built(),
+        lessThanOrEqualTo(min(n, view + cacheExtentPixels(tester).ceil() + 50)),
+        reason: what,
+      );
       expect(r.errors, isEmpty, reason: what);
       await tester.pumpWidget(const SizedBox());
     }
