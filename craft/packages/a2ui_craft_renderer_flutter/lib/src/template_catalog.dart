@@ -87,6 +87,11 @@ class EmptyTemplateCatalog {
 /// surfaces of a host that speaks v0.9, whose [functions] are then v0.9 ones
 /// (a2ui_flutter's `v0_9/basic_catalog.dart`).
 ///
+/// v0.9 support is transitional and deprecated: it exists for hosts that
+/// haven't moved to v1.0 yet, gets no new features, and will be removed
+/// (https://github.com/a2ui-project/labs/issues/155). New hosts should use
+/// the v1.0 default.
+///
 /// Each component expands its template with the Flutter widgets of
 /// [primitives], in a [CraftView] that takes its media context from [media]
 /// and builds the placeholder of a failed widget with [errorBuilder] (by
