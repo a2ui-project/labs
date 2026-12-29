@@ -33,7 +33,7 @@ Pass exactly one authoring input:
 Other parameters:
 
 - \`conversationId\`: your current conversation ID. Always pass it; the call fails with "Missing required conversationId" on hosts that do not pass \`ANTIGRAVITY_CONVERSATION_ID\` to the MCP server.
-- \`mode\`: \`"pane"\` (default) renders in the live AuxPane; \`"inline"\` returns an \`<agent-embed src="file://...">\` tag to place in your reply.
+- \`mode\`: \`"pane"\` renders in the live AuxPane; \`"inline"\` returns an \`<agent-embed src="file://...">\` tag to place in your reply. Defaults to \`"inline"\` for templates declaring \`surface=inline\` (such as \`confirm_gate\`, \`chart_card\`, \`assumption_ledger\`, and \`contract_workbench\`), and \`"pane"\` otherwise.
 - \`replace: true\`: deletes any surface that the batch re-creates before applying it, instead of failing with "Surface already exists". It does not touch other surfaces. Express's own \`deleteSurface("id")\` statement works too.
 - \`stack: true\`: keeps all other surfaces already in the pane. By default (\`stack: false\`), creating a surface clears unpinned surfaces from the pane while preserving user-pinned surfaces; pass \`stack: true\` with a distinct \`surfaceId\` to add an unpinned surface alongside existing ones, or \`replace: true, stack: true\` to re-create one surface in a stacked pane.
 - \`surfaceId\`: the surface used by \`template\` and by \`dsl\` blocks without \`surface(...)\`.
