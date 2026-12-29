@@ -112,7 +112,10 @@ class PrimitiveArguments {
   };
 
   Widget? _widget(Object value) =>
-      value is WidgetNode || value is HostWidgetNode || value is ErrorNode
+      value is WidgetNode ||
+          value is HostWidgetNode ||
+          value is PendingNode ||
+          value is ErrorNode
       ? _render(value)
       : null;
 

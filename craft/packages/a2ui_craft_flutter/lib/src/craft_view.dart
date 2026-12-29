@@ -118,6 +118,7 @@ class CraftView extends StatefulWidget {
     this.onError,
     this.errorBuilder,
     this.hostWidgetBuilder,
+    this.pendingBuilder,
     this.media = MediaSource.layout,
   });
 
@@ -141,6 +142,10 @@ class CraftView extends StatefulWidget {
   /// without it, a host widget node renders nothing.
   final Widget Function(BuildContext context, HostWidgetNode node)?
   hostWidgetBuilder;
+
+  /// Builds the placeholder of a widget whose library is still loading (see
+  /// `TemplateRegistry.setPendingLibrary`); without it, nothing.
+  final Widget Function(BuildContext context, PendingNode node)? pendingBuilder;
 
   /// Where the runtime's media context comes from. A runtime should be
   /// shown by at most one view that sets it.
@@ -383,6 +388,11 @@ class _CraftViewState extends State<CraftView> {
       HostWidgetNode() => _HostScoped(
         (BuildContext context) =>
             widget.hostWidgetBuilder?.call(context, node) ??
+            const SizedBox.shrink(),
+      ),
+      PendingNode() => _HostScoped(
+        (BuildContext context) =>
+            widget.pendingBuilder?.call(context, node) ??
             const SizedBox.shrink(),
       ),
       ErrorNode() => _HostScoped(

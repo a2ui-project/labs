@@ -16,6 +16,7 @@ import 'dart:async';
 
 import 'dependencies.dart';
 import 'evaluator.dart';
+import 'expansion.dart' show ExpansionErrorKind, PendingNode;
 import 'functions.dart';
 import 'library_copy.dart';
 import 'limits.dart';
@@ -164,6 +165,47 @@ class TemplateRegistry {
     _bumpGeneration(name);
     _invalidate();
   }
+
+  /// Declares that the template library [name] exists and is being fetched,
+  /// replacing any library of that name, until [setTemplateLibrary] or
+  /// [setFailedLibrary] replaces it. [exports], when given, are the names it
+  /// will export; otherwise every `name::X` is taken as one of its widgets.
+  ///
+  /// While pending, a call `name::X` from a library that imports [name]
+  /// expands to a [PendingNode], and [name] counts as provided for
+  /// availability, so importing libraries keep offering their components.
+  /// Its widgets do not count for `hasWidget` until it is registered.
+  void setPendingLibrary(LibraryName name, {Iterable<String>? exports}) =>
+      _setUnloaded(name, LibraryLoadState.pending, exports);
+
+  /// Records that the template library [name] failed to load, replacing any
+  /// library of that name. A call `name::X` from a library that imports it
+  /// is an error node [ExpansionErrorKind.libraryUnavailable], and [name] is
+  /// not provided, as if it were not registered.
+  void setFailedLibrary(LibraryName name, {Iterable<String>? exports}) =>
+      _setUnloaded(name, LibraryLoadState.failed, exports);
+
+  void _setUnloaded(
+    LibraryName name,
+    LibraryLoadState state,
+    Iterable<String>? exports,
+  ) {
+    name = frozenLibraryName(name);
+    _libraries[name] = UnloadedLibrary(
+      state,
+      exports: exports == null ? null : Set<String>.unmodifiable(exports),
+    );
+    _dependencies.remove(name);
+    _bumpGeneration(name);
+    _invalidate();
+  }
+
+  /// Whether [name] is pending or failed (see [setPendingLibrary]), or null
+  /// when it is registered as a library or not at all.
+  LibraryLoadState? loadState(LibraryName name) => switch (_libraries[name]) {
+    UnloadedLibrary(:final LibraryLoadState state) => state,
+    _ => null,
+  };
 
   /// Removes the library [name]; returns whether one was registered.
   bool removeLibrary(LibraryName name) {
@@ -520,6 +562,7 @@ class TemplateRegistry {
       switch (_libraries[name]) {
         PrimitiveLibrary() => true,
         RemoteWidgetLibrary() => !state.libraries.contains(name),
+        UnloadedLibrary(state: LibraryLoadState.pending) => true,
         _ => false,
       };
 

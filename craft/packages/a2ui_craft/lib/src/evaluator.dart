@@ -101,6 +101,24 @@ final class WidgetCall extends CallKind {
   final ResolvedName widget;
 }
 
+/// A call of a widget of [library], an imported library that is still
+/// loading: the runtime places a `PendingNode` for it.
+final class PendingWidgetCall extends CallKind {
+  const PendingWidgetCall(this.library);
+
+  /// The library being loaded.
+  final LibraryName library;
+}
+
+/// A call of a widget of [library], an imported library that failed to
+/// load: the runtime places an error node `libraryUnavailable` for it.
+final class UnavailableWidgetCall extends CallKind {
+  const UnavailableWidgetCall(this.library);
+
+  /// The library that failed.
+  final LibraryName library;
+}
+
 /// A call of the function registered under [key].
 final class FunctionCall extends CallKind {
   const FunctionCall(this.key);
@@ -153,12 +171,22 @@ class Evaluator {
   }) {
     if (name == 'absent') return const AbsentCall();
     if (name == 'call') return const HandlerApplication();
-    if (resolver.resolve(library, name, excluding: declaration)
-        case final ResolvedName widget) {
-      return WidgetCall(widget);
-    }
+    final NameResolution widget = resolver.resolve(
+      library,
+      name,
+      excluding: declaration,
+    );
+    if (widget is ResolvedName) return WidgetCall(widget);
     final String? key = resolver.functionKey(library, name, functions.contains);
-    return key == null ? const UnknownCall() : FunctionCall(key);
+    if (key != null) return FunctionCall(key);
+    // A function of the same name wins over a widget that may still arrive.
+    return switch (widget) {
+      UnresolvedName(reason: UnresolvedReason.libraryPending) =>
+        PendingWidgetCall(splitQualifiedName(name).$1!),
+      UnresolvedName(reason: UnresolvedReason.libraryFailed) =>
+        UnavailableWidgetCall(splitQualifiedName(name).$1!),
+      _ => const UnknownCall(),
+    };
   }
 
   /// Evaluates [value], written in [library] inside [declaration], with the
@@ -307,7 +335,10 @@ class _Evaluation {
       case AbsentCall():
         checkCallArguments(call, const <String>{});
         return missing;
-      case HandlerApplication() || WidgetCall():
+      case HandlerApplication() ||
+          WidgetCall() ||
+          PendingWidgetCall() ||
+          UnavailableWidgetCall():
         throw EvaluationException(
           EvaluationErrorKind.notEvaluated,
           '${truncated(name)} is a widget or a handler application, evaluated by the '

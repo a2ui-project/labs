@@ -31,6 +31,7 @@ import 'runtime.dart'
         Stop,
         TemplateThunk,
         Thunk,
+        UnloadedThunk,
         hashesOf;
 import 'template_registry.dart';
 
@@ -217,6 +218,7 @@ class Frame {
 Map<String, Argument> _outside(Thunk thunk) => switch (thunk) {
   TemplateThunk(:final Map<String, Argument> arguments) => arguments,
   PrimitiveThunk(:final Env site) => site.arguments,
+  UnloadedThunk() => const <String, Argument>{},
 };
 
 /// The key of the position [path] at [depth] among the frames directly
