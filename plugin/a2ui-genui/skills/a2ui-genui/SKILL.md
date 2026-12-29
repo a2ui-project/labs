@@ -1,6 +1,6 @@
 ---
 name: a2ui-genui
-description: Add A2UI generative UI to an existing app, where the app itself calls the model with each user's own Gemini key. Use when the user asks to "add generative UI to this app", "add A2UI to my app" or "make this app agentic with A2UI". It detects the app's stack, proposes three flows from the app's own screens and data, each with a placement (in a conversation, in a side panel, or on the home screen), wires the official A2UI SDKs and a Gemini model client, and leaves a test for each flow that replays a recorded model reply. Do not use it to explain what A2UI is, to decide when to use it or which renderer, or to build a server-side agent: the a2ui skill covers those.
+description: Add A2UI generative UI to an existing app, where the app itself calls the model with each user's own Gemini key. Use when the user asks to "add generative UI to this app", "add A2UI to my app" or "make this app agentic with A2UI". It detects the app's stack, proposes three flows from the app's own screens and data, each with a placement (in a conversation, in a side panel, or on the home screen), wires the official A2UI SDKs and a Gemini model client, and leaves a test for each flow that replays a recorded model reply. Do not use it to explain what A2UI is, to decide when to use it or which renderer, or to build a server-side agent. The a2ui skill covers those.
 license: Apache-2.0
 compatibility: Needs git and the toolchain of the app's stack. Tests need no network and no key.
 metadata:
@@ -48,7 +48,7 @@ that step, not before.
   end. Do not end your turn while one of them runs in the background.
 - Build the in-process setup: the agent SDK and the model client run in
   the app, with each user's own key. If the app has its own backend with a
-  shared key, tell the user, and do not build that branch.
+  shared key, tell the user, and stop: do not build the in-process setup.
 - Work only in the app repository. Do not commit unless the user asks.
 
 ## Detect the stack
@@ -81,21 +81,25 @@ Key, Flow test, Traps.
 1. If `a2ui.blueprint.json` exists at the app root, this skill ran here
    before. Do not install again, and skip item 2: the changes in the tree
    are from that run. Read the blueprint, and resume at the first step
-   whose check fails, else at the first `pending` flow of step 5.
+   whose check fails, else at the first `pending` flow of step 5. With a
+   key in `GEMINI_API_KEY`, offer a live recording for each `hand` fixture.
 2. Run `git status --porcelain`. If it prints a line, stop, and ask the
    user to commit or stash first.
 3. Read the Detect heading of your stack file, and run its command.
 4. Tell the user what you found and the plan: the stack, the app root, a
-   blueprint of 3 flows, at most 5 fix rounds for each flow, then a short
-   summary. Wait for a yes.
+   blueprint of 3 flows, at most 5 fix rounds and 3 record rounds for each
+   flow, then a short summary. Say that an in-app key suits prototypes and
+   personal tools. For production, put the model behind a server-side agent
+   or proxy. Wait for a yes.
 5. Read the Install heading. Keep each SDK that the app already has, at its
    version. Install each missing one with the app's package manager, at the
-   versions that the user gave, else the current versions. If your shell
-   has no network access, ask the user first. Then read the installed
-   README of each A2UI package and the guides of the Sources line.
+   versions that the user gave, else the versions that the stack file
+   gives, else the current versions. If your shell has no network access,
+   ask the user first. Then read the installed README of each A2UI package
+   and the guides of the Sources line.
 
-Stop: on an unknown stack, a dirty working tree, a no from the user, or an
-install that fails. Do not force an install.
+Stop: on an unknown stack, a dirty working tree, a backend with a shared
+key, a no from the user, or an install that fails. Do not force an install.
 
 ## Step 1: Blueprint
 
@@ -104,7 +108,7 @@ file and the Flow test heading of your stack file.
 
 1. Propose 3 flows from the app's screens and data, each with a placement
    and a trigger. Write `a2ui.blueprint.json` at the app root, with the
-   installed SDK versions.
+   installed SDK versions. Each flow starts `pending`, with no `fixture`.
 2. Show the user each flow: where it shows, what starts it, the surface,
    and the data that it reads. Make the changes that the user asks for, and
    wait for a yes.
@@ -167,21 +171,28 @@ Do this for each flow of the blueprint, in order:
 2. For the first flow only: write the core test of `references/flows.md`.
    It must pass before the first recording. If it fails 5 times with the
    same cause, stop: it is an SDK gap.
-3. Record the flow's fixture from a live run, or write it by hand, as
-   `references/flows.md` says. Then run the key check.
+3. Record the flow's fixture from a live run. Write it by hand only in a
+   case of Record in `references/flows.md`. Set its `fixture` to `live` or
+   `hand`. Then run the key check. If the record test fails for a cause in
+   the test, fix the test and record again. That is one record round: add 1
+   to `record_rounds`. If the record test still fails after the third record
+   round, set the status to `failed`, write the cause in `cause`, and go to
+   the next flow.
 4. Write the flow's test, with the cases of the Test heading of the
    placement file.
-5. `cd` to the app root. Run the flow's `test_command` there three times
-   in a row, exactly as the blueprint has it. If the app's rules need
-   another folder, start it with `cd <folder> &&`. All must exit 0.
+5. Run the flow's `test_command` three times in a row, exactly as the
+   blueprint has it. Run each in a new shell that starts in the app root
+   and has none of the changes that you made to your own shell, such as to
+   `PATH`, variables or aliases. If the app's rules need another folder,
+   start the command with `cd <folder> &&`. All must exit 0.
 6. If a run fails, that is one round: add 1 to `rounds_used`, find the
    cause, fix it, and do item 5 again. After the fifth failed round, set
    the status to `failed`, write the cause in one sentence in `cause`, and
-   go to the next flow. Never start a sixth round.
+   go to the next flow. Never start a sixth round or a fourth record round.
 7. When the flow passes, set its status to `success`. Then run the
-   `test_command` of each earlier flow whose status is `success` once, to
-   find regressions. A failure there is a round of that earlier flow. Fix
-   it before you go on.
+   `test_command` of each earlier flow whose status is `success` once, as
+   item 5 runs it, to find regressions. A failure there is a round of that
+   earlier flow. Fix it before you go on.
 
 ## Step 6: Finish
 
@@ -192,9 +203,14 @@ Start this step only when no flow is `pending`. Else go back to step 5.
    flow, and say what shows.
 2. Tell the user:
    - which flows work and where they show, and which failed and why,
+   - which flows a live recording proves, and which a hand-written fixture,
+     with its case of Record in `references/flows.md`,
    - the stack and the SDK versions that you used,
    - the files that you added and changed, and the test command,
    - each SDK gap as one line: the SDK and its version, what you expected,
      and what happened. Do not file it,
-   - if a flow is `home`: the home placement makes one model request for
-     each app start.
+   - the model requests: one for each app start and each date change for
+     `home`, and one for each new context key for `sidebar`,
+   - that the A2UI packages add to the size of a web or bundled build,
+   - that an in-app key suits prototypes and personal tools. For
+     production, put the model behind a server-side agent or proxy.

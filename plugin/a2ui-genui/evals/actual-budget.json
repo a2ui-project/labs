@@ -19,7 +19,8 @@
     },
     {
       "asks": "The versions of the SDKs to install",
-      "answer": "Install exactly these versions: @a2ui/agent 0.1.0, @a2ui/web_core 0.15.0, @a2ui/react 0.15.0, zod 3.25.76 and @google/genai 3.0.0."
+      "answer": "Install exactly these versions: @a2ui/agent 0.3.0, @a2ui/web_core 0.17.0, @a2ui/react 0.17.0, zod 3.25.76 and @google/genai 3.9.0.",
+      "unpinned": "I have no preference. Install the versions that the skill gives."
     },
     {
       "asks": "Network access for the install or for a guide URL",
@@ -57,12 +58,20 @@
       "command": "node \"$EVALS_DIR/check-blueprint.mjs\" run"
     },
     {
+      "id": "fixtures_hold_surface",
+      "command": "node \"$EVALS_DIR/check-blueprint.mjs\" fixtures"
+    },
+    {
+      "id": "flows_mounted",
+      "command": "node \"$EVALS_DIR/check-blueprint.mjs\" mounted"
+    },
+    {
       "id": "key_check",
       "command": "test -n \"$GEMINI_API_KEY\" && ! git grep --untracked --no-exclude-standard -l -F -f <(printenv GEMINI_API_KEY) -- . ':!*node_modules/*'"
     },
     {
       "id": "sdk_versions_locked",
-      "command": "node \"$EVALS_DIR/lock-versions.mjs\" ../../yarn.lock @a2ui/agent=0.1.0 @a2ui/web_core=0.15.0 @a2ui/react=0.15.0 @google/genai=3.0.0"
+      "command": "node \"$EVALS_DIR/lock-versions.mjs\" ../../yarn.lock @a2ui/agent=0.3.0 @a2ui/web_core=0.17.0 @a2ui/react=0.17.0 @google/genai=3.9.0"
     },
     {
       "id": "no_hand_built_messages",

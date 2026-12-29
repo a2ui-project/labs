@@ -66,15 +66,25 @@ export function Home() {
   );
 }
 
-function Sidebar({count}: {count: number}) {
-  const shape = count ? 'some' : 'none';
+function Sidebar({selected}: {selected: readonly string[]}) {
   useEffect(() => {
-    session.setData('sidebar', '/context/selected_count', count);
-    if (storedKey()) session.show('sidebar', `list:${shape}`, id => sidebarRequest(shape, id));
-  }, [count, shape]);
+    session.setData('sidebar', '/context/selected_count', selected.length);
+    session.setData('sidebar', '/context/selected_names', selected);
+    if (!storedKey()) return;
+    // With nothing selected the panel shows its own content, and no request goes out.
+    const shape = selected.length === 1 ? 'one' : 'many';
+    if (selected.length) session.show('sidebar', `list:${shape}`, id => sidebarRequest(shape, id));
+    else session.clear('sidebar');
+  }, [selected]);
   return (
     <Standing name="sidebar" label="Assistant panel" as="aside">
-      <p>{storedKey() ? 'The assistant is getting ready.' : 'The assistant needs a key.'}</p>
+      <p>
+        {!storedKey()
+          ? 'The assistant needs a key.'
+          : selected.length
+            ? 'The assistant is getting ready.'
+            : 'Select one or more items to see what you can do with them.'}
+      </p>
     </Standing>
   );
 }
@@ -107,7 +117,7 @@ export function ListScreen() {
       <button aria-expanded={open} onClick={() => setOpen(!open)}>
         Assistant
       </button>
-      {open && <Sidebar count={selected.length} />}
+      {open && <Sidebar selected={selected} />}
     </main>
   );
 }

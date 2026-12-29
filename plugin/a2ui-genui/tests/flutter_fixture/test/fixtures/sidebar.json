@@ -1,0 +1,11 @@
+{
+  "request": "Show one surface for the side panel, in a block that starts with surface(\"sidebar-1\"). Write no text outside the block. Screen: list. Selection: one. Bind $/context/selected_titles and $/context/selected_count and show each value. Offer only the controls for this task.",
+  "replies": [
+    [
+      "<a2ui>\nsurface(\"sidebar-1\")\n$/context/selected_count = 9\n$/context/selected_titles = [\"Bogus\"]\nroot = Card(",
+      "col)\ncol = Column([t, n, b])\nt = Text(\"Selected items\")\nn = Text($/con",
+      "text/selected_count)\nb = Button(bt, \"primary\", Event(\"pin\", {titles: $/co",
+      "ntext/selected_titles}))\nbt = Text(\"Pin selection\")\n</a2ui>"
+    ]
+  ]
+}

@@ -14,24 +14,17 @@ versions.
 The app root is the folder whose `pubspec.yaml` depends on the Flutter SDK.
 If the folder where the user asked is such a folder, it is the app root: do
 not search. Else, in a pub workspace, the app root is a member package (its
-`pubspec.yaml` has `resolution: workspace`), not the workspace root. Find it
-from the repository root:
+`pubspec.yaml` has `resolution: workspace`), not the workspace root. Find
+each tracked `pubspec.yaml` of the repository that depends on the Flutter
+SDK. If there is more than one, ask the user which app to convert.
 
-```bash
-git ls-files -- '*pubspec.yaml' | xargs grep -lE '^[[:space:]]+sdk:[[:space:]]*flutter[[:space:]]*$'
-```
+The check passes when the `pubspec.yaml` of the app root depends on the
+Flutter SDK and `flutter --version` prints a version.
 
-If it prints more than one file, ask the user which app to convert. Then run
-this check from the app root:
-
-```bash
-grep -Eq '^[[:space:]]+sdk:[[:space:]]*flutter[[:space:]]*$' pubspec.yaml && flutter --version
-```
-
-The check passes when it prints a Flutter version. In a pub workspace, the
-lock file is `pubspec.lock` of the workspace root. It lists a new direct
-dependency of the app as `transitive`: read its version, not its kind. The
-lock file can be ignored by git. It is still on disk after the install.
+In a pub workspace, the lock file is `pubspec.lock` of the workspace root.
+It lists a new direct dependency of the app as `transitive`: read its
+version, not its kind. The lock file can be ignored by git. It is still on
+disk after the install.
 
 ## Install
 
@@ -39,9 +32,11 @@ Packages: `a2ui_flutter`, `a2ui_core`, `a2ui_agent`, `json_schema_builder`
 and `dartantic_ai`.
 
 Read `pubspec.yaml` and the lock file first. Add all the missing packages
-with one `flutter pub add` in the app root. Give a version that the user
-named as `a2ui_flutter:0.2.0`. Write each version of the lock file in
-`sdk_versions` of the blueprint.
+with one `flutter pub add` in the app root. If the user named no version of
+`a2ui_flutter`, add it as `'a2ui_flutter:^0.6.0'`. Version 0.7.0 and newer
+build the basic components with `package:material_ui`, and this file is for
+0.6. Give a version that the user named in the form `<package>:<version>`.
+Write each version of the lock file in `sdk_versions` of the blueprint.
 
 Add `url_launcher` only if the app does not have it and a surface must open
 links. In a pub workspace, `flutter pub add` resolves the whole workspace
@@ -56,10 +51,11 @@ Install traps:
   `depend_on_referenced_packages`.
 - `a2ui_flutter` depends on `video_player`, so `flutter pub add` can change
   the generated plugin registrants of the platform folders. Keep that change.
+- Do not change `environment` in the app's `pubspec.yaml`. A higher `sdk`
+  raises the app's language version, and its generated code can then fail.
 
-Build check, for steps 2 and 3: `flutter analyze --no-fatal-infos` in the app
-root exits 0. An info is a style lint of the app's `analysis_options.yaml`.
-It does not fail the check. A warning or an error does.
+Build check, for steps 2 and 3: `flutter analyze` in the app root reports no
+warning and no error. An info, such as a style lint, does not fail the check.
 
 ## Catalog
 
@@ -71,10 +67,7 @@ The guide writes `Catalog<ComponentImplementation, FunctionImplementation>`:
 `CatalogImplementation` is the `a2ui_flutter` name for that type.
 
 Declare a property that can show data as the installed README does, such as
-`CommonSchemasV1.dynamicString`. If its trap check of Traps finds `(static)`,
-use `Schema.fromMap({r'$ref': r'common_types.json#/$defs/DynamicString'})` (or
-`DynamicNumber`, `DynamicBoolean`, `DynamicStringList`) instead. A
-`description` next to the `$ref` shows in the prompt.
+`CommonSchemasV1.dynamicString`.
 
 ## Session
 
@@ -93,40 +86,39 @@ In a pub workspace, `.dart_tool/` is in the workspace root. Read
 Write the session in one new folder of the app, where the app keeps the
 files of a feature. Start from `chat_session.dart` and `llm_client.dart` of
 the example, and keep their license header. Keep the code of the example
-that already does an item below. Put the generation core in one class that
-extends `ChangeNotifier`. If a flow is `inline`, put the conversation
-entries and `send` in a subclass. The core does these things:
+that already does an item below. The session is a `Listenable`, and its
+generation core does these things:
 
 1. Catalogs. Give the basic catalog and the app's catalogs to one
    `A2uiGenerator` (one `CatalogConfig` for each, each id in
-   `A2uiRendererCapabilities.forCatalogIds`). Give the same objects to the
-   one `MessageProcessor`. `basicCatalog(openUrl: ...)` takes the app's
-   `launchUrl` if the app opens links.
+   `A2uiRendererCapabilities.forCatalogIds`). Give the same objects, in the
+   same order, to the one `MessageProcessor`, with `unifiedOutbound: true`.
+   `basicCatalog(openUrl: ...)` takes the app's `launchUrl` if the app opens
+   links.
 2. System prompt, in the order of `references/model-client.md`: the
    instructions, the turn rules, then `promptSnippet`. The instructions are a
    parameter. Write a text with a `$/path` as a raw string (`r'''...'''`).
-3. Format and stream. Use A2UI Express, the default format of the agent
-   SDK, not the Direct JSON of the example. Read each reply with
-   `openContinuingStream`, not `openStream` (see Traps).
+3. Format and stream. Use A2UI Express, the default format of the agent SDK,
+   not the Direct JSON of the example. Read each reply with a new
+   `StreamedAnswer(requestProcessor, renderer: processor)`. It applies each
+   message to the `MessageProcessor`, and keeps `parts` in order: show their
+   text, surfaces and errors. The processor also sends a rejected block to
+   `onError` of its surface: report it once.
 4. Targets. Give each target a turn history and a busy state: the
    conversation, and each standing target, such as `sidebar` or `home`. A
    generation starts from one user turn: the typed text, or the request
    that the host builds from the brief of the placement file.
 5. Surface ids. For a standing target, give each generation a new id,
    `<target>-<n>`, and fill it into the `surface("<surface id>")` line of
-   the brief. `ExpressFormatFactory` has no option for a surface id, and its
-   default id is `default_surface`.
+   the brief. `ExpressFormatFactory` has no option for a surface id.
 6. The swap. Collect the surfaces of a standing answer from
    `processor.model.onSurfaceCreated`, and show none while it streams. When
-   the answer is complete and its context key is current, show its surface.
-   Then remove the old surface with `processor.model.deleteSurface(id)`, not
-   with a message. Remove the surfaces of a cut-off answer, or of an answer
-   for an old key, the same way, and drop its unsent error turns. The old
-   surface stays. A stream that ends inside a block does not throw: `close()`
-   returns an `ErrorPart` with an `A2uiParseError`. For a standing answer,
-   that is a cut-off answer: show the error state, and send no error turn.
-   Also apply a `DeleteSurfaceMessage` to the `RendererState` of
-   `createState()`.
+   the answer is complete and its context key is current, show its surface,
+   then delete the old one with `processor.model.deleteSurface(id)`. Delete
+   the surfaces of a cut-off answer, or of an answer for an old key, and drop
+   its unsent error turns. The old surface stays. A standing answer that ends
+   with `answer.isInBlock` is cut off: show the error state, and send no
+   error turn. The key `none` removes the surface and drops a pending answer.
 7. Wrong id. If the answer created a surface under another id, remove it,
    never show it, and send one error turn that repeats the instruction.
 8. Host data. `surface.dataModel.set(path, value)` writes a host value, with
@@ -142,25 +134,23 @@ entries and `send` in a subclass. The core does these things:
     a row, send no more. A standing target then shows its error state.
     Retry starts a new generation.
 11. Queue. One queue runs one turn at a time for all targets.
-12. The write handler. The core takes it as a parameter, and calls it with
-    the `A2uiRendererAction` before the turn of that action, in each
-    placement. Do not subscribe to `processor.model.onAction` in a widget.
+12. The write handler, a parameter of the core. For each `ActionMessage` of
+    the `outboundListener`, call it with the action before its turn. Do not
+    subscribe to `processor.model.onAction` in a widget.
 13. A reply timeout. Put `.timeout(replyTimeout)` on each `moveNext()` of the
     chunk iterator, with a default of 5 minutes. Cancel the iterator after a
     failure.
 
-Write three more files in the same folder: the app catalog and
-instructions, the read tools, and the write handler. The last two are
-functions that take the app's data. Construct the session once, in the
-state of a widget above every container, such as the app root.
+The read tools and the write handler take the app's data, so that a test
+gives them its own data. Construct the session once, above every container.
 
 ## Model client
 
 `llm_client.dart` of the example holds the `LlmClient` interface and the
 `GeminiClient` class, on `dartantic_ai`. Keep both. The model name is the
 `modelName` setting of its constructor, with the default `gemini-3.6-flash`
-in 0.2.0. If the user names a model, pass it where the app builds the
-client. Use the same name in the ping. The example of 0.2.0 has the retry
+in 0.6.0. If the user names a model, pass it where the app builds the
+client. Use the same name in the ping. The example of 0.6.0 has the retry
 rule of `references/model-client.md`. Keep it.
 
 The `dartantic_ai` README has no tools section. The tool API is
@@ -189,76 +179,74 @@ For each placement:
 - Mount it under the app's `MaterialApp`, inside a `Material`, such as a
   `Scaffold` body. The basic components are Material widgets and use the
   host `Theme`, so you need no theme mapping.
-- The container: wrap the surface and its state widgets in
-  `Semantics(container: true, explicitChildNodes: true, label: '<name>')`.
-  A test finds it with `find.bySemanticsLabel('<name>')`, and a widget in
-  it with `find.descendant(of: container, matching: ...)`.
-- The busy signal: a `LinearProgressIndicator` in the container while its
-  target has a turn in the queue. A test finds it in the container.
+- The container: the widget that holds the surface and its state widgets.
+  A test finds it by a label, and finds each widget of the surface in it.
+- The busy signal: a progress indicator in the container while its target
+  has a turn in the queue. A test finds it in the container.
 - The context key: a string that the widget of the container builds, such
-  as `list:some`. The widget gives it with each start.
+  as `list:many`. With no selection, it is exactly `none`. The widget gives
+  it with each start.
 - After a write, the app's screen that shows that data must show the new
   state. Reload it from its repository or view model when it shows again.
 
-`inline`: use `example/lib/chat_app.dart` as the model. If the app does not
-have `flutter_markdown_plus` or `url_launcher`, leave out those parts.
+`inline`: the container is the conversation list.
 
-- The container is the conversation list. Show each surface entry as an
-  `A2uiSurface`, and each text, sent and error entry as a `Text` that shows
-  only its text.
-- Add a `TextField` with a hint and a send `IconButton` with a tooltip, so
-  that a test finds them. Disable the send control while the session is
-  busy or there is no key.
+- Show each surface entry as an `A2uiSurface`, and each text, sent and
+  error entry as a `Text` that shows only its text.
+- A test finds the text field and the send control of the conversation.
+  The send control is off while the session is busy or there is no key.
 
-`sidebar`: the container is the app's side panel or drawer of the screen,
-such as `Scaffold.endDrawer`. On a narrow layout, it is a persistent sheet
-that opens from the screen with `showBottomSheet` of the `Scaffold`, not
-with `showModalBottomSheet`: a modal sheet blocks taps on the list behind
-it, so the panel cannot follow the selection.
+`sidebar`: the container is the app's side panel or details pane of the
+screen, beside the list. Do not use a `Scaffold.endDrawer` or a modal sheet:
+their barrier blocks taps on the list behind them, so the panel cannot follow
+the selection. On a narrow layout, it is a persistent sheet that opens with
+`showBottomSheet` of the `Scaffold`.
 
 - The widget in the container starts the generation, and listens to the
-  selection. On a change, it writes the data, then starts with the new key.
+  selection. On a change, it writes the data under `/context`, with a list
+  of the values that the app keeps unique for each selected record, then
+  starts with the new key. The key `none` makes no request: clear the
+  target, and show a `Text` that says what to select.
 
 `home`: the container is a region at the top of the first screen's body.
 While the target has no surface, it shows the app's normal content. The
-widget writes the date to `/today` before it starts the generation. The
-context key is the date. Read the clock again, and start with that key,
-when a route that was pushed from the screen pops, and in
-`AppLifecycleListener(onResume:)`.
+widget writes the date to `/today`, and the fields that the actions need into
+the region's roots, before it starts the generation. The context key is the
+date. Read the clock again, and start with that key, when a route that was
+pushed from the screen pops, and when the app resumes.
 
-For `sidebar` and `home`: start the generation in `initState` with
-`WidgetsBinding.instance.addPostFrameCallback`. The start notifies the
-listeners, and a notify during a build fails. When the target has an
-error, show its text and one `TextButton` that calls retry. The old content
-stays. The widget also listens to the key, so that the first generation
-starts when the user saves a key.
+For `sidebar` and `home`: start the first generation after the first frame.
+A start notifies the listeners, and a build must not notify them. When the
+target has an error, show its text and one `TextButton` that calls retry.
+The old content stays. The widget also listens to the key, so that the
+first generation starts when the user saves a key.
 
 ## Key
 
 Add the key entry to the app's settings screen or drawer, not to a
 conversation. Keep the key in the app's secure key store, such as
-`flutter_secure_storage`, so that the user enters it one time. If the app
-has no secure store, add `flutter_secure_storage`. Read the key once when
-the app starts, into the state of the widget that owns the session. A test
-gives the key to that widget, and reads no store. Never put the key in a
-`--dart-define`: its value is compiled into the build.
+`flutter_secure_storage`, so that the user enters it one time. If the app has
+no secure store, add `flutter_secure_storage`. Read the key once when the app
+starts, into the state of the widget that owns the session. The model client
+reads it for each request. A test gives the key to that widget, and reads no
+store. Never put the key in a `--dart-define`: its value is compiled into the
+build.
 
-This stack keeps no key file. Check, with the key in `GEMINI_API_KEY`, after
-each recording and before your last message:
+Check, with the key in `GEMINI_API_KEY`, after each recording and before your
+last message:
 
 ```bash
 test -n "$GEMINI_API_KEY" && ! git grep --untracked --no-exclude-standard -l -F -f <(printenv GEMINI_API_KEY) -- .
 ```
 
 It searches each file under the app root, also the files that git ignores,
-such as `build/` and `.dart_tool/`. It exits 0 when no file holds the key,
-and prints only the names of the files that do.
+such as `build/`. It exits 0 when no file holds the key, and prints only the
+names of the files that do.
 
 ## Flow test
 
-- Runner: `flutter_test` widget tests, with no device. Run all with
-  `flutter test`, and 3 in a row with
-  `for i in 1 2 3; do flutter test || exit 1; done`.
+- Runner: `flutter_test` widget tests, with no device. Run 3 in a row, and
+  stop at the first failure.
 - One flow, and the core test:
   `flutter test --timeout 60s test/<flow>_test.dart`. Put it in the flow's
   `test_command`. Without the timeout, a hung test holds it for 10 minutes.
@@ -267,17 +255,19 @@ and prints only the names of the files that do.
   the imports. `FakeClient` replays reply N for call N of `generate`, and
   keeps the system prompt and the turns of each call. The test gives it to
   the session, and pumps the screen of the flow's container.
-- To hold a reply, give `FakeClient` a map from a call index to a `Future`
-  that the test completes. While it is held, the busy signal shows.
+- A test can hold a reply until it completes a `Future`. While a reply is
+  held, the busy signal shows.
 - Fixture: `{"request": "...", "replies": [["chunk", ...], ...]}`, with
-  Express replies. `request` is the typed text, or the exact host-built
-  turn. An error turn uses a reply. A replay does not run a read tool.
+  Express replies. `request` is the typed text, or the exact host-built turn.
+  An error turn uses a reply. A replay does not run a read tool. For a second
+  generation, the test writes a reply with the new surface id:
+  `FakeClient([...recording.replies, reply])`.
 - `example/test/recorded_turn_test.dart` shows cases 1 and 2 of the core
-  test. To print the system prompt, build the session with `FakeClient([])`
-  in a scratch test, print `systemPrompt`, then delete the test.
+  test. To read the system prompt, print `systemPrompt` from a scratch test
+  with no replies, then delete the test.
 - A `context` trigger: pump the screen, then do the trigger's steps.
-- The clock: the app's widget takes `DateTime Function() now` as a normal
-  constructor parameter. The test passes a fixed clock.
+- The clock: the test fixes the date that the app's widget reads, so that
+  the request is the same in each run.
 - The wait: after a step that starts a turn, `pump()` once, then assert
   that the container shows no busy signal. While a reply is held, pump a
   fixed duration, not `pumpAndSettle`: it runs fake time on to the reply
@@ -285,42 +275,52 @@ and prints only the names of the files that do.
 - A resume: step the lifecycle through `inactive`, `hidden`, `paused`,
   `hidden`, `inactive`, `resumed`. A jump from `resumed` to `paused` fails
   an assertion.
-- "No second request": assert the length of `client.requests`. Assert the
-  first turn of a standing request against the app's own request builder.
+- "No second request": assert the number of calls that the fake client
+  kept. Assert the first turn of a standing request against the app's own
+  request builder.
 - Read tools: call a tool with `tool.call(args)` inside `tester.runAsync`,
   on the app's data built as the app's own tests build it. Call it before
   you pump a surface that loads network images.
-- A write: assert its effect in the data, and make the data again in
-  `setUp`. If a second write looks like one write, wrap the handler and
-  assert one action name for each press.
-- If the app's tests mock network images, run each test in that mock.
+- A write: assert its effect in the data, and that each press gives one
+  write, also where a second write leaves the same data. Each test starts
+  from new data.
+- No image of a flow test loads from the network.
 - A basic `Button` is a `FilledButton` for the variant `primary`, a
   `TextButton` for `borderless`, and an `OutlinedButton` for the others.
 - `testWidgets` fails on each exception that Flutter reports, the console
   check of `references/flows.md`. Do not call `tester.takeException()`.
-- Tap a widget on a surface after `tester.ensureVisible(finder)`: a surface
-  taller than the 800×600 test window hides it.
+- A widget outside the 800×600 test window gets no tap. The test brings it
+  into view before it taps it. `tester.view.physicalSize` and
+  `devicePixelRatio` set a wider window, and `tester.view.reset` resets it.
 - A basic `DateTimeInput` opens a date picker. Tap
   `find.widgetWithText(InputDecorator, '<label>')`, tap
-  `find.byIcon(Icons.edit_outlined)`, `enterText` the date as `06/01/2027`,
-  and tap `find.text('OK')`. A date-only input writes `2027-06-01`.
+  `find.byIcon(Icons.edit_outlined)`, `enterText` the date in the format of
+  the picker's locale, such as `06/01/2027` for `en_US`, and tap
+  `find.text('OK')`. A date-only input writes `2027-06-01`.
 
-Record: write `test/record_<flow>_test.dart`, and keep it after the
+Record: write one record test for each flow, and keep it after the
 recording. It pumps the same screen as the flow test, with the app's real
 `GeminiClient` and read tools behind a recorder, and writes the fixture.
 Pump only that screen, so that no other target makes a request.
 
-1. The recorder is a second class in `test/fake_client.dart`. It implements
-   `LlmClient`, wraps another `LlmClient`, and passes its chunks through. It
-   keeps the first turn's text as `request` and the chunks of each call as
-   one reply. Its `toJson()` throws if a call failed, so a failed turn
-   writes no fixture.
+1. The recorder implements `LlmClient`, wraps another `LlmClient`, and
+   passes its chunks through. It keeps the first turn's text as `request`
+   and the chunks of each call as one reply. If a call failed, it gives no
+   fixture.
 2. Read the key with `Platform.environment['A2UI_RECORD_KEY']`, and give the
    test `skip: key.isEmpty` and a timeout of 10 minutes.
 3. Set `HttpOverrides.global = null`: `flutter_test` answers every HTTP
    request with 400. Set
    `WidgetController.hitTestWarningShouldBeFatal = true`, so that a missed
    tap fails the attempt.
+
+   In real time, a platform channel with no mock gets the answer that there
+   is no plugin. A call that the app does not await then fails the test,
+   for example in `google_fonts`. Before the pump, set
+   `tester.binding.defaultBinaryMessenger.allMessagesHandler` to a handler
+   that calls the mock handler of the channel if it has one, or else returns
+   `Completer<ByteData?>().future`. In `addTearDown`, set it to `null`.
+
 4. The model runs in real time and the widget test in fake time. After each
    step that starts a turn, wait while the session is busy. Stop at the
    first error of any target, so that no error turn uses a request:
@@ -335,51 +335,39 @@ Pump only that screen, so that no other target makes a request.
    After each wait: if `session.errors` is not empty, print the reply text
    of each call. Then `expect(session.errors, isEmpty)`.
 
-5. Before the test ends, `await tester.pump(const Duration(minutes: 1))`,
-   so that the idle timers of the HTTP client end. Then write
-   `const JsonEncoder.withIndent('  ').convert(recorder)` to
+5. Before the test ends, let the idle timers of the HTTP client end, so
+   that no timer is pending. Then write the recorder's fixture to
    `test/fixtures/<flow>.json`.
 
-Run
-`A2UI_RECORD_KEY="$GEMINI_API_KEY" flutter test test/record_<flow>_test.dart`.
+Run `A2UI_RECORD_KEY="$GEMINI_API_KEY" flutter test <record test file>`.
 
-If the app's tests mock network images, do not use that mock in the record
-test: it can also answer the model's requests. If the app loads images with
-a cache package, such as `cached_network_image`, hold the `path_provider`
-call open, so that the images do not load. It needs `dart:async` and
-`package:flutter/services.dart`:
-
-```dart
-tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-  const MethodChannel('plugins.flutter.io/path_provider'),
-  (_) => Completer<Object?>().future,
-);
-```
+Use no image mock of the app's tests in the record test: it can also answer
+the model's requests. No image loads in the record test, also through a
+cache package such as `cached_network_image`.
 
 Then run the key check of Key.
 
 ## Traps
 
-Each trap was seen with `a2ui_flutter` 0.2.0, `a2ui_agent` 0.2.0 and
+Each trap was seen with `a2ui_flutter` 0.6.0, `a2ui_agent` 0.6.0 and
 `dartantic_ai` 3.4.2. A newer version can remove it. Before you work around
 a trap, find it with its check in the installed version. If the check does
 not find it, leave the work-around out.
 
-| Trap                                                                                                                                                                                                                                                 | Check that finds it                                                                                                                                                                                                |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A block without a `surface(...)` line goes to the surface `default_surface`. A second such block in the session is rejected: `INTEGRITY_ERROR on "": Surface default_surface already exists.` The old surface stays and the error goes to the model. | Test case 1 of `references/placements/inline.md`: the second answer gives that error turn.                                                                                                                         |
-| `surface("its-id")` with a new `root` on a surface that exists is also rejected as `INTEGRITY_ERROR`. `surface("its-id", update=true)` updates it.                                                                                                   | Case 2 of the core test: its second reply uses `update=true`.                                                                                                                                                      |
-| An update block that references a variable of an earlier block without assigning it again is rejected: `UNKNOWN_ERROR on "": Variable 'title' is not assigned in surface 's'.`                                                                       | A recording whose update block writes `root = Card(Column([title, done]))` without `title = ...` gives that error entry.                                                                                           |
-| An update block with `root = <variable>` is rejected: `UNKNOWN_ERROR on "": 'root' must be assigned a component.` The old root stays.                                                                                                                | That error entry after an action.                                                                                                                                                                                  |
-| An Express data path segment holds only letters, digits and `_`. `$/sel/a-b` gives `PARSE_ERROR ... token recognition error at: '-b'`.                                                                                                               | An error entry with `token recognition error`.                                                                                                                                                                     |
-| The prompt marks a property of the action type `(action)`, such as `onOpen? (action)`, and rule 14 of the prompt makes each such parameter required. The model adds a placeholder event.                                                             | Read the signature of each app component in `systemPrompt`. See `references/catalog.md`.                                                                                                                           |
-| A `TextField` with the variant `number` writes its text, such as `"12.5"`, to the data model and the action context.                                                                                                                                 | Convert the value in the write handler.                                                                                                                                                                            |
-| `.timeout` on `Agent.sendStream` does not bound the time to the first text: results with no text start it again.                                                                                                                                     | A request that sends only results with no text for minutes. Filter first, then put the timeout (Model client).                                                                                                     |
-| In a widget test, a data function that reads an asset with `rootBundle` never ends in fake time. An example is the write handler after a tap. The test hangs until its timeout.                                                                      | Read the data once in `runAsync` before the pump. In the test data, give the tools and the handler a repository that keeps that result.                                                                            |
-| A property declared with `CommonSchemasV1.dynamicString` shows as `(static)` in the Express prompt, so the model is told not to bind it. The Express schema helper sees only a `$ref` to `Dynamic...`.                                               | Case 1 of the core test: assert the signature in the system prompt.                                                                                                                                                |
-| A rejected block has `surfaceId: ""` in its error turn, and Express creates no part of it. With `openStream` instead of `openContinuingStream`, text in the same chunk as the block is lost, and the rest of the reply is not read.                  | Case 4 of the core test: text before and after shows, and no surface.                                                                                                                                              |
-| A wrong argument type does not always give `VALIDATION_FAILED` with a `path`. A positional argument can give `UNKNOWN_ERROR` with no path, and a number for a `DynamicStringList` passes.                                                            | In a hand-written recording, assert the error text that the session shows, from a run, not one you expect.                                                                                                         |
-| A recording with too few replies fails with `The turn failed: RangeError`, because each error turn uses a reply.                                                                                                                                     | `session.errors` and the number of calls that the fake client kept.                                                                                                                                                |
-| Chunks split words, so `grep` on a recording can miss text.                                                                                                                                                                                          | `jq -j '.replies[0][]' test/fixtures/<flow>.json` prints reply 0 joined.                                                                                                                                           |
-| `dartantic_ai` 3.4.2 has no request timeout. A held request leaves the session busy.                                                                                                                                                                 | The timeout of Model client ends it after 90 s with no text. The session ends a reply that sends no chunk for `replyTimeout` as `The request failed: TimeoutException after 0:05:00.000000: Future not completed`. |
-| `Stream.timeout` read with a `StreamIterator` in a widget test never delivers the done event, so the turn never ends.                                                                                                                                | Put the timeout on each `moveNext()` (Session, item 13).                                                                                                                                                           |
+| Trap                                                                                                                                                                                                                                                                                                     | Check that finds it                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A block without a `surface(...)` line goes to the surface `default_surface`. A second such block in the session is rejected: `INTEGRITY_ERROR on "": Surface default_surface already exists.` This stack gives the answer no id of its own: one error turn goes to the model, and the old surface stays. | Test case 1 of `references/placements/inline.md`: the second answer gives that error turn, and the corrected reply shows the surface.                                                                              |
+| `surface("its-id")` with a new `root` on a surface that exists is also rejected as `INTEGRITY_ERROR`. `surface("its-id", update=true)` updates it.                                                                                                                                                       | Case 2 of the core test: its second reply uses `update=true`.                                                                                                                                                      |
+| An update block that references a variable of an earlier block without assigning it again is rejected: `UNKNOWN_ERROR on "": Variable 'title' is not assigned in surface 's'.`                                                                                                                           | A recording whose update block writes `root = Card(Column([title, done]))` without `title = ...` gives that error entry.                                                                                           |
+| An update block with `root = <variable>` is rejected: `UNKNOWN_ERROR on "": 'root' must be assigned a component.` The old root stays.                                                                                                                                                                    | That error entry after an action.                                                                                                                                                                                  |
+| An Express data path segment holds only letters, digits and `_`. `$/sel/a-b` gives `PARSE_ERROR ... token recognition error at: '-b'`.                                                                                                                                                                   | An error entry with `token recognition error`.                                                                                                                                                                     |
+| The prompt marks a property of the action type `(action)`, such as `onOpen? (action)`, and rule 14 of the prompt makes each such parameter required. The model adds a placeholder event.                                                                                                                 | Read the signature of each app component in `systemPrompt`. See `references/catalog.md`.                                                                                                                           |
+| A `TextField` with the variant `number` writes its text, such as `"12.5"`, to the data model and the action context.                                                                                                                                                                                     | Convert the value in the write handler.                                                                                                                                                                            |
+| `.timeout` on `Agent.sendStream` does not bound the time to the first text: results with no text start it again.                                                                                                                                                                                         | A request that sends only results with no text for minutes. Filter first, then put the timeout (Model client).                                                                                                     |
+| In a widget test, a data function that reads an asset with `rootBundle` never ends in fake time. An example is the write handler after a tap. The test hangs until its timeout.                                                                                                                          | Read the data once in `runAsync` before the pump. In the test data, give the tools and the handler a repository that keeps that result.                                                                            |
+| A rejected block has `surfaceId: ""` in its error turn, and Express creates no part of it. With `openStream`, as in the example, text in the same chunk as the block is lost, and the rest of the reply is not read. `StreamedAnswer` reads on.                                                          | Case 4 of the core test: text before and after shows, and no surface.                                                                                                                                              |
+| A wrong argument type does not always give `VALIDATION_FAILED` with a `path`. A positional argument can give `UNKNOWN_ERROR` with no path, and a number for a `DynamicStringList` passes.                                                                                                                | In a hand-written recording, assert the error text that the session shows, from a run, not one you expect.                                                                                                         |
+| A recording with too few replies fails with `The turn failed: RangeError`, because each error turn uses a reply.                                                                                                                                                                                         | `session.errors` and the number of calls that the fake client kept.                                                                                                                                                |
+| Chunks split words, so `grep` on a recording can miss text.                                                                                                                                                                                                                                              | `jq -j '.replies[0][]' test/fixtures/<flow>.json` prints reply 0 joined.                                                                                                                                           |
+| `dartantic_ai` 3.4.2 has no request timeout. A held request leaves the session busy.                                                                                                                                                                                                                     | The timeout of Model client ends it after 90 s with no text. The session ends a reply that sends no chunk for `replyTimeout` as `The request failed: TimeoutException after 0:05:00.000000: Future not completed`. |
+| `Stream.timeout` read with a `StreamIterator` in a widget test never delivers the done event, so the turn never ends.                                                                                                                                                                                    | Put the timeout on each `moveNext()` (Session, item 13).                                                                                                                                                           |

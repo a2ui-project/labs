@@ -12,9 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_app/assistant/chat_session.dart';
 import 'package:my_app/assistant/llm_client.dart';
@@ -68,6 +70,17 @@ Future<void> tapOn(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.tap(finder);
   await tester.pump();
+}
+
+/// Gives no answer on each platform channel with no mock, as in fake time.
+/// A `runAsync` wait turns the real event loop, and the engine's answer that
+/// there is no plugin fails the test.
+void parkPlatformChannels(WidgetTester tester) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.allMessagesHandler = (channel, handler, message) =>
+      handler != null ? handler(message) : Completer<ByteData?>().future;
+  // flutter_test does not reset it.
+  addTearDown(() => messenger.allMessagesHandler = null);
 }
 
 /// The recording at [path], from the package root, in the form

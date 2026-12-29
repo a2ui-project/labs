@@ -22,13 +22,8 @@ import {turnInstructions} from '../src/a2ui/session';
 import {lastText, replay, textResponse, toolResult, type Fixture, type ModelEvent} from './replay';
 
 // test.info() works whether or not the app's package.json has "type": "module"; import.meta.dirname does not.
-const readRecording = (): Fixture =>
-  JSON.parse(
-    fs.readFileSync(
-      path.join(path.dirname(test.info().file), 'fixtures', 'recorded-turn.json'),
-      'utf8',
-    ),
-  );
+const readRecording = (name = 'recorded-turn.json'): Fixture =>
+  JSON.parse(fs.readFileSync(path.join(path.dirname(test.info().file), 'fixtures', name), 'utf8'));
 
 async function open(page: Page): Promise<string[]> {
   const errors: string[] = [];
@@ -49,31 +44,24 @@ async function ask(page: Page, text: string): Promise<void> {
 const entries = (page: Page) =>
   page.getByRole('list', {name: 'Conversation'}).getByRole('listitem');
 const errorEntries = (page: Page) => page.locator('li[data-kind="error"]');
-// The basic TextField does not tie its label to its input, so the input has no accessible name.
-const textField = (scope: Locator, label: string) =>
-  scope.locator('a2ui-basic-textfield').filter({hasText: label}).getByRole('textbox');
-// A TextField with variant "number" renders a spinbutton, not a textbox.
-const numberField = (scope: Locator, label: string) =>
-  scope.locator('a2ui-basic-textfield').filter({hasText: label}).getByRole('spinbutton');
+const textField = (scope: Locator, label: string) => scope.getByRole('textbox', {name: label});
 // An app component can show the same text as a basic Text, so match only the basic Text, and exactly.
 const basicText = (scope: Locator, text: string) =>
   scope.locator('a2ui-basic-text').getByText(text, {exact: true});
 // The basic ChoicePicker renders one radio for each option, named by its label: scope.getByRole('radio', {name}).
 
-test('shows a surface with an app component beside basic components', async ({page}) => {
+test('shows the recorded surface, with the app instructions, the turn rules and the app catalog in the system prompt', async ({
+  page,
+}) => {
   const recording = readRecording();
   const requests = await replay(page, recording.responses);
   const errors = await open(page);
   await ask(page, recording.request);
 
-  await expect(page.getByText('Here is a sign-up form for the newsletter.')).toBeVisible();
+  await expect(page.getByText('Here is the newsletter sign-up form.')).toBeVisible();
   const surface = page.locator('li[data-surface-id="newsletter-signup"]');
-  await expect(basicText(surface, 'Subscribe to our newsletter')).toBeVisible();
-  // The replay ran the read tool. Its result is in the second request, and the surface is asserted against it.
-  expect(toolResult(requests[1]).name).toBe('listNewsletters');
-  const [newsletter] = toolResult(requests[1]).response.result as {name: string}[];
-  await expect(surface.getByTestId('status-badge')).toHaveText(`info: ${newsletter.name}`);
-  await expect(textField(surface, 'Email address')).toBeVisible();
+  await expect(basicText(surface, 'Subscribe to Our Newsletter')).toBeVisible();
+  await expect(textField(surface, 'Email Address')).toBeVisible();
   const systemPrompt = requests[0].systemInstruction.parts[0].text!;
   expect(systemPrompt.startsWith(appInstructions)).toBe(true);
   expect(systemPrompt).toContain(turnInstructions);
@@ -82,28 +70,32 @@ test('shows a surface with an app component beside basic components', async ({pa
   expect(errors).toEqual([]);
 });
 
-test('sends the action and shows the surface the recorded reply leaves', async ({page}) => {
+test('sends the action and shows the surface the recorded reply leaves, with an app component beside a basic one', async ({
+  page,
+}) => {
   const recording = readRecording();
   const requests = await replay(page, recording.responses);
   const errors = await open(page);
   await ask(page, recording.request);
   const surface = page.locator('li[data-surface-id="newsletter-signup"]');
-  await textField(surface, 'Email address').fill('ada@example.com');
+  await textField(surface, 'Email Address').fill('ada@example.com');
   await surface.getByRole('button', {name: 'Subscribe'}).click();
 
   await expect(page.getByText('Sent: action subscribe')).toBeVisible();
-  await expect(basicText(surface, "You're subscribed!")).toBeVisible();
-  await expect(surface.getByTestId('status-badge')).toHaveText('success: ada@example.com');
-  await expect(basicText(surface, 'Subscribe to our newsletter')).toHaveCount(0);
+  await expect(
+    basicText(surface, 'Thank you! ada@example.com has been added to our newsletter list.'),
+  ).toBeVisible();
+  await expect(surface.getByTestId('status-badge')).toHaveText('success: Subscribed');
+  await expect(basicText(surface, 'Subscribe to Our Newsletter')).toHaveCount(0);
 
-  // Each recorded response was used, in order: the tool call, the first answer, the answer to the action.
+  // Each recorded response was used, in order: the first answer, the answer to the action.
   expect(requests).toHaveLength(recording.responses.length);
-  expect(requests[2].contents.map(content => content.role)).toEqual(['user', 'model', 'user']);
+  expect(requests[1].contents.map(content => content.role)).toEqual(['user', 'model', 'user']);
   // One press gives one write.
   await expect(page.getByRole('list', {name: 'Subscribers'}).getByRole('listitem')).toHaveText([
     'ada@example.com',
   ]);
-  expect(JSON.parse(lastText(requests[2]))).toEqual({
+  expect(JSON.parse(lastText(requests[1]))).toEqual({
     a2ui: {
       messages: [
         {
@@ -111,7 +103,7 @@ test('sends the action and shows the surface the recorded reply leaves', async (
           action: {
             name: 'subscribe',
             surfaceId: 'newsletter-signup',
-            sourceComponentId: 'subscribeBtn',
+            sourceComponentId: 'submitButton',
             timestamp: expect.any(String),
             context: {email: 'ada@example.com'},
           },
@@ -130,11 +122,13 @@ test('sends the action and shows the surface the recorded reply leaves', async (
 });
 
 test('the read tool returns the data that the app shows', async ({page}) => {
-  const recording = readRecording();
+  const recording = readRecording('live.json');
   const requests = await replay(page, recording.responses);
   const errors = await open(page);
   await ask(page, recording.request);
   await expect(page.locator('li[data-kind="surface"]')).toHaveCount(1);
+  // The replay ran the read tool. Its result is in the request after the tool call.
+  expect(toolResult(requests[1]).name).toBe('listNewsletters');
   // Read the data on the app's own screen that shows it.
   const shown = await page
     .getByRole('list', {name: 'Newsletters'})

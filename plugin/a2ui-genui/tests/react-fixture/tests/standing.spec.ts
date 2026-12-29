@@ -19,7 +19,7 @@ import {expect, test, type Locator, type Page} from '@playwright/test';
 import {basicCatalog} from '@a2ui/web_core/v1_0';
 
 import {GenerationSession, type ChatClient} from '../src/a2ui/session';
-import {homeRequest} from '../src/instructions';
+import {homeRequest, sidebarRequest} from '../src/instructions';
 import {lastText, replay, textResponse, type Fixture} from './replay';
 
 const read = (name: string): Fixture =>
@@ -41,12 +41,18 @@ const item = (page: Page, name: string) => page.getByRole('checkbox', {name});
 const toggle = (page: Page) => page.getByRole('button', {name: 'Assistant'});
 const text = (scope: Page | Locator, value: string) =>
   scope.locator('a2ui-basic-text').getByText(value, {exact: true});
+// The label before the count is the model's own text, so only the count is asserted.
+const counted = (scope: Page | Locator, count: number) =>
+  scope.locator('a2ui-basic-text').getByText(new RegExp(`\\b${count}$`));
+
+const block = (id: string, text: string) =>
+  textResponse([`<a2ui>\nsurface("${id}")\nroot = Card(Text("${text}"))\n</a2ui>`]);
 
 test('sidebar: one request on first show, none on a remount, and the turn is the host-built context', async ({
   page,
 }) => {
   const fixture = read('sidebar.json');
-  const requests = await replay(page, [fixture.responses[0]]);
+  const requests = await replay(page, [fixture.responses[0], block('sidebar-2', 'Many selected')]);
   const errors = await open(page, '#list');
   await item(page, 'Alpha').check();
   await toggle(page).click();
@@ -61,6 +67,15 @@ test('sidebar: one request on first show, none on a remount, and the turn is the
   expect(requests).toHaveLength(1);
   expect(requests[0].contents).toHaveLength(1);
   expect(lastText(requests[0])).toBe(fixture.request);
+
+  await item(page, 'Beta').check();
+  await expect(text(panel(page), 'Many selected')).toBeVisible();
+  await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
+  await expect(text(page, 'Selected items')).toHaveCount(0);
+  await expect(panel(page).locator('a2ui-card')).toHaveCount(1);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].contents).toHaveLength(1);
+  expect(lastText(requests[1])).toBe(sidebarRequest('many', 'sidebar-2'));
   expect(errors).toEqual([]);
 });
 
@@ -70,60 +85,102 @@ test('sidebar: a selection change inside the context key reaches the surface as 
   const requests = await replay(page, [read('sidebar.json').responses[0]]);
   const errors = await open(page, '#list');
   await item(page, 'Alpha').check();
-  await toggle(page).click();
-  await expect(text(panel(page), '1')).toBeVisible();
   await item(page, 'Beta').check();
+  await toggle(page).click();
   await expect(text(panel(page), '2')).toBeVisible();
+  await item(page, 'Gamma').check();
+  await expect(text(panel(page), '3')).toBeVisible();
   await expect(text(panel(page), 'Selected items')).toBeVisible();
   expect(requests).toHaveLength(1);
   expect(errors).toEqual([]);
 });
 
-test('sidebar: a new context key gives one request, and the new surface replaces the old', async ({
+test('sidebar: with nothing selected the panel shows its own content and makes no request, also after a surface', async ({
   page,
 }) => {
-  const fixture = read('sidebar.json');
-  const requests = await replay(page, fixture.responses.slice(0, 2));
+  const recording = read('live-sidebar.json');
+  // A recording holds one generation, so the second one gets a hand-written reply for its own surface id.
+  const second = block('sidebar-2', 'Second generation');
+  const requests = await replay(page, [...recording.responses, second]);
   const errors = await open(page, '#list');
-  await item(page, 'Alpha').check();
   await toggle(page).click();
-  await expect(text(panel(page), 'Selected items')).toBeVisible();
-  await item(page, 'Alpha').uncheck();
-
-  await expect(text(panel(page), 'Select items to see actions')).toBeVisible();
+  await expect(panel(page).getByText('Select one or more items')).toBeVisible();
   await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
-  await expect(text(page, 'Selected items')).toHaveCount(0);
-  await expect(page.locator('a2ui-basic-card')).toHaveCount(0);
+  expect(requests).toHaveLength(0);
+
+  await toggle(page).click();
+  await item(page, 'Alpha').check();
+  await item(page, 'Beta').check();
+  await toggle(page).click();
   await expect(panel(page).locator('a2ui-card')).toHaveCount(1);
-  expect(requests).toHaveLength(2);
-  expect(lastText(requests[1])).toContain('Selection: none.');
-  expect(lastText(requests[1])).toContain('surface("sidebar-2")');
-  expect(requests[1].contents).toHaveLength(1);
+  await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
+  expect(requests).toHaveLength(recording.responses.length);
+  expect(lastText(requests[0])).toBe(recording.request);
+
+  // A new key with the panel closed: the panel makes one request when it shows again.
+  await toggle(page).click();
+  await item(page, 'Beta').uncheck();
+  await toggle(page).click();
+  await expect(text(panel(page), 'Second generation')).toBeVisible();
+  await expect(counted(page, 2)).toHaveCount(0);
+  await expect(panel(page).locator('a2ui-card')).toHaveCount(1);
+  await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
+  expect(requests).toHaveLength(recording.responses.length + 1);
+  expect(requests.at(-1)!.contents).toHaveLength(1);
+  expect(lastText(requests.at(-1)!)).toBe(sidebarRequest('one', 'sidebar-2'));
+
+  await item(page, 'Alpha').uncheck();
+  await expect(panel(page).locator('a2ui-card')).toHaveCount(0);
+  await expect(panel(page).getByText('Select one or more items')).toBeVisible();
+  await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
+  expect(requests).toHaveLength(recording.responses.length + 1);
   expect(errors).toEqual([]);
 });
 
-test('sidebar: a press runs the write handler once, and the answer updates the surface', async ({
+test('sidebar: a press runs the write handler once with the names from the host path, and the answer updates the surface', async ({
   page,
 }) => {
   const fixture = read('sidebar.json');
-  const requests = await replay(page, [fixture.responses[0], fixture.responses[2]]);
+  const requests = await replay(page, fixture.responses);
   const errors = await open(page, '#list');
   await item(page, 'Alpha').check();
+  await item(page, 'Beta').check();
   await toggle(page).click();
+  await expect(text(panel(page), '2')).toBeVisible();
+  // The model wrote no names: the host writes them, and the same key makes no new request.
+  await item(page, 'Gamma').check();
+  await expect(text(panel(page), '3')).toBeVisible();
   await panel(page).getByRole('button', {name: 'Pin selection'}).click();
 
   await expect(text(panel(page), 'Pinned')).toBeVisible();
-  await expect(page.getByText('Pins: 1')).toBeVisible();
+  await expect(page.getByText('Pins: 3')).toBeVisible();
   expect(requests).toHaveLength(2);
   // The panel's own history: its request, the answer, the action. No conversation turn.
   expect(requests[1].contents.map(c => c.role)).toEqual(['user', 'model', 'user']);
 
   expect(JSON.parse(lastText(requests[1])).a2ui.messages[0].action).toMatchObject({
-    name: 'pin',
+    name: 'pin_selection',
     surfaceId: 'sidebar-1',
-    context: {count: 1},
+    context: {names: ['Alpha', 'Beta', 'Gamma']},
   });
   expect(errors).toEqual([]);
+});
+
+test('replay: a request of another standing target does not take the reply of the flow', async ({
+  page,
+}) => {
+  const fixture = read('sidebar.json');
+  const requests = await replay(page, [fixture.responses[0]], undefined, turn =>
+    turn.includes('the top of the home screen'),
+  );
+  await open(page, '#home');
+  await expect(home(page)).toHaveAttribute('aria-busy', 'false');
+  await page.getByRole('link', {name: 'List'}).click();
+  await item(page, 'Alpha').check();
+  await toggle(page).click();
+  await expect(text(panel(page), 'Selected items')).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(lastText(requests[0])).toBe(fixture.request);
 });
 
 test('home: one request with the fixed date, none after navigation, and data with no request', async ({
@@ -176,23 +233,21 @@ test('live recordings replay: host data wins over the value the model wrote, and
   const requests = await replay(page, [...sidebar.responses, ...homeFixture.responses]);
   const errors = await open(page, '#list');
   await item(page, 'Alpha').check();
-  await toggle(page).click();
-  await expect(text(panel(page), 'Selected: 1')).toBeVisible();
   await item(page, 'Beta').check();
-  await expect(text(panel(page), 'Selected: 2')).toBeVisible();
+  await toggle(page).click();
+  await expect(counted(panel(page), 2)).toBeVisible();
+  await item(page, 'Gamma').check();
+  await expect(counted(panel(page), 3)).toBeVisible();
   expect(lastText(requests[0])).toBe(sidebar.request);
 
   await page.getByRole('link', {name: 'Home'}).click();
-  // The recorded block writes $/selected_count = 0; the host's 2 is applied after it.
-  await expect(text(home(page), 'Selected Count: 2')).toBeVisible();
+  // The recorded block writes $/selected_count = 0; the host's 3 is applied after it.
+  await expect(text(home(page), 'Selected Count: 3')).toBeVisible();
   await expect(text(home(page), 'Today: 2026-11-13')).toBeVisible();
   expect(lastText(requests[1])).toBe(homeFixture.request);
   expect(requests).toHaveLength(1 + homeFixture.responses.length);
   expect(errors).toEqual([]);
 });
-
-const block = (id: string, text: string) =>
-  textResponse([`<a2ui>\nsurface("${id}")\nroot = Card(Text("${text}"))\n</a2ui>`]);
 
 test('home: a surface under another id is removed, and one error turn repeats the id', async ({
   page,
@@ -237,54 +292,46 @@ test('home: after 2 error turns in a row, the error state shows one retry contro
   expect(errors).toEqual([]);
 });
 
-test('sidebar: a reply for a context key that is no longer current is dropped', async ({page}) => {
+test('sidebar: a reply that ends after the selection is cleared is dropped', async ({page}) => {
   const fixture = read('sidebar.json');
-  const release: (() => void)[] = [];
-  const held = [0, 1].map(() => new Promise<void>(resolve => release.push(resolve)));
-  const requests = await replay(page, fixture.responses.slice(0, 2), n => held[n - 1]);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => (release = resolve));
+  const requests = await replay(page, fixture.responses.slice(0, 1), () => held);
   const errors = await open(page, '#list');
   await item(page, 'Alpha').check();
   await toggle(page).click();
   await expect.poll(() => requests.length).toBe(1);
   await item(page, 'Alpha').uncheck();
-  release[0]();
+  release();
 
-  // The first answer is read and dropped before the second request goes out.
-  await expect.poll(() => requests.length).toBe(2);
-  await expect(panel(page).getByText('The assistant is getting ready.')).toBeVisible();
-  await expect(panel(page)).toHaveAttribute('aria-busy', 'true');
-  await expect(text(page, 'Selected items')).toHaveCount(0);
-  release[1]();
-  await expect(text(panel(page), 'Select items to see actions')).toBeVisible();
   await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
+  await expect(panel(page).getByText('Select one or more items')).toBeVisible();
   await expect(text(page, 'Selected items')).toHaveCount(0);
-  await expect(panel(page).locator('a2ui-card')).toHaveCount(1);
-  expect(requests).toHaveLength(2);
-  expect(lastText(requests[1])).toContain('Selection: none.');
-  expect(lastText(requests[1])).toContain('surface("sidebar-2")');
+  expect(requests).toHaveLength(1);
   expect(errors).toEqual([]);
 });
 
-test('sidebar: a cut-off answer is removed, and the old surface stays with one retry control', async ({
+test('home: a cut-off answer is removed, and the old surface stays with one retry control', async ({
   page,
 }) => {
-  const fixture = read('sidebar.json');
+  await page.clock.setFixedTime(new Date('2026-11-13T12:00:00Z'));
   const requests = await replay(page, [
-    fixture.responses[0],
-    textResponse(['<a2ui>\nsurface("sidebar-2")\nroot = Card(Text("Cut off"))\n']),
+    block('home-1', 'First'),
+    textResponse(['<a2ui>\nsurface("home-2")\nroot = Card(Text("Cut off"))\n']),
   ]);
-  const errors = await open(page, '#list');
-  await item(page, 'Alpha').check();
-  await toggle(page).click();
-  await expect(text(panel(page), 'Selected items')).toBeVisible();
-  await item(page, 'Alpha').uncheck();
+  const errors = await open(page, '#home');
+  await expect(text(home(page), 'First')).toBeVisible();
+  await page.clock.setFixedTime(new Date('2026-11-14T12:00:00Z'));
+  await page.getByRole('link', {name: 'List'}).click();
+  await expect(item(page, 'Alpha')).toBeVisible();
+  await page.getByRole('link', {name: 'Home'}).click();
 
-  await expect(panel(page).getByRole('alert')).toHaveText('The answer was cut off. Retry');
-  await expect(panel(page).getByRole('button', {name: 'Retry'})).toHaveCount(1);
-  await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
-  await expect(text(panel(page), 'Selected items')).toBeVisible();
+  await expect(home(page).getByRole('alert')).toHaveText('The answer was cut off. Retry');
+  await expect(home(page).getByRole('button', {name: 'Retry'})).toHaveCount(1);
+  await expect(home(page)).toHaveAttribute('aria-busy', 'false');
+  await expect(text(home(page), 'First')).toBeVisible();
   await expect(text(page, 'Cut off')).toHaveCount(0);
-  await expect(panel(page).locator('a2ui-card')).toHaveCount(1);
+  await expect(home(page).locator('a2ui-card')).toHaveCount(1);
   // No error turn: a cut-off answer is not the model's mistake to correct.
   expect(requests).toHaveLength(2);
   expect(errors).toEqual([]);
@@ -402,27 +449,25 @@ test('sidebar: a queued generation for an old context key never starts', async (
   const fixture = read('sidebar.json');
   let release!: () => void;
   const held = new Promise<void>(resolve => (release = resolve));
-  const requests = await replay(
-    page,
-    [
-      fixture.responses[0],
-      textResponse(['<a2ui>\nsurface("sidebar-3")\nroot = Card(Text("Third"))\n</a2ui>']),
-    ],
-    n => (n === 1 ? held : Promise.resolve()),
+  const requests = await replay(page, [fixture.responses[0], block('sidebar-3', 'Third')], n =>
+    n === 1 ? held : Promise.resolve(),
   );
   const errors = await open(page, '#list');
   await item(page, 'Alpha').check();
   await toggle(page).click();
   await expect.poll(() => requests.length).toBe(1);
+  // sidebar-2 is queued behind the held request, then its selection is cleared.
   await item(page, 'Alpha').uncheck();
   await item(page, 'Beta').check();
+  await item(page, 'Beta').uncheck();
+  await item(page, 'Gamma').check();
   release();
 
   await expect(text(panel(page), 'Third')).toBeVisible();
   await expect(panel(page)).toHaveAttribute('aria-busy', 'false');
+  await expect(text(page, 'Selected items')).toHaveCount(0);
   expect(requests).toHaveLength(2);
-  expect(lastText(requests[1])).toContain('Selection: some.');
-  expect(lastText(requests[1])).toContain('surface("sidebar-3")');
+  expect(lastText(requests[1])).toBe(sidebarRequest('one', 'sidebar-3'));
   expect(errors).toEqual([]);
 });
 

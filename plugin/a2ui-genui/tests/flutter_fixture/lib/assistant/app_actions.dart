@@ -17,7 +17,15 @@ import 'package:a2ui_core/a2ui_core.dart';
 import '../tasks.dart';
 
 void Function(A2uiRendererAction) appActions(TaskStore store) => (action) {
-  if (action.name == 'pin') store.pins.value++;
+  if (action.name == 'pin') {
+    final Object? titles = action.context['titles'];
+    if (titles is! List ||
+        titles.isEmpty ||
+        !titles.every((t) => store.tasks.any((task) => task.title == t))) {
+      throw ArgumentError('No selected tasks: $titles');
+    }
+    store.pins.value += titles.length;
+  }
   if (action.name != 'addTask') return;
   final Object? title = action.context['title'];
   if (title is! String || title.trim().isEmpty) {

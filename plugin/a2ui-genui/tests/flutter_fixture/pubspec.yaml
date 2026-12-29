@@ -17,16 +17,17 @@ description: Proves the Flutter stack file of a2ui-genui against pub.dev version
 publish_to: "none"
 
 environment:
-  sdk: ^3.10.0
-  flutter: ">=3.38.0"
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
 
 dependencies:
-  a2ui_agent: 0.2.0
-  a2ui_core: 0.6.0
-  a2ui_flutter: 0.2.0
+  a2ui_agent: 0.6.0
+  a2ui_core: 0.10.0
+  a2ui_flutter: 0.6.0
   dartantic_ai: 3.4.2
   flutter:
     sdk: flutter
+  flutter_secure_storage: 11.2.0
   json_schema_builder: 0.1.7
 
 dev_dependencies:

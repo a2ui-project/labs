@@ -28,11 +28,13 @@ Node 20.11 or later. The tests use port 4189.
 | `key-leak.spec.ts`      | A failed run leaves no copy of the key in `test-results/`    |
 | `*.record.spec.ts`      | Record tests. They run only with `A2UI_RECORD_KEY`.          |
 
-The `live*.json` fixtures are recordings of `gemini-3.6-flash` from
-2026-11-13. The other fixtures are written by hand.
+The `live*.json` fixtures and `recorded-turn.json` are recordings of
+`gemini-3.6-flash`: `live.json` and `live-home.json` from 2026-11-13,
+`live-sidebar.json` and `recorded-turn.json` from 2026-12-10. The other
+fixtures are written by hand.
 
-To record again:
+To record again, after `npm run build`:
 
 ```bash
-A2UI_RECORD_KEY="$GEMINI_API_KEY" npx playwright test tests/live.record.spec.ts tests/live-standing.record.spec.ts
+A2UI_RECORD_KEY="$GEMINI_API_KEY" npx playwright test tests/*.record.spec.ts
 ```

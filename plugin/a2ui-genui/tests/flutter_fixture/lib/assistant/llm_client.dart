@@ -35,3 +35,55 @@ Stream<String> textOf(
     // a stream timeout, so the timeout must come after this filter.
     .where((text) => text.isNotEmpty)
     .timeout(limit);
+
+/// A Gemini model, reached through `package:dartantic_ai`.
+class GeminiClient implements LlmClient {
+  /// [apiKey] is read for each request, so a key that the user saves later
+  /// takes effect.
+  GeminiClient({
+    required this.apiKey,
+    this.modelName = 'gemini-3.6-flash',
+    this.tools = const [],
+  });
+
+  final String Function() apiKey;
+  final String modelName;
+  final List<dartantic.Tool> tools;
+
+  /// Retries a failed request twice while nothing has been yielded, since the
+  /// API sometimes rejects one under load (HTTP 503), and rethrows the last
+  /// failure. Starts no retry once the listener has cancelled.
+  @override
+  Stream<String> generate(String systemPrompt, List<ChatTurn> turns) async* {
+    final agent = dartantic.Agent.forProvider(
+      dartantic.GoogleProvider(apiKey: apiKey()),
+      chatModelName: modelName,
+      tools: tools,
+    );
+    final List<dartantic.ChatMessage> history = [
+      dartantic.ChatMessage.system(systemPrompt),
+      for (final ChatTurn turn in turns.take(turns.length - 1))
+        turn.fromUser
+            ? dartantic.ChatMessage.user(turn.text)
+            : dartantic.ChatMessage.model(turn.text),
+    ];
+    for (var attempt = 1; ; attempt++) {
+      var yielded = false;
+      try {
+        await for (final String text in textOf(
+          agent.sendStream(turns.last.text, history: history),
+          const Duration(seconds: 90),
+        )) {
+          yielded = true;
+          yield text;
+        }
+        return;
+      } on Exception {
+        if (yielded || attempt == 3) rethrow;
+        await Future<void>.delayed(Duration(seconds: 5 * attempt));
+        // Returns here if the listener cancelled during the wait.
+        yield* const Stream.empty();
+      }
+    }
+  }
+}

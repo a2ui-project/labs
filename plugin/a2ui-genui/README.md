@@ -10,17 +10,29 @@ placement:
 | `sidebar` | In a panel that follows what the user selects on a screen       |
 | `home`    | In a region of the start screen, made at app start and each day |
 
+The app itself calls Gemini, with a key that each user enters in the app.
+That suits prototypes and personal tools. For production, put the model
+behind a server-side agent or proxy. The skill does not build that.
+
 For what A2UI is, use the `a2ui` skill: `npx skills add a2ui-project/a2ui`.
 
 ## Supported stacks
 
-| Stack   | Found by                              | SDKs that the skill uses                                                         | Tested with                       |
-| ------- | ------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------- |
-| React   | `package.json` with `react`           | `@a2ui/agent`, `@a2ui/web_core`, `@a2ui/react`, `@google/genai`                  | 0.1.0, 0.15.0, 0.15.0, 3.0.0      |
-| Flutter | `pubspec.yaml` with the `flutter` SDK | `a2ui_flutter`, `a2ui_core`, `a2ui_agent`, `json_schema_builder`, `dartantic_ai` | 0.2.0, 0.6.0, 0.2.0, 0.1.7, 3.4.2 |
+| Stack   | Found by                              | SDKs that the skill uses                                                         | Tested with                        |
+| ------- | ------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------------- |
+| React   | `package.json` with `react`           | `@a2ui/agent`, `@a2ui/web_core`, `@a2ui/react`, `@google/genai`                  | 0.3.0, 0.17.0, 0.17.0, 3.9.0       |
+| Flutter | `pubspec.yaml` with the `flutter` SDK | `a2ui_flutter`, `a2ui_core`, `a2ui_agent`, `json_schema_builder`, `dartantic_ai` | 0.6.0, 0.10.0, 0.6.0, 0.1.7, 3.4.2 |
 
 The skill keeps the SDK versions that the app has, and installs the current
-versions of the missing ones. On a different stack, it stops.
+versions of the missing ones, with two exceptions:
+
+- React: the skill installs `zod@3`. The app's `zod` must have the major
+  version that the SDKs use, and that is 3 for the tested versions.
+- Flutter: `a2ui_flutter` is installed as `^0.6.0`. Version 0.7.0 moved the
+  basic components to `package:material_ui`, which the skill does not support
+  yet.
+
+On a different stack, the skill stops.
 
 ## Install
 
@@ -38,7 +50,6 @@ npx skills add a2ui-project/labs --skill a2ui-genui
 ```
 
 The install lines are not yet tested against the published repository.
-Only Claude Code and Codex ran the skill so far.
 
 ## Use
 
@@ -72,7 +83,7 @@ not into the conversation.
 - The model gets read tools only. A write runs in the app, after the user
   presses a button.
 - A flow passes when its test passes three runs in a row. The agent fixes a
-  flow for at most five rounds.
+  flow for at most five rounds, and its record test for at most three.
 
 ## Development
 

@@ -1,5 +1,5 @@
 {
-  "request": "Show one surface for the side panel, in a block that starts with surface(\"sidebar-1\"). Write no text outside the block. Screen: list. Selection: some. Bind $/context/selected_count and show its value. Offer only a button \"Pin selection\" with the action Event(\"pin\", {count: $/context/selected_count}).",
+  "request": "Show one surface for the side panel, in a block that starts with surface(\"sidebar-1\"). Write no text outside the block. Screen: list. Selection: one. Bind $/context/selected_count and show its value. Offer only a button \"Pin selection\" with the action Event(\"pin_selection\", {names: $/context/selected_names}).",
   "responses": [
     [
       {
@@ -23,23 +23,7 @@
               "role": "model",
               "parts": [
                 {
-                  "text": "n = Text($/context/selected_count)\nb = Button(Text(\"Pin selection\"), action=Event(\"pin\", {count: $/context/selected_count}))\n</a2ui>"
-                }
-              ]
-            }
-          }
-        ]
-      }
-    ],
-    [
-      {
-        "candidates": [
-          {
-            "content": {
-              "role": "model",
-              "parts": [
-                {
-                  "text": "<a2ui>\nsurface(\"sidebar-2\")\nroot = Card(Text(\"Select items to see actions\"))\n</a2ui>"
+                  "text": "n = Text($/context/selected_count)\nb = Button(Text(\"Pin selection\"), action=Event(\"pin_selection\", {names: $/context/selected_names}))\n</a2ui>"
                 }
               ]
             }

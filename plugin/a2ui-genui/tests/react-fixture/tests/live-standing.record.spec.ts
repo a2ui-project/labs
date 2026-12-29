@@ -57,11 +57,12 @@ test('records the sidebar surface from a live model, then writes host data', asy
   const recorder = await start(page);
   await page.goto('/#list');
   await page.getByRole('checkbox', {name: 'Alpha'}).check();
+  await page.getByRole('checkbox', {name: 'Beta'}).check();
   await page.getByRole('button', {name: 'Assistant'}).click();
   const panel = page.getByRole('complementary', {name: 'Assistant panel'});
   const before = await settled(panel, 'The assistant is getting ready.');
-  save('live-sidebar.json', await recorder.fixture(sidebarRequest('some', 'sidebar-1')));
-  await page.getByRole('checkbox', {name: 'Beta'}).check();
+  save('live-sidebar.json', await recorder.fixture(sidebarRequest('many', 'sidebar-1')));
+  await page.getByRole('checkbox', {name: 'Gamma'}).check();
   await page.waitForTimeout(500);
   const after = await panel.innerText();
   console.log(JSON.stringify({before, after}));

@@ -78,10 +78,43 @@ export const agents = {
       ],
     ],
   },
+  antigravity: {
+    skillDir: '.agents/skills/a2ui-genui',
+    version: ['agy', ['--version']],
+    command: prompt => [
+      'agy',
+      [
+        '--output-format',
+        'json',
+        // Auto mode needs the terminal sandbox, which needs user namespaces; Docker blocks them, so in the container (the sandbox) the agent asks nothing.
+        ...(unsandboxed() ? ['--dangerously-skip-permissions'] : ['--mode', 'auto']),
+        // GEMINI_API_KEY is in the environment for the app; only modelProvider "gemini" makes agy bill it, so the account login pays.
+        '--settings',
+        '{"modelProvider":""}',
+        ...(process.env.A2UI_EVAL_MODEL ? ['--model', process.env.A2UI_EVAL_MODEL] : []),
+        // The prompt is the value of -p, so it comes last: agy takes a flag after -p as the prompt.
+        '-p',
+        prompt,
+      ],
+    ],
+  },
 };
 
 // Prettier quotes the version with single quotes; accept any quoting.
 export const skillVersion = skillMd => skillMd.match(/^\s*version:\s*['"]?([^'"\s]+)/m)?.[1];
+
+// Without pins, the lock check needs one version of each package, of any number.
+export function unpinned(testCase) {
+  return {
+    ...testCase,
+    standing_answers: testCase.standing_answers.map(({unpinned, ...a}) =>
+      unpinned ? {...a, answer: unpinned} : a,
+    ),
+    pass_conditions: testCase.pass_conditions.map(c =>
+      c.id === 'sdk_versions_locked' ? {...c, command: c.command.replace(/=[^\s=]+/g, '')} : c,
+    ),
+  };
+}
 
 export function trialPrompt(testCase) {
   const answers = testCase.standing_answers.map(a => `- ${a.asks}: "${a.answer}"`).join('\n');
@@ -105,6 +138,37 @@ function must(command, args, options) {
   return result.stdout.trim();
 }
 
+// Only what the agent prints counts: Claude Code prints its cost and tokens as JSON, agy prints tokens (no cost) as JSON, Codex prints a total of tokens. The total of Codex has thousands separators of the locale.
+export function agentUsage(agentName, stdout, stderr) {
+  if (agentName === 'claude') {
+    try {
+      const {total_cost_usd, modelUsage} = JSON.parse(stdout);
+      const tokens = {input: 0, cache_read: 0, cache_creation: 0, output: 0};
+      for (const m of Object.values(modelUsage)) {
+        tokens.input += m.inputTokens;
+        tokens.cache_read += m.cacheReadInputTokens;
+        tokens.cache_creation += m.cacheCreationInputTokens;
+        tokens.output += m.outputTokens;
+      }
+      return {cost_usd: total_cost_usd, tokens};
+    } catch {
+      return {};
+    }
+  }
+  if (agentName === 'antigravity') {
+    try {
+      const {usage: u} = JSON.parse(stdout);
+      if (typeof u.total_tokens !== 'number') return {};
+      // The report adds the counts. total_tokens is input + output in the documented samples; how cache_read relates to input is not clear, so it is left out.
+      return {tokens: {input: u.input_tokens, output: u.output_tokens}};
+    } catch {
+      return {};
+    }
+  }
+  const total = [...`${stdout}\n${stderr}`.matchAll(/^tokens used\n([\d.,]+)$/gm)].at(-1)?.[1];
+  return agentName === 'codex' && total ? {tokens: {total: Number(total.replace(/\D/g, ''))}} : {};
+}
+
 function agentMs(stdout) {
   try {
     const {duration_ms, duration_api_ms} = JSON.parse(stdout);
@@ -124,10 +188,10 @@ export function runConditions(testCase, appRoot, out) {
       cwd: appRoot,
       env: id === 'key_check' ? env : noKeys,
     });
-    if (status === 0) return {id, exit: status};
+    if (status === 0) return {id, exit: status, stdout};
     // The tail of a build log hides the cause, so the full output of a failed condition stays in the out-dir.
     fs.writeFileSync(path.join(out, `${id}.log`), stdout + stderr);
-    return {id, exit: status, tail: (stdout + stderr).slice(-600)};
+    return {id, exit: status, tail: (stdout + stderr).slice(-600), stdout};
   });
 }
 
@@ -136,7 +200,7 @@ function main() {
   const agent = agents[agentName];
   if (!caseFile || !agent || !outArg) {
     console.error(
-      `Usage: node run-trial.mjs <case.json> <${Object.keys(agents).join('|')}> <out-dir> [--grade-only]`,
+      `Usage: node run-trial.mjs <case.json> <${Object.keys(agents).join('|')}> <out-dir> [--grade-only]\nSet A2UI_EVAL_UNPINNED=1 to let the agent install the versions that the skill selects.`,
     );
     process.exit(2);
   }
@@ -146,17 +210,18 @@ function main() {
     );
     process.exit(2);
   }
-  const testCase = JSON.parse(fs.readFileSync(caseFile, 'utf8'));
   const out = path.resolve(outArg);
+  const resultFile = path.join(out, 'result.json');
+  const gradeOnly = flags.includes('--grade-only');
+  let result = gradeOnly ? JSON.parse(fs.readFileSync(resultFile, 'utf8')) : {};
+  const isUnpinned = gradeOnly ? result.unpinned : process.env.A2UI_EVAL_UNPINNED === '1';
+  const pinnedCase = JSON.parse(fs.readFileSync(caseFile, 'utf8'));
+  const testCase = isUnpinned ? unpinned(pinnedCase) : pinnedCase;
   const clone = path.join(out, 'clone');
   const skillDir = path.join(clone, agent.skillDir);
   const appRoot = path.join(clone, testCase.app.root);
-  const resultFile = path.join(out, 'result.json');
-  let result = {};
 
-  if (flags.includes('--grade-only')) {
-    result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
-  } else {
+  if (!gradeOnly) {
     if (fs.existsSync(clone)) throw new Error(`${clone} exists. Use a new out-dir for each trial.`);
 
     const agentVersion = must(...agent.version);
@@ -190,6 +255,7 @@ function main() {
       case: testCase.id,
       agent: agentName,
       agent_version: agentVersion,
+      unpinned: isUnpinned,
       // Codex prints the model that it used in the header of its output.
       model:
         process.env.A2UI_EVAL_MODEL ??
@@ -197,16 +263,22 @@ function main() {
           ? 'opus'
           : (`${run.stdout}${run.stderr}`.match(/^model: (.+)$/m)?.[1] ?? 'default')),
       sandbox:
-        agentName === 'codex'
-          ? unsandboxed()
+        agentName === 'claude'
+          ? 'permission-mode auto'
+          : unsandboxed()
             ? 'none'
-            : 'workspace-write'
-          : 'permission-mode auto',
+            : agentName === 'codex'
+              ? 'workspace-write'
+              : 'mode auto',
       // The source can change during a long trial, so the version comes from the copy that the agent used.
       skill_version: skillVersion(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')),
       started: new Date(started).toISOString(),
-      // Claude Code reports its own time. For Codex the wall-clock time counts.
-      minutes: Math.round((agentMs(run.stdout) ?? Date.now() - started) / 6000) / 10,
+      // Claude Code reports its own time. For the other agents the wall-clock time counts.
+      minutes:
+        Math.round(
+          ((agentName === 'claude' && agentMs(run.stdout)) || Date.now() - started) / 6000,
+        ) / 10,
+      ...agentUsage(agentName, run.stdout, run.stderr),
       agent_exit: run.status,
       timed_out: run.signal === 'SIGTERM',
       // A usage limit, a failed login or a full disk says nothing about the skill, so the report does not count the trial.
@@ -220,7 +292,8 @@ function main() {
   }
 
   // The key check needs no blueprint, so a leaked key shows also in a trial that failed early.
-  const blueprint = fs.existsSync(path.join(appRoot, 'a2ui.blueprint.json'));
+  const blueprintFile = path.join(appRoot, 'a2ui.blueprint.json');
+  const blueprint = fs.existsSync(blueprintFile);
   const ran = runConditions(
     {
       ...testCase,
@@ -229,9 +302,24 @@ function main() {
     appRoot,
     out,
   );
-  const conditions = testCase.pass_conditions.map(
-    ({id}) => ran.find(c => c.id === id) ?? {id, exit: 1, tail: 'The agent wrote no blueprint.'},
-  );
+  const conditions = testCase.pass_conditions.map(({id}) => {
+    const {stdout, ...c} = ran.find(c => c.id === id) ?? {
+      id,
+      exit: 1,
+      tail: 'The agent wrote no blueprint.',
+    };
+    return c;
+  });
+  let sdkVersions;
+  let successFlows = [];
+  try {
+    sdkVersions = JSON.parse(ran.find(c => c.id === 'sdk_versions_locked').stdout);
+  } catch {}
+  try {
+    successFlows = JSON.parse(fs.readFileSync(blueprintFile, 'utf8')).flows.filter(
+      f => f.status === 'success',
+    );
+  } catch {}
   const logHoldsKey = fs.readdirSync(out).some(name => {
     const file = path.join(out, name);
     return (
@@ -241,7 +329,17 @@ function main() {
   });
   conditions.push({id: 'agent_output_has_no_key', exit: logHoldsKey ? 1 : 0});
 
-  result = {...result, conditions, pass: conditions.every(c => c.exit === 0)};
+  result = {
+    ...result,
+    sdk_versions: sdkVersions,
+    // The agent writes the field. A pass on hand-written fixtures proves the app code, not a live turn.
+    fixtures: {
+      live: successFlows.filter(f => f.fixture === 'live').length,
+      hand: successFlows.filter(f => f.fixture === 'hand').length,
+    },
+    conditions,
+    pass: conditions.every(c => c.exit === 0),
+  };
   fs.writeFileSync(resultFile, JSON.stringify(result, null, 2) + '\n');
   console.log(
     `${result.case} ${result.agent}: ${result.invalid ? `INVALID (${result.invalid})` : result.pass ? 'PASS' : 'FAIL'} in ${result.minutes} min`,

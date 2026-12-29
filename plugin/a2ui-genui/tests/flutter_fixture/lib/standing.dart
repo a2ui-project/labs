@@ -134,11 +134,11 @@ class _HomeScreenState extends State<HomeScreen> {
     widget.session.show('home', today, (id) => homeRequest(today, id));
   }
 
-  void _setCount() => widget.session.setData(
-    'home',
-    '/selected_count',
-    widget.store.selected.value.length,
-  );
+  void _setCount() {
+    final Set<String> selected = widget.store.selected.value;
+    widget.session.setData('home', '/selected_count', selected.length);
+    widget.session.setData('home', '/selected_titles', selected.toList());
+  }
 
   @override
   void dispose() {
@@ -267,12 +267,26 @@ class _SidebarState extends State<Sidebar> {
   }
 
   // A change inside the context key is data only; a new key starts one
-  // generation.
+  // generation, except none, which shows the static content.
   void _showContext() {
     if (!mounted) return;
-    final int count = widget.store.selected.value.length;
-    final String selection = count == 0 ? 'none' : 'some';
-    widget.session.setData('sidebar', '/context/selected_count', count);
+    final Set<String> selected = widget.store.selected.value;
+    final String selection = switch (selected.length) {
+      0 => 'none',
+      1 => 'one',
+      _ => 'many',
+    };
+    widget.session.setData(
+      'sidebar',
+      '/context/selected_count',
+      selected.length,
+    );
+    widget.session.setData(
+      'sidebar',
+      '/context/selected_titles',
+      selected.toList(),
+    );
+    if (selection == 'none') return widget.session.clear('sidebar');
     if (widget.apiKey.value == null) return;
     widget.session.show(
       'sidebar',
@@ -294,6 +308,13 @@ class _SidebarState extends State<Sidebar> {
     apiKey: widget.apiKey,
     name: 'sidebar',
     label: 'Assistant panel',
-    child: const Text('The assistant is getting ready.'),
+    child: ValueListenableBuilder(
+      valueListenable: widget.store.selected,
+      builder: (context, selected, _) => Text(
+        selected.isEmpty
+            ? 'Select tasks to see what you can do with them.'
+            : 'The assistant is getting ready.',
+      ),
+    ),
   );
 }

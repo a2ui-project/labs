@@ -15,6 +15,8 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {lockedVersions, problems} from '../evals/lock-versions.mjs';
@@ -27,13 +29,20 @@ const REQUIRED = [
   'blueprint_valid',
   'placements_match',
   'flows_pass_three_runs',
+  'fixtures_hold_surface',
+  'flows_mounted',
   'key_check',
   'sdk_versions_locked',
   'no_hand_built_messages',
 ];
 
 test('there is one case for each sample app', () => {
-  assert.deepEqual(cases.sort(), ['actual-budget.json', 'compass.json']);
+  assert.deepEqual(cases.sort(), [
+    'actual-budget.json',
+    'atomic-crm.json',
+    'compass.json',
+    'wonderous.json',
+  ]);
 });
 
 for (const file of cases) {
@@ -60,6 +69,15 @@ for (const file of cases) {
       stackFile.includes(keyCheck),
       `key_check is not the key check command of ${c.stack}.md`,
     );
+    // The runner strips each =<version> of this command for an unpinned trial.
+    const lock = c.pass_conditions.find(p => p.id === 'sdk_versions_locked').command;
+    assert.match(lock, /^node "\$EVALS_DIR\/lock-versions\.mjs" \S+( [^\s=]+=[^\s=]+)+$/);
+    const versions = c.standing_answers.find(a => a.unpinned);
+    assert.ok(versions?.answer.startsWith('Install exactly these versions'));
+    for (const pin of lock.split(' ').slice(3)) {
+      const [name, version] = pin.split(/=(?=[^=]*$)/);
+      assert.ok(versions.answer.includes(`${name} ${version}`), `the answer does not pin ${pin}`);
+    }
     for (const p of c.pass_conditions) {
       const syntax = spawnSync('bash', ['-n', '-c', p.command]);
       assert.equal(syntax.status, 0, `${p.id}: ${syntax.stderr}`);
@@ -81,4 +99,42 @@ test('lock-versions reads yarn and pub lock files', () => {
     [],
   );
   assert.equal(problems(lockedVersions('pubspec.lock', pub), ['a2ui_flutter=0.1.0']).length, 1);
+});
+
+test('lock-versions reads an npm lock file, and a name with no version needs one version of any number', () => {
+  const npm = JSON.stringify({
+    packages: {
+      '': {name: 'app'},
+      'node_modules/@a2ui/react': {version: '0.17.0'},
+      'node_modules/zod': {version: '4.6.7'},
+      'node_modules/@a2ui/web_core/node_modules/zod': {version: '3.25.76'},
+      'node_modules/local': {link: true},
+    },
+  });
+  const found = lockedVersions('package-lock.json', npm);
+  assert.deepEqual(problems(found, ['@a2ui/react=0.17.0', '@a2ui/react']), []);
+  assert.deepEqual(problems(found, ['zod']), [
+    'zod: the lock file has 4.6.7, 3.25.76. It must have one version.',
+  ]);
+  assert.deepEqual(problems(found, ['@a2ui/agent']), [
+    '@a2ui/agent: the lock file has no version. It must have one version.',
+  ]);
+});
+
+test('the lock-versions CLI prints the found versions as JSON, also when a pin fails', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lock-versions-'));
+  t.after(() => fs.rmSync(dir, {recursive: true}));
+  const file = path.join(dir, 'pubspec.lock');
+  fs.writeFileSync(file, 'packages:\n  a2ui_core:\n    version: "0.10.0"\n');
+  const run = (...wanted) =>
+    spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('../evals/lock-versions.mjs', import.meta.url)), file, ...wanted],
+      {encoding: 'utf8'},
+    );
+  const ok = run('a2ui_core', 'a2ui_flutter=0.6.0');
+  assert.equal(ok.status, 1);
+  assert.deepEqual(JSON.parse(ok.stdout), {a2ui_core: '0.10.0'});
+  assert.match(ok.stderr, /a2ui_flutter: the lock file has no version\. The case pins 0\.6\.0\./);
+  assert.equal(run('a2ui_core=0.10.0').status, 0);
 });

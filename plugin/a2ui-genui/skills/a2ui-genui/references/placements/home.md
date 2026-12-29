@@ -8,9 +8,6 @@
   of the screen stays below it. The region's normal content is what the app
   showed at that place before, often nothing. Give the region no fixed
   height: it grows with its surface.
-- If the first screen has no place for a region, take a second flow of a
-  placement that exists, and say why in the proposal.
-- Mount the surface in the container as the stack's Mount heading says.
 
 ## Request
 
@@ -29,15 +26,15 @@ one short line and one action.
 ## Surface
 
 Standing slot. The host writes the date to `$/today`, and the data that the
-region shows into its own roots. A press goes to the action handler of the
-session, and a follow-up request uses the turn history of the region.
+region shows into its own roots. The instructions bind each action context
+and each count to these roots.
 
 ## States
 
 - No key: the container shows its normal content and one control
   that opens the key entry in the app's settings.
-- Busy: its normal content shows until the surface is complete, and the
-  busy signal shows.
+- Busy: its normal content, or the last surface, stays until the new
+  surface is complete, and the busy signal shows.
 - Error: the old content stays, and one retry control shows.
 - No data: the surface shows one short line and one action.
 

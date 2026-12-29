@@ -88,14 +88,35 @@
           "minimum": 0,
           "maximum": 5
         },
+        "record_rounds": {
+          "description": "The fix rounds of the record test. A flow without it has 0.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
         "status": {
           "enum": ["pending", "success", "failed"]
         },
+        "fixture": {
+          "description": "Where the fixture of the flow comes from: a live recording, or a fixture written by hand. A flow with the status success needs it.",
+          "enum": ["live", "hand"]
+        },
         "cause": {
-          "description": "Why the flow failed, in one sentence. Only with the status failed.",
+          "description": "Why the flow failed, in one sentence. Write it for a flow with the status failed.",
           "type": "string",
           "minLength": 1
         }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "success"
+          }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "required": ["fixture"]
       }
     }
   }

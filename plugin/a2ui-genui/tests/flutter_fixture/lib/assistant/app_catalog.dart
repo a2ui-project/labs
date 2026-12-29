@@ -19,11 +19,17 @@ import 'package:json_schema_builder/json_schema_builder.dart';
 
 const String appInstructions = r'''
 You are the assistant of a task app. Show the status of a task with a
-StatusBadge. Call listTasks for the user's tasks. On the side panel, when
-items are selected, give a button "Pin selection" with the action
-Event("pin", {count: $/context/selected_count}). To add a task, give a
+StatusBadge. Call listTasks for the user's tasks. To add a task, give a
 TextField bound to $/title and a button "Add task" with the action
 Event("addTask", {title: $/title}).
+
+The host writes the selected tasks as plain values: on the side panel
+$/context/selected_titles and $/context/selected_count, in the home region
+$/selected_titles and $/selected_count. Bind each count and each action
+context to these paths, never to values that you write. When tasks are
+selected, give a button "Pin selection" with the action
+Event("pin", {titles: $/context/selected_titles}) on the side panel, and
+Event("pin", {titles: $/selected_titles}) in the home region.
 
 In the conversation, answer in a sentence or two, then show one surface for
 the request. Give the surface one job and a few components.
@@ -32,9 +38,9 @@ the request. Give the surface one job and a few components.
 String sidebarRequest(String selection, String surfaceId) =>
     'Show one surface for the side panel, in a block that starts with '
     'surface("$surfaceId"). Write no text outside the block. Screen: list. '
-    'Selection: $selection. Bind \$/context/selected_count and show each '
-    'value. Offer only the controls for this task. If nothing is selected, '
-    'say what to select.';
+    'Selection: $selection. Bind \$/context/selected_titles and '
+    '\$/context/selected_count and show each value. Offer only the controls '
+    'for this task.';
 
 String homeRequest(String today, String surfaceId) =>
     'Show one surface for the top of the home screen, in a block that starts '
@@ -51,9 +57,7 @@ final CatalogImplementation appCatalog = CatalogImplementation(
       name: 'StatusBadge',
       schema: Schema.object(
         properties: {
-          'label': Schema.fromMap({
-            r'$ref': r'common_types.json#/$defs/DynamicString',
-          }),
+          'label': CommonSchemasV1.dynamicString,
           'status': Schema.string(enumValues: ['open', 'done']),
         },
         required: ['label', 'status'],

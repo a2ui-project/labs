@@ -37,8 +37,7 @@ catalog has. The model knows the basic ones better.
 - Give each property a short name that the app's users understand.
 - Declare each property that can show data from the data model as a
   dynamic type, so the model can bind it to a data path. A static property
-  takes only a literal value. If a stack has a declaration that the prompt
-  shows as static by mistake, its Traps heading names it.
+  takes only a literal value.
 - A property that shows a field of a read tool gets the type of that
   field. A list in the tool's result is a dynamic string list, not a
   string. On a wrong type, a live turn fails validation. Each error turn
@@ -59,7 +58,5 @@ catalog has. The model knows the basic ones better.
   Traps heading of the stack file says how its prompt marks the property.
 - Mark a property required only if the component cannot render without it.
 
-Check the result in the system prompt: the core test of
-`references/flows.md` asserts that it names each app component. Before the
-first recording, compare each property type in the prompt with its field in
-the read tool's result.
+Before the first recording, check the system prompt: compare each property
+type in it with its field in the read tool's result.

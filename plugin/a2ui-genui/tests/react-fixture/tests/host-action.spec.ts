@@ -35,11 +35,7 @@ async function press(page: Page, email: string): Promise<ModelRequest[]> {
   await page.getByRole('textbox', {name: 'Message'}).fill(recording().request);
   await page.getByRole('button', {name: 'Send'}).click();
   const surface = page.locator('li[data-surface-id="newsletter-signup"]');
-  await surface
-    .locator('a2ui-basic-textfield')
-    .filter({hasText: 'Email address'})
-    .getByRole('textbox')
-    .fill(email);
+  await surface.getByRole('textbox', {name: 'Email Address'}).fill(email);
   await surface.getByRole('button', {name: 'Subscribe'}).click();
   return requests;
 }
@@ -47,11 +43,11 @@ async function press(page: Page, email: string): Promise<ModelRequest[]> {
 test('one press runs the host action handler once, then the model turn', async ({page}) => {
   const requests = await press(page, 'ada@example.com');
 
-  await expect(page.getByText("You're subscribed!")).toBeVisible();
+  await expect(page.getByText('has been added to our newsletter list.')).toBeVisible();
   await expect(page.getByRole('list', {name: 'Subscribers'}).getByRole('listitem')).toHaveText([
     'ada@example.com',
   ]);
-  expect(requests).toHaveLength(3);
+  expect(requests).toHaveLength(2);
 });
 
 test('a failed write shows as an error and does not go to the model', async ({page}) => {
@@ -62,7 +58,7 @@ test('a failed write shows as an error and does not go to the model', async ({pa
   ]);
   await expect(page.locator('li[data-kind="sent"]')).toHaveCount(0);
   await expect(page.getByRole('list', {name: 'Subscribers'}).getByRole('listitem')).toHaveCount(0);
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(1);
 });
 
 test('an action context that is not an email address writes nothing', async ({page}) => {
@@ -72,7 +68,7 @@ test('an action context that is not an email address writes nothing', async ({pa
     'The action failed: Error: No valid email address.',
   ]);
   await expect(page.getByRole('list', {name: 'Subscribers'}).getByRole('listitem')).toHaveCount(0);
-  expect(requests).toHaveLength(2);
+  expect(requests).toHaveLength(1);
 });
 
 test('a reply that sends nothing ends as an error, and the session is no longer busy', async () => {

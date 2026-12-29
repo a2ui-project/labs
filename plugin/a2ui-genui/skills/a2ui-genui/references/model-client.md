@@ -22,8 +22,12 @@ file that it must fetch. Write the app's instructions:
 - That a change to the app's data needs a button that the user presses: on
   a confirm surface, or as the submit button of a form.
 - For each action: its event name, its button label, and a context that
-  names each record by the fields that identify it for a user, such as its
-  name and date, not by an id. Tests assert these.
+  names each record by values that the app keeps unique. In a standing
+  surface, the context and each count bind to paths that the host writes,
+  not to literals or values that the model wrote. The host writes the values
+  of the current run, so a bound context can hold the app's id. In a context
+  that the model writes, use values that are the same in each run: a replayed
+  fixture holds the values of the run that recorded it. Tests assert these.
 - If a flow is `inline`, the brief of `references/placements/inline.md`.
 
 The model name is one setting of the model client. The Model client heading
@@ -65,12 +69,6 @@ Each rule answers a trap of the Traps heading of the stack file. To see
 what the snippet gives, print the system prompt once, as the Flow test
 heading says.
 
-## The request
-
-In a conversation, the user turn is the text that the user typed. In a
-`sidebar` or `home` container, the host builds the user turn, as the
-Request heading of the placement file says.
-
 ## Tools
 
 - Make one read tool for each data function that a flow reads. Call the
@@ -96,14 +94,14 @@ The model gets read tools only. To write:
    has a name that the app owns, such as `confirmArchive`, with the values
    in its context.
 2. The action handler of the session gets the action, checks its context,
-   and calls the app's write function. Find the record by the fields in
-   the context, not by an id: a replayed fixture holds the ids of the run
-   that recorded it. If they match no record, or more than one, throw, and
-   write nothing. A `TextField` sends
-   its value as a string, also with the variant `number` (`"12.5"`).
-   Convert each value, and check it. The session calls the handler once for
-   each action, in each placement, before the action goes to the model. If
-   it throws, the session shows the error and does not send the action.
+   and calls the app's write function. The write changes exactly the
+   records that the user selected. Find each record by the values in the
+   context. If they match no record, or more than one, throw, and write
+   nothing. A `TextField` sends its value as a string, also with the
+   variant `number` (`"12.5"`). Convert each value, and check it. The
+   session calls the handler once for each action, in each placement,
+   before the action goes to the model. If it throws, the session shows the
+   error and does not send the action.
 3. The session sends the action to the model as the next turn of the
    target that shows the surface. A standing surface has its own turn
    history, not the conversation's.
@@ -134,10 +132,8 @@ printf 'x-goog-api-key: %s\n' "$GEMINI_API_KEY" | curl -sS -m 30 -o /dev/null -w
 - `429` (quota), `503` (overload), `000` (timeout) or another code: the key
   exists, but the model cannot answer now. Tell the user the code. Make no
   recording attempt: it cannot succeed, and it uses quota. Do not wait and
-  ping again in a loop.
-
-Then write each fixture by hand, as `references/flows.md` says.
-Name each such flow and the code in your last message, not as a live result.
+  ping again in a loop. Write each fixture by hand, as `references/flows.md`
+  says.
 
 ## Key
 

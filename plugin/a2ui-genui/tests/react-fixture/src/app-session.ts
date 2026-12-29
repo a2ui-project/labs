@@ -16,7 +16,7 @@ import {injectBasicCatalogStyles, type ActionPayload} from '@a2ui/web_core/v1_0'
 
 import {ChatSession} from './a2ui/session';
 import {catalogs} from './catalog';
-import {pins, subscribers} from './data';
+import {items, pins, subscribers} from './data';
 import {GeminiClient} from './gemini-client';
 import {appInstructions} from './instructions';
 import {storedKey} from './settings';
@@ -26,6 +26,12 @@ const client = new GeminiClient(storedKey);
 // The write fails for one address, so that a test can see a failed write.
 const onAction = (action: ActionPayload) => {
   if (action.name === 'pin') return pins.set(pins.get() + 1);
+  if (action.name === 'pin_selection') {
+    const names = action.context.names;
+    if (!Array.isArray(names) || names.length === 0 || !names.every(name => items.includes(name)))
+      throw new Error('The action names no selected item.');
+    return pins.set(pins.get() + names.length);
+  }
   if (action.name !== 'subscribe') return;
   const email = action.context.email;
   if (typeof email !== 'string' || !/^[^@\s]+@[^@\s]+$/.test(email))
