@@ -1,0 +1,102 @@
+{
+  "app": {
+    "package": "com.a2ui.jotboard",
+    "activity": ".MainActivity",
+    "reset_files": ["app_flutter/jotboard_notebooks.json"],
+    "launch_wait": 6
+  },
+  "require": {"airplane_mode": true},
+  "timing": {"lead": 0.3, "gap": 0.6, "min_hold": 3.0, "end_hold": 1.5},
+  "sync_marker": {
+    "do": {"tap": "Notes", "class": "Button"},
+    "undo": {"tap": "Smart View", "class": "Button"}
+  },
+  "steps": [
+    {"say": "01_intro"},
+    {"say": "02_deck_blocks"},
+    {
+      "say": "03_deck_tick",
+      "before": [{"swipe": [540, 1700, 540, 950]}],
+      "during": [{"at": 1.6, "tap": "Measure stair stringer", "class": "CheckBox"}],
+      "after": [{"swipe": [540, 950, 540, 1800]}, {"wait": 0.6}]
+    },
+    {
+      "say": "04_deck_notes",
+      "before": [{"tap": "Notes", "class": "Button"}]
+    },
+    {
+      "say": "05_to_conf",
+      "before": [{"tap": "Smart View", "class": "Button"}],
+      "min_hold": 2.2
+    },
+    {
+      "say": "06_conf_smart",
+      "before": [{"tap": "Conference Trip", "class": "Button"}]
+    },
+    {
+      "say": "07_conf_notes",
+      "before": [{"tap": "Notes", "class": "Button"}]
+    },
+    {
+      "say": "08_potluck_smart",
+      "before": [
+        {"tap": "Smart View", "class": "Button"},
+        {"wait": 0.7},
+        {"tap": "Saturday Potluck", "class": "Button"}
+      ]
+    },
+    {
+      "say": "09_potluck_notes",
+      "before": [{"tap": "Notes", "class": "Button"}]
+    },
+    {
+      "say": "10_camping_smart",
+      "before": [
+        {"tap": "Smart View", "class": "Button"},
+        {"wait": 0.5},
+        {"swipe": [950, 388, 150, 388], "ms": 300},
+        {"tap": "Weekend Camping", "class": "Button"}
+      ]
+    },
+    {
+      "say": "11_camping_notes",
+      "before": [{"tap": "Notes", "class": "Button"}]
+    },
+    {
+      "say": "12_back_to_deck",
+      "before": [
+        {"tap": "Smart View", "class": "Button"},
+        {"wait": 0.5},
+        {"swipe": [150, 388, 950, 388], "ms": 300},
+        {"tap": "Backyard Deck DIY", "class": "Button"}
+      ]
+    },
+    {
+      "say": "13_add_receipt",
+      "before": [{"tap": "Add receipt", "class": "Button"}]
+    },
+    {
+      "say": "14_extracting",
+      "before": [{"tap": "Hardware Store Receipt"}],
+      "wait_for": "Over budget",
+      "wait_timeout": 25
+    },
+    {"say": "15_over_budget"},
+    {
+      "say": "16_receipt_note",
+      "before": [{"tap": "Notes", "class": "Button"}]
+    },
+    {
+      "say": "17_inspector",
+      "before": [
+        {"tap": "Smart View", "class": "Button"},
+        {"wait": 1.0},
+        {"tap": "S1 ·", "class": "Button"}
+      ]
+    },
+    {
+      "say": "18_close",
+      "before": [{"swipe": [540, 1900, 540, 1300], "ms": 400}]
+    }
+  ]
+}

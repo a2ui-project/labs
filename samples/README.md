@@ -23,5 +23,6 @@ Each sample is organized in its own sub-folder with a dedicated `README.md` cont
 - [`compose-big-bento`](./compose-big-bento/): Android app for the Jetpack Compose A2UI renderer, with a Gemini model as the agent.
 - [`decision-playground`](./decision-playground/): Python agent and Lit client for the A2UI decision cascade, tool pointer binding and submit-time RPC predicates, with an inspector that shows each decision batch and the A2UI v1.0 messages it produces.
 - [`flutter-starter`](./flutter-starter/): Starter project for building A2UI client applications with Flutter.
+- [`jotboard`](./jotboard/): On-device Flutter Android notes, voice-memo, and photo demo using ML Kit GenAI Decisions and `@Generable` Structured Output to compose bespoke A2UI v1.0 dashboards.
 - [`typeahead`](./typeahead/): Typing-speed A2UI v1.0 surface assembly driven by decision models, with live trace, server-side RPC validation, pruned-catalog fallback, and voice input.
 - [`typescript-starter`](./typescript-starter/): Starter project for building A2UI client applications with TypeScript and Node.js.

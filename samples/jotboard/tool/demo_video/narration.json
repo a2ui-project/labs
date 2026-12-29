@@ -1,0 +1,82 @@
+{
+  "voice": {
+    "model": "gemini-3.8-flash-tts",
+    "name": "Sulafat",
+    "check_model": "gemini-3.8-flash",
+    "style_prompt": null
+  },
+  "clips": [
+    {
+      "id": "01_intro",
+      "text": "This is JotBoard, running on a Pixel 10 in airplane mode. It's a notes app with one difference. The dashboard you're looking at wasn't designed ahead of time. A decision model on the phone looked at this notebook and chose which pieces of UI to show."
+    },
+    {
+      "id": "02_deck_blocks",
+      "text": "For this deck project it picked a budget bar, a comparison of three framing bids, and a checklist."
+    },
+    {
+      "id": "03_deck_tick",
+      "text": "These are live controls, so a task can be ticked off right here."
+    },
+    {
+      "id": "04_deck_notes",
+      "text": "Here's what it was working from. Three ordinary notes, two typed and one voice memo. That's all the input there is."
+    },
+    {
+      "id": "05_to_conf",
+      "text": "Now switch to a different notebook."
+    },
+    {
+      "id": "06_conf_smart",
+      "text": "Conference Trip gets a different layout. A schedule, and a side by side of two hotels. The pill at the top right shows how long that decision took. Under a second."
+    },
+    {
+      "id": "07_conf_notes",
+      "text": "And the notes behind it. Two short entries about sessions and hotels."
+    },
+    {
+      "id": "08_potluck_smart",
+      "text": "Saturday Potluck is different again. A checklist, a grid of who is bringing what, with dietary tags, and a small spending tracker."
+    },
+    {
+      "id": "09_potluck_notes",
+      "text": "Again, just two notes."
+    },
+    {
+      "id": "10_camping_smart",
+      "text": "And Weekend Camping gets a packing checklist and a trail comparison."
+    },
+    {
+      "id": "11_camping_notes",
+      "text": "Built from two notes about the weather, the trails, and who packs what."
+    },
+    {
+      "id": "12_back_to_deck",
+      "text": "Now back to the deck project, to add something new."
+    },
+    {
+      "id": "13_add_receipt",
+      "text": "Tap Add receipt, and choose a photo of a hardware store receipt."
+    },
+    {
+      "id": "14_extracting",
+      "text": "The phone reads the text and pulls out the line items with Gemini Nano. Nothing leaves the device."
+    },
+    {
+      "id": "15_over_budget",
+      "text": "And the layout changes. Spending is now over the four thousand dollar cap, so the bar turns red and an over budget banner appears. That banner wasn't on this screen a moment ago."
+    },
+    {
+      "id": "16_receipt_note",
+      "text": "In the notes, the receipt is now an entry, with a title the model wrote for it."
+    },
+    {
+      "id": "17_inspector",
+      "text": "Finally, the inspector shows the model's work. A probability for each block, and whether it cleared the threshold to be shown. Here, the risk banner did."
+    },
+    {
+      "id": "18_close",
+      "text": "The notebooks are sample data, and the receipt is a sample image. The layout decisions and the extraction ran live, on the phone."
+    }
+  ]
+}
