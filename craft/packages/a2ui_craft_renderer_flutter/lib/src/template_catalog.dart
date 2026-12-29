@@ -78,10 +78,19 @@ class EmptyTemplateCatalog {
   String toString() => 'EmptyTemplateCatalog: $message';
 }
 
-/// An A2UI v1.0 catalog [id] whose components are the components that
+/// An A2UI catalog [id] whose components are the components that
 /// [registry] offers for the template library [library] (see the
 /// `craft_a2ui_integration` blueprint), with schemas derived from the
 /// templates.
+///
+/// The catalog targets [protocolVersion]: v1.0 by default, or v0.9 for the
+/// surfaces of a host that speaks v0.9, whose [functions] are then v0.9 ones
+/// (a2ui_flutter's `v0_9/basic_catalog.dart`).
+///
+/// v0.9 support is transitional and deprecated: it exists for hosts that
+/// haven't moved to v1.0 yet, gets no new features, and will be removed
+/// (https://github.com/a2ui-project/labs/issues/155). New hosts should use
+/// the v1.0 default.
 ///
 /// Each component expands its template with the Flutter widgets of
 /// [primitives], in a [CraftView] that takes its media context from [media]
@@ -108,6 +117,7 @@ CatalogImplementation templateCatalog({
   MediaSource media = MediaSource.layout,
   Widget Function(BuildContext context, ErrorNode node)? errorBuilder,
   void Function(EmptyTemplateCatalog empty)? onEmpty,
+  A2uiProtocolVersion protocolVersion = A2uiProtocolVersion.v1_0,
 }) {
   if (emptyCatalogReason(registry, library) case final EmptyCatalogReason r) {
     final EmptyTemplateCatalog empty = EmptyTemplateCatalog(
@@ -138,6 +148,7 @@ CatalogImplementation templateCatalog({
     onError: onError,
     media: media,
     errorBuilder: errorBuilder,
+    protocolVersion: protocolVersion,
   );
 }
 
@@ -150,9 +161,10 @@ CatalogImplementation _templateCatalog({
   required TemplateErrorCallback? onError,
   required MediaSource media,
   required Widget Function(BuildContext context, ErrorNode node)? errorBuilder,
+  required A2uiProtocolVersion protocolVersion,
 }) => CatalogImplementation(
   id: id,
-  protocolVersion: A2uiProtocolVersion.v1_0,
+  protocolVersion: protocolVersion,
   functions: functions,
   components: <ComponentImplementation>[
     for (final MapEntry<String, TemplateInterface> c in templateInterfaces(
