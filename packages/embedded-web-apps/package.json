@@ -1,0 +1,31 @@
+{
+  "name": "embedded-web-apps-root",
+  "private": true,
+  "type": "module",
+  "packageManager": "yarn@4.5.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "yarn workspaces foreach -A --topological-dev --exclude embedded-web-apps-root run build",
+    "test": "yarn build && yarn workspaces foreach -A --exclude embedded-web-apps-root run test",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.20.0",
+    "@types/node": "^22",
+    "eslint": "^9.20.0",
+    "globals": "^16.0.0",
+    "jsdom": "^26.0.0",
+    "prettier": "3.8.4",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.24.0",
+    "vitest": "^3.0.5"
+  }
+}

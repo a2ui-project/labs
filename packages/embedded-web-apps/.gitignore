@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.wireit/
+*.tsbuildinfo
+test-results/
+playwright-report/
+coverage/
+.yarn/*
+!.yarn/releases
+!.yarn/plugins
+.pnp.*
+*.log
+.DS_Store
