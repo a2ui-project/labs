@@ -187,12 +187,16 @@ class TemplateRegistry {
   /// Registers [functions], by bare name, as the host functions of [library]
   /// (`library::name`), replacing any previous functions of [library].
   ///
-  /// Throws an [ArgumentError], leaving the registry unchanged, when a key
-  /// would not be a valid host function key (see [FunctionRegistry]).
+  /// Throws an [ArgumentError], leaving the registry unchanged, when
+  /// [library] could not qualify a host function key, even with no
+  /// [functions] (see [FunctionRegistry.checkHostLibrary]), or a key would
+  /// not be a valid host function key (see [FunctionRegistry]).
   void setHostFunctions(
     LibraryName library,
     Map<String, LocalFunction> functions,
   ) {
+    library = frozenLibraryName(library);
+    FunctionRegistry.checkHostLibrary(library);
     FunctionRegistry(
       standard: const <String, LocalFunction>{},
       host: _qualify(library, functions),

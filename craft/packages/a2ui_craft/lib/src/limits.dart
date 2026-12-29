@@ -191,9 +191,9 @@ int utf8Length(String text) {
 /// [keep] accepts are kept as they are, as nodes of depth 1.
 ///
 /// Throws a [CraftLimitException] when the value is nested deeper than
-/// `maxDepth`, holds a string longer than `maxStringBytes` or holds a
-/// [BeyondLimits] (its failure), and a
-/// [FormatException] when it holds something that is not a value.
+/// `maxDepth`, holds a string or map key longer than `maxStringBytes` or
+/// holds a [BeyondLimits] (its failure), and a [FormatException] when it
+/// holds something that is not a value.
 Object limitedValue(
   Object? value,
   CraftLimits limits, {
@@ -239,20 +239,38 @@ Object _limitedValue(
         _limitedValue(e, limits, keep, depth + 1, charge),
     ],
     Map<Object?, Object?>() when isStringKeyed(value) => stringKeyedValue(
-      value,
+      _withShortKeys(value, limits, charge),
       (Object? e) => _limitedValue(e, limits, keep, depth + 1, charge),
     ),
     _ => toValue(value),
   };
 }
 
+/// [map], whose keys are strings; throws when one is longer than
+/// `maxStringBytes`.
+Map<Object?, Object?> _withShortKeys(
+  Map<Object?, Object?> map,
+  CraftLimits limits,
+  void Function(int)? charge,
+) {
+  for (final Object? key in map.keys) {
+    if (_tooLong(key! as String, limits, charge)) {
+      throw CraftLimitException(
+        CraftLimit.maxStringBytes,
+        'A map key is longer than ${limits.maxStringBytes} bytes.',
+      );
+    }
+  }
+  return map;
+}
+
 /// Throws a [CraftLimitException] when [library] exceeds the limits that
-/// [limits] sets on libraries: `maxDeclarations`, `maxStringBytes` on the
-/// names of its imports, and for each declaration `maxDepth`, `maxNodes`,
-/// `maxStringBytes` on its strings and names, and `maxDepth` on the parts of
-/// its references (see the `craft_limits` blueprint). Throws an
-/// [ArgumentError] when a call or symbol names something no source can
-/// write (see [isCallName]).
+/// [limits] sets on libraries: `maxDeclarations`, `maxStringBytes` and
+/// `maxDepth` (on the parts) on the names of its imports, and for each
+/// declaration `maxDepth`, `maxNodes`, `maxStringBytes` on its strings and
+/// names, and `maxDepth` on the parts of its references (see the
+/// `craft_limits` blueprint). Throws an [ArgumentError] when a call or
+/// symbol names something no source can write (see [isCallName]).
 void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
   if (library.widgets.length > limits.maxDeclarations) {
     throw CraftLimitException(
@@ -262,6 +280,12 @@ void checkLibraryLimits(RemoteWidgetLibrary library, CraftLimits limits) {
     );
   }
   for (final Import import in library.imports) {
+    if (import.name.parts.length > limits.maxDepth) {
+      throw CraftLimitException(
+        CraftLimit.maxDepth,
+        'The library imports a name of more than ${limits.maxDepth} parts.',
+      );
+    }
     for (final String part in import.name.parts) {
       if (utf8Length(part) > limits.maxStringBytes) {
         throw CraftLimitException(

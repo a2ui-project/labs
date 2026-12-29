@@ -776,13 +776,18 @@ class _BlobDecoder {
   }
 
   Import _readImport() {
+    final int offset = _cursor;
+    final int count = _readLength('import name');
+    if (count > _limits.maxDepth) {
+      _limitError(
+        CraftLimit.maxDepth,
+        'The import at offset $offset has more than ${_limits.maxDepth} '
+        'parts.',
+        offset,
+      );
+    }
     return Import(
-      LibraryName(
-        List<String>.generate(
-          _readLength('import name'),
-          (int index) => _readString(),
-        ),
-      ),
+      LibraryName(List<String>.generate(count, (int index) => _readString())),
     );
   }
 

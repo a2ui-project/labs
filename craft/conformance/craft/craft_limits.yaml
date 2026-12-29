@@ -263,6 +263,17 @@
     - "widget A = T(a: media.a.b.c.d.e);"
     - "widget A = T(a: S.a.b.c.d.e);"
   expect: {limit: maxDepth}
+- name: import_parts
+  action: check_limits
+  features: [F-CRAFT-LIMIT-02]
+  description: "With maxDepth 4, an import's library name has at most 4 parts."
+  limits: {maxDepth: 4}
+  input: register
+  within:
+    - "import a.b.c.d; widget A = T();"
+  beyond:
+    - "import a.b.c.d.e; widget A = T();"
+  expect: {limit: maxDepth}
 - name: declarations_of_a_library
   action: check_limits
   features: [F-CRAFT-LIMIT-02]
@@ -487,6 +498,17 @@
     - {source: "widget A = T(a: data.a.b.c.d\n  .e);", line: 2}
     - {source: "widget A = T(a: set state.a.b.c.d.\n  e = 1);", line: 2}
     - {source: "widget A = T(a: [...for x in data.l: x.a.b.c.d\n  .e]);", line: 2}
+  expect: {limit: maxDepth}
+- name: source_import_parts
+  action: check_limits
+  features: [F-CRAFT-LIMIT-03]
+  description: "With maxDepth 4, the fifth part of an import's library name is rejected at its token."
+  limits: {maxDepth: 4}
+  input: parse_library
+  within:
+    - "import a.b.c.d; widget A = T();"
+  beyond:
+    - {source: "import a.b.c.d\n  .e; widget A = T();", line: 2}
   expect: {limit: maxDepth}
 
 # --- 4. Binary blobs -------------------------------------------------------------
@@ -732,6 +754,39 @@
         02 00 00 00 00 00 00 00 00     # 95:       0
         04 01 00 00 00 00 00 00 00 78  # 104:      "x"
         04 01 00 00 00 00 00 00 00 78  # 114:      "x"
+  expect: {limit: maxDepth}
+- name: blob_import_parts
+  action: check_limits
+  features: [F-CRAFT-LIMIT-04]
+  description:
+    "With maxDepth 3, an import whose library name has more than 3 parts fails at its part count,
+    before its parts are read."
+  limits: {maxDepth: 3}
+  input: decode_library
+  within:
+    - hex: |
+        fe 43 52 46                  # 0: library signature
+        01 00                        # 4: version 1
+        01 00                        # 6: minimum reader version 1
+        01 00 00 00 00 00 00 00      # 8: 1 import
+        03 00 00 00 00 00 00 00      # 16:   3 parts
+        01 00 00 00 00 00 00 00 61   # 24:     "a"
+        01 00 00 00 00 00 00 00 61   # 33:     "a"
+        01 00 00 00 00 00 00 00 61   # 42:     "a"
+        00 00 00 00 00 00 00 00      # 51: 0 declarations
+  beyond:
+    - offset: 16
+      hex: |
+        fe 43 52 46                  # 0: library signature
+        01 00                        # 4: version 1
+        01 00                        # 6: minimum reader version 1
+        01 00 00 00 00 00 00 00      # 8: 1 import
+        04 00 00 00 00 00 00 00      # 16:   4 parts
+        01 00 00 00 00 00 00 00 61   # 24:     "a"
+        01 00 00 00 00 00 00 00 61   # 33:     "a"
+        01 00 00 00 00 00 00 00 61   # 42:     "a"
+        01 00 00 00 00 00 00 00 61   # 51:     "a"
+        00 00 00 00 00 00 00 00      # 60: 0 declarations
   expect: {limit: maxDepth}
 - name: blob_declarations
   action: check_limits
@@ -1000,6 +1055,18 @@
     - "data.t"
   beyond:
     - "data.s"
+  expect: {error: stringTooLong}
+- name: map_keys_read_are_checked
+  action: check_limits
+  features: [F-CRAFT-LIMIT-06]
+  description: "With maxStringBytes 3, a map read from the data with a longer key fails."
+  limits: {maxStringBytes: 3}
+  input: evaluate
+  data: "{m: {abcd: 1}, n: {abc: 1}}"
+  within:
+    - "data.n"
+  beyond:
+    - "data.m"
   expect: {error: stringTooLong}
 - name: function_results_strings
   action: check_limits

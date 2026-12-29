@@ -392,14 +392,22 @@ Object invokeFunction(
       throw limitEvaluationError(failure);
     }
   }
+  // A host function's exception, and the type of a result that is not a
+  // value, are the host's: they may name host internals, and errors reach
+  // template authors (untrusted sources). Host function keys are qualified
+  // (`lib::name`); standard ones are bare, and their messages are the
+  // engine's.
+  EvaluationException failed(Object error) => EvaluationException(
+    EvaluationErrorKind.functionFailed,
+    key.contains(qualifierSeparator)
+        ? 'Function $key failed.'
+        : 'Function $key failed: $error',
+  );
   final Object? result;
   try {
     result = function.implementation(arguments);
   } catch (error) {
-    throw EvaluationException(
-      EvaluationErrorKind.functionFailed,
-      'Function $key failed: $error',
-    );
+    throw failed(error);
   }
   try {
     return limitedValue(result, limits, charge: charge);
@@ -407,9 +415,6 @@ Object invokeFunction(
     throw limitEvaluationError(failure);
   } on FormatException catch (error) {
     // A result that is not a value.
-    throw EvaluationException(
-      EvaluationErrorKind.functionFailed,
-      'Function $key failed: $error',
-    );
+    throw failed(error);
   }
 }

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import 'limits.dart' show truncated;
 import 'name_map.dart';
 import 'name_resolution.dart';
 import 'rfw/model.dart';
@@ -114,6 +115,23 @@ class FunctionRegistry {
   /// `craft_libraries_and_names` blueprint, requirement 1).
   static bool _isNamePart(String part) =>
       _identifier.hasMatch(part) && !isExcludedFromQualifiedNames(part);
+
+  /// Throws an [ArgumentError] unless [library] can qualify a host function
+  /// key: a library other than core whose parts can all be written in a
+  /// qualified name (see the `craft_template_registry` blueprint,
+  /// requirement 1).
+  static void checkHostLibrary(LibraryName library) {
+    if (library.parts.isEmpty ||
+        library == coreLibrary ||
+        !library.parts.every(_isNamePart)) {
+      throw ArgumentError.value(
+        truncated(library.toString()),
+        'library',
+        'A host function library must be other than core, with only '
+            'identifiers that are not reserved words',
+      );
+    }
+  }
 
   static void _checkHostKey(String key) {
     final (LibraryName? library, String name) = splitQualifiedName(key);

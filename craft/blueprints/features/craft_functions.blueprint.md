@@ -63,6 +63,7 @@ The host registers each host function under a key `lib::name`. Like a standard f
 - A key MUST be rejected at registration (a host error) unless it has a qualifier, the qualifier is not `core`, and every part of the qualifier and the name is an identifier that may appear in a qualified name (`craft_libraries_and_names`, requirement 1). So a host cannot add or replace a standard function, and every host function can be written in a template.
 - A host function that returns no value MUST give absent. One that returns something that is not a value (at the top or nested) MUST fail with `functionFailed`.
 - A host function that throws (fails in any way) MUST fail with `functionFailed`; the failure MUST NOT escape the evaluation.
+- The message of either failure SHOULD name the function only: the host function's exception, and the type of what it returned, are the host's, and errors reach template authors.
 
 ### **6. Errors**
 

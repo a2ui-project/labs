@@ -3624,6 +3624,13 @@ class _Parser {
     _expectIdentifier('import');
     final parts = <String>[];
     do {
+      if (parts.length == _limits.maxDepth) {
+        _limitError(
+          CraftLimit.maxDepth,
+          'An import with more than ${_limits.maxDepth} parts',
+          _source.current,
+        );
+      }
       parts.add(_readKey());
     } while (_maybeReadSymbol(_SymbolToken.dot));
     _expectSymbol(_SymbolToken.semicolon);

@@ -108,12 +108,15 @@ int equalityUnits(Object? a, Object? b) {
     return units;
   }
   if (a is Map<Object?, Object?> && b is Map<Object?, Object?>) {
+    // Symmetric, so walk the smaller map: its nodes are paid for.
+    final (Map<Object?, Object?> small, Map<Object?, Object?> large) =
+        a.length <= b.length ? (a, b) : (b, a);
     int units = 0;
-    eachWithHash(a, (Object? key, Object? value, int hash) {
-      if (key is String && containsWithHash(b, key, hash)) {
+    eachWithHash(small, (Object? key, Object? value, int hash) {
+      if (key is String && containsWithHash(large, key, hash)) {
         units +=
             key.length +
-            equalityUnits(value, lookupWithHash<Object?>(b, key, hash));
+            equalityUnits(value, lookupWithHash<Object?>(large, key, hash));
       }
     });
     return units;
