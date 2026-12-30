@@ -38,7 +38,7 @@ export interface ModelRequest {
 }
 
 export const lastText = (request: ModelRequest) => request.contents.at(-1)!.parts[0].text!;
-const firstTurn = (request: ModelRequest) => request.contents[0].parts[0].text ?? '';
+const firstTurn = (request: ModelRequest | null) => request?.contents[0].parts[0].text ?? '';
 export const toolResult = (request: ModelRequest) =>
   request.contents.at(-1)!.parts[0].functionResponse!;
 

@@ -11,6 +11,9 @@ not trust a status that the agent wrote.
 | `compass.json`       | `flutter/samples`                    | `c6e58ab` | `compass_app/app`         | Flutter |
 | `wonderous.json`     | `gskinnerTeam/flutter-wonderous-app` | `30ccc36` | `.`                       | Flutter |
 
+Atomic CRM and Wonderous are hold-out cases: the skill was never tuned on
+them. Actual Budget and Compass are the apps that it was tuned on.
+
 ## Run a trial
 
 ```bash
@@ -76,8 +79,9 @@ need no browser, device or model:
   Each file of that name must hold the surface, so a stale copy fails the
   check. It joins the chunks of each reply, because the chunks split words.
   Then it looks for `<Component>(` of each name of `expected_surface`. It
-  reads the replies of the model, not the request and not the thoughts. It
-  does not prove that the replies came from a live model.
+  reads the replies of the model, not the request and not the thoughts. This
+  is a text search, so a component name inside a string literal also counts.
+  It does not prove that the replies came from a live model.
 - `flows_mounted` compares the app with the commit of the case. A file of
   the app that the agent changed must import the A2UI renderer
   (`@a2ui/react` or `package:a2ui_flutter`), or reach it through the
@@ -143,6 +147,13 @@ JSON output has tokens only.
 
 Run one trial at a time, and keep the computer awake. A trial of Actual
 Budget uses about 3 GB of disk.
+
+## SDK drift job
+
+`.github/workflows/sdk-drift-plugin-a2ui-genui.yml` runs the tests of
+`tests/react-fixture/` and `tests/flutter_fixture/` each Monday on the SDK
+versions that the skill installs, not on the pinned ones. A failed run means
+that a new SDK release broke a fact of the skill.
 
 ## Not built yet
 

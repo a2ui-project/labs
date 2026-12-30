@@ -221,11 +221,16 @@ function aliasTargets(text, aliases) {
   });
 }
 
-function importsOf(text, files, aliases) {
+function importsOf(from, text, files, aliases) {
   const targets = aliasTargets(text, aliases);
+  const reachesRoot = [...text.matchAll(/['"](\.[^'"\s]*)['"]/g)].some(([, spec]) =>
+    /^(\.\/?|index(\.\w+)?)$/.test(path.join(path.dirname(from), spec)),
+  );
   return files.filter(file => {
     const parts = file.replace(/\.[^./]+$/, '').split('/');
     const isIndex = parts.at(-1) === 'index';
+    // The app root has no folder name to search for, so the import path itself must resolve to the root.
+    if (isIndex && parts.length === 1) return targets.includes(file) || reachesRoot;
     const stem = (isIndex ? parts.at(-2) : parts.at(-1)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // A path import ends in /<stem> or /<folder>/index, and a Dart import of the same folder is '<stem>.dart'.
     return (
@@ -249,7 +254,7 @@ export function mountProblems(flows, changed, added, read) {
   } else {
     const reached = new Set(appChanged);
     for (const file of reached)
-      for (const next of importsOf(read(file), appAdded, aliases)) reached.add(next);
+      for (const next of importsOf(file, read(file), appAdded, aliases)) reached.add(next);
     if (![...reached].some(f => RENDERER.test(read(f))))
       problems.push(
         `No file that the app had before the trial reaches the A2UI renderer through its imports. Changed app files: ${appChanged.join(', ') || 'none'}.`,

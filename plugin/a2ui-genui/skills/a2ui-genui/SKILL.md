@@ -135,7 +135,8 @@ headings of your stack file.
      complete surface of each target. Each generation gets its own surface
      id. The old surface goes when the new answer is complete. A failed or
      cut-off answer leaves the old content. The session drops a reply for a
-     context key that is no longer current.
+     context key that is no longer current. A late answer of an old
+     generation does not go into the new history.
 2. The host writes its values into the data model of a standing surface
    with the data model API of the SDK, with no request and no message.
    When an answer is complete, the host writes its values again: they win

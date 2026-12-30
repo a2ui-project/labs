@@ -442,6 +442,30 @@ test('mounted follows a # alias of the imports map of package.json and an import
   );
 });
 
+test('mounted follows an import that resolves to a new index file at the app root, and no import of another index file', () => {
+  const reaches = (from, specifier) =>
+    mount(
+      {[from]: `import {A} from '${specifier}';`, 'index.ts': "export * from '@a2ui/react';"},
+      [from],
+      ['index.ts'],
+      [],
+    ).length === 0;
+  for (const [from, specifier] of [
+    ['App.tsx', './index'],
+    ['App.tsx', '.'],
+    ['src/App.tsx', '..'],
+    ['src/App.tsx', '../index.js'],
+    ['src/ui/App.tsx', '../../'],
+  ])
+    assert.ok(reaches(from, specifier), `${from}: ${specifier}`);
+  for (const [from, specifier] of [
+    ['src/App.tsx', './index'],
+    ['App.tsx', './a2ui/index'],
+    ['App.tsx', 'react'],
+  ])
+    assert.ok(!reaches(from, specifier), `${from}: ${specifier}`);
+});
+
 test('mounted takes a test file by its name alone when a changed or new file has that name, and still fails a missing name or a record test', () => {
   const changed = ['lib/ui/home.dart'];
   const added = ['lib/ui/assistant/host.dart', 'lib/ui/assistant/panel.dart', 'test/one_test.dart'];

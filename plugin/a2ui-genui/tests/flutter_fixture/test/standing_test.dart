@@ -769,4 +769,41 @@ void main() {
     }
     expect(session.errors, isNot(contains(contains('INTEGRITY'))));
   });
+
+  testWidgets('T: a late answer of an old generation stays out of the '
+      'history of the new one', (tester) async {
+    final reply = Completer<void>();
+    final List<String> second = sidebarMany('sidebar-2');
+    final client = FakeClient(
+      [
+        sidebarOne,
+        second,
+        [
+          for (final String chunk in pinned)
+            chunk.replaceFirst('sidebar-1', 'sidebar-2'),
+        ],
+      ],
+      holds: {0: reply.future},
+    );
+    final ChatSession session = await pumpList(tester, client);
+    await openPanel(tester);
+    store.selected.value = {'Water plants', 'Buy milk'};
+    await tester.pump();
+    expect(client.requests, hasLength(1));
+    reply.complete();
+    await tester.pump();
+    expect(find.text('Selected items'), findsNothing);
+    expect(session.processor.model.getSurface('sidebar-1'), isNull);
+
+    await tapOn(tester, inside(panel(), find.text('Pin selection')));
+    expect(surfaceText(panel(), 'Pinned'), findsOne);
+    expect(client.requests, hasLength(3));
+    final String request = sidebarRequest('many', 'sidebar-2');
+    expect(client.requests[1].single.text, request);
+    final List<ChatTurn> turns = client.requests[2];
+    expect(turns.map((turn) => turn.fromUser), [true, false, true]);
+    expect(turns.first.text, request);
+    expect(turns[1].text, second.join());
+    expect(session.errors, isEmpty);
+  });
 }

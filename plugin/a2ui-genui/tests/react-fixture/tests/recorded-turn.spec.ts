@@ -100,13 +100,14 @@ test('sends the action and shows the surface the recorded reply leaves, with an 
       messages: [
         {
           version: '1.0',
-          action: {
+          // @a2ui/web_core 0.19 adds catalogId.
+          action: expect.objectContaining({
             name: 'subscribe',
             surfaceId: 'newsletter-signup',
             sourceComponentId: 'submitButton',
             timestamp: expect.any(String),
             context: {email: 'ada@example.com'},
-          },
+          }),
         },
       ],
     },

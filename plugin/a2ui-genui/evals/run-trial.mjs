@@ -144,13 +144,13 @@ export function agentUsage(agentName, stdout, stderr) {
     try {
       const {total_cost_usd, modelUsage} = JSON.parse(stdout);
       const tokens = {input: 0, cache_read: 0, cache_creation: 0, output: 0};
-      for (const m of Object.values(modelUsage)) {
-        tokens.input += m.inputTokens;
-        tokens.cache_read += m.cacheReadInputTokens;
-        tokens.cache_creation += m.cacheCreationInputTokens;
-        tokens.output += m.outputTokens;
+      for (const m of Object.values(modelUsage ?? {})) {
+        tokens.input += m.inputTokens ?? 0;
+        tokens.cache_read += m.cacheReadInputTokens ?? 0;
+        tokens.cache_creation += m.cacheCreationInputTokens ?? 0;
+        tokens.output += m.outputTokens ?? 0;
       }
-      return {cost_usd: total_cost_usd, tokens};
+      return {cost_usd: total_cost_usd, ...(modelUsage && {tokens})};
     } catch {
       return {};
     }
@@ -224,7 +224,14 @@ function main() {
   if (!gradeOnly) {
     if (fs.existsSync(clone)) throw new Error(`${clone} exists. Use a new out-dir for each trial.`);
 
-    const agentVersion = must(...agent.version);
+    let agentVersion;
+    try {
+      agentVersion = must(...agent.version);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      console.error(`\`${agent.version[0]}\` is not on PATH. Install the agent CLI first.`);
+      process.exit(2);
+    }
     fs.mkdirSync(clone, {recursive: true});
     must('git', ['init', '-q'], {cwd: clone});
     must('git', ['fetch', '-q', '--depth', '1', testCase.app.repository, testCase.app.commit], {
