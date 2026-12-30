@@ -37,6 +37,9 @@ const STACK_WORDS = new RegExp(
 );
 const ABSOLUTE_PATH =
   /(^|[\s"'(`=:,])(\/(Users|home|private|tmp|var|opt|etc|root|mnt|Volumes)\/|~\/|[A-Za-z]:\\)/;
+// A line of the frontmatter as strict YAML: a key, then nothing, a closed quoted scalar, or a plain scalar that YAML reads as one string.
+const YAML_LINE =
+  /^ *[\w-]+:( '([^']|'')*'| "([^"\\]|\\.)*"| (?![[\]{}>|*&!%@`"'#,]|[-?] )((?!: | #).)*[^\s:])?$/;
 const problems = [];
 
 function walk(dir) {
@@ -187,7 +190,11 @@ if (skill[0] !== '---' || skill.indexOf('---', 1) < 0) {
   problems.push('SKILL.md: no frontmatter. Start the file with a block between two "---" lines.');
 } else {
   const frontmatter = skill.slice(1, skill.indexOf('---', 1));
-  for (const line of frontmatter) {
+  for (const [i, line] of frontmatter.entries()) {
+    if (!YAML_LINE.test(line))
+      problems.push(
+        `SKILL.md:${i + 2}: the frontmatter line is not valid YAML, so an installer skips the skill: ${line}\n  Write "key: value". Reword or quote a value that holds ": " or " #", ends with ":" or starts with a YAML sign.`,
+      );
     const key = line.match(/^([^\s:#][^:]*):/)?.[1];
     if (key && !FRONTMATTER_KEYS.includes(key)) {
       problems.push(

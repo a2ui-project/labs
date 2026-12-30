@@ -14,5 +14,6 @@
 
 // Node 22 and later load a folder given to `node --test` as a module, so this file runs the tests of the folder.
 import('./check-blueprint.test.mjs');
+import('./check-skill.test.mjs');
 import('./eval-cases.test.mjs');
 import('./eval-runner.test.mjs');

@@ -129,8 +129,11 @@ for (const agent of ['claude', 'antigravity'])
       ],
       {encoding: 'utf8', env: {GEMINI_API_KEY: 'test-key-value', PATH: ''}},
     );
-    assert.notEqual(run.status, 0);
-    assert.match(run.stderr, new RegExp(`spawnSync ${agents[agent].version[0]} ENOENT`));
+    assert.equal(run.status, 2);
+    assert.equal(
+      run.stderr,
+      `\`${agents[agent].version[0]}\` is not on PATH. Install the agent CLI first.\n`,
+    );
     assert.ok(!fs.existsSync(path.join(out, 'clone')));
   });
 
@@ -236,6 +239,11 @@ test('the usage comes from what the agent prints, and is empty when it prints no
     tokens: {input: 18302, cache_read: 19592064, cache_creation: 332638, output: 123289},
   });
   assert.deepEqual(agentUsage('claude', 'not json', ''), {});
+  assert.deepEqual(agentUsage('claude', '{"total_cost_usd": 8.29}', ''), {cost_usd: 8.29});
+  assert.deepEqual(
+    agentUsage('claude', '{"total_cost_usd": 1, "modelUsage": {"m": {"inputTokens": 5}}}', ''),
+    {cost_usd: 1, tokens: {input: 5, cache_read: 0, cache_creation: 0, output: 0}},
+  );
   const codex = 'codex\nDone.\ntokens used\n12.345\ncodex\nMore.\ntokens used\n154.519\n';
   assert.deepEqual(agentUsage('codex', 'Done.', codex), {tokens: {total: 154519}});
   assert.deepEqual(agentUsage('codex', '', 'tokens used\n1,234,567\n'), {tokens: {total: 1234567}});

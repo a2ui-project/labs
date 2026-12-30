@@ -61,3 +61,26 @@ jobs:
 
       - name: Test
         run: npm test
+
+  flutter-fixture:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugin/a2ui-genui/tests/flutter_fixture
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the latest A2UI main
+        working-directory: .
+        run: git submodule update --init --remote --depth 1 third_party/a2ui
+
+      - uses: ./third_party/a2ui/.github/actions/setup-dart
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze

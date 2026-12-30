@@ -501,6 +501,43 @@ test('standing: an error in an answer for an old context key does not go out wit
   expect(session.slot('home').surface?.id).toBe('home-2');
 });
 
+test('sidebar: a late answer of an old generation stays out of the history of the new one', async ({
+  page,
+}) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => (release = resolve));
+  const second = [
+    '<a2ui>\nsurface("sidebar-2")\nroot = Card(b)\nb = Button(Text("Pin selection"), action=Event("pin_selection", {names: $/context/selected_names}))\n</a2ui>',
+  ];
+  const requests = await replay(
+    page,
+    [
+      block('sidebar-1', 'Old answer'),
+      textResponse(second),
+      textResponse(['<a2ui>\nsurface("sidebar-2", update=true)\nb = Text("Pinned")\n</a2ui>']),
+    ],
+    n => (n === 1 ? held : Promise.resolve()),
+  );
+  const errors = await open(page, '#list');
+  await item(page, 'Alpha').check();
+  await toggle(page).click();
+  await expect.poll(() => requests.length).toBe(1);
+  await item(page, 'Beta').check();
+  release();
+
+  await panel(page).getByRole('button', {name: 'Pin selection'}).click();
+  await expect(text(panel(page), 'Pinned')).toBeVisible();
+  await expect(text(page, 'Old answer')).toHaveCount(0);
+  await expect(panel(page).locator('a2ui-card')).toHaveCount(1);
+  expect(requests).toHaveLength(3);
+  const request = {role: 'user', parts: [{text: sidebarRequest('many', 'sidebar-2')}]};
+  expect(requests[1].contents).toEqual([request]);
+  expect(requests[2].contents.map(c => c.role)).toEqual(['user', 'model', 'user']);
+  expect(requests[2].contents[0]).toEqual(request);
+  expect(requests[2].contents[1].parts[0].text).toBe(second[0]);
+  expect(errors).toEqual([]);
+});
+
 test('with the system in dark mode, the page of an app with no dark theme stays light', async ({
   page,
 }) => {

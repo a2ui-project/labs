@@ -44,7 +44,10 @@ Set a fixed clock, and find the container as the Mount heading says. Open
 the first screen, wait for the request and then until the busy signal
 ends, and add these cases:
 
-1. A remount of the container makes no second request.
+1. A remount of the container makes no second request. If the test opens
+   another screen for this, it waits until that screen shows its data, then
+   comes back. A screen that still loads can navigate, and that undoes the
+   return.
 2. The request holds the date of the fixed clock.
 3. A data change reaches the surface with no request.
 4. A change of the date makes exactly one new request.
